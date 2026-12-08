@@ -18,44 +18,75 @@ public sealed class PlaybackService
     private readonly StreamTicketService _streamTickets;
     private readonly HybridCache? _cache;
     private readonly int _maxConcurrency;
+    private readonly StickyProxyRouter _proxyRouter;
 
     public PlaybackService(ProviderRegistry registry, StreamTicketService streamTickets)
-        : this(registry, streamTickets, null, DefaultMaxConcurrency) { }
+        : this(registry, streamTickets, null, DefaultMaxConcurrency, StickyProxyRouter.Direct) { }
+
+    public PlaybackService(
+        ProviderRegistry registry,
+        StreamTicketService streamTickets,
+        StickyProxyRouter proxyRouter)
+        : this(registry, streamTickets, null, DefaultMaxConcurrency, proxyRouter) { }
 
     public PlaybackService(
         ProviderRegistry registry,
         StreamTicketService streamTickets,
         HybridCache cache)
-        : this(registry, streamTickets, cache, DefaultMaxConcurrency) { }
+        : this(registry, streamTickets, cache, DefaultMaxConcurrency, StickyProxyRouter.Direct) { }
+
+    public PlaybackService(
+        ProviderRegistry registry,
+        StreamTicketService streamTickets,
+        HybridCache cache,
+        StickyProxyRouter proxyRouter)
+        : this(registry, streamTickets, cache, DefaultMaxConcurrency, proxyRouter) { }
 
     internal PlaybackService(
         ProviderRegistry registry,
         StreamTicketService streamTickets,
         HybridCache? cache,
-        int maxConcurrency)
+        int maxConcurrency,
+        StickyProxyRouter? proxyRouter = null)
     {
         _registry = registry;
         _streamTickets = streamTickets;
         _cache = cache;
         _maxConcurrency = Math.Max(1, maxConcurrency);
+        _proxyRouter = proxyRouter ?? StickyProxyRouter.Direct;
     }
 
     public async Task<PlaybackResponse> ResolveAsync(
         PlaybackRequest request,
         string publicOrigin,
+        CancellationToken cancellationToken) =>
+        await ResolveAsync(request, publicOrigin, null, cancellationToken);
+
+    public async Task<PlaybackResponse> ResolveAsync(
+        PlaybackRequest request,
+        string publicOrigin,
+        string? proxySessionId,
         CancellationToken cancellationToken)
     {
-        var resolved = await ResolveProviderAsync(
+        var (resolved, proxy) = await ResolveProviderAsync(
             request.Provider,
             Selection(request),
             request.Account,
+            proxySessionId,
             cancellationToken);
-        return ToResponse(resolved, publicOrigin);
+        return ToResponse(resolved, publicOrigin, proxy);
     }
 
     public async Task<PlaybackBatchResponse> ResolveBatchAsync(
         PlaybackBatchRequest request,
         string publicOrigin,
+        CancellationToken cancellationToken) =>
+        await ResolveBatchAsync(request, publicOrigin, null, cancellationToken);
+
+    public async Task<PlaybackBatchResponse> ResolveBatchAsync(
+        PlaybackBatchRequest request,
+        string publicOrigin,
+        string? proxySessionId,
         CancellationToken cancellationToken)
     {
         if (request.Items.Count > MaxBatchSize)
@@ -75,12 +106,13 @@ public sealed class PlaybackService
                     && request.Accounts.TryGetValue(item.Provider, out var matched)
                     ? matched
                     : null;
-                var resolved = await ResolveProviderAsync(
+                var (resolved, proxy) = await ResolveProviderAsync(
                     item.Provider,
                     Selection(item),
                     account,
+                    proxySessionId,
                     cancellationToken);
-                return new PlaybackBatchItemResponse(item.Id, ToResponse(resolved, publicOrigin));
+                return new PlaybackBatchItemResponse(item.Id, ToResponse(resolved, publicOrigin, proxy));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -99,32 +131,42 @@ public sealed class PlaybackService
         return new PlaybackBatchResponse(await Task.WhenAll(tasks));
     }
 
-    private async Task<ResolvedPlayback> ResolveProviderAsync(
+    private async Task<(ResolvedPlayback Playback, ProxyEndpoint? Proxy)> ResolveProviderAsync(
         string providerId,
         PlaybackSelection selection,
         ProviderAccount? account,
+        string? proxySessionId,
         CancellationToken cancellationToken)
     {
         var provider = _registry.Get(providerId);
         var context = ProviderRequestContext.For(provider, account);
+        var proxy = _proxyRouter.Select(providerId, proxySessionId ?? string.Empty);
+        using var route = ProxyRouteScope.Pin(proxy);
         if (_cache is null)
-            return await provider.ResolveAsync(selection, context, cancellationToken);
+            return (await provider.ResolveAsync(selection, context, cancellationToken), proxy);
 
-        return await _cache.GetOrCreateAsync(
-            ProviderCacheKeys.Playback(providerId, selection, account),
+        var playback = await _cache.GetOrCreateAsync(
+            ProviderCacheKeys.Playback(providerId, selection, account, proxy?.Key),
             async sharedCancellationToken =>
-                await provider.ResolveAsync(selection, context, sharedCancellationToken),
+            {
+                using var sharedRoute = ProxyRouteScope.Pin(proxy);
+                return await provider.ResolveAsync(selection, context, sharedCancellationToken);
+            },
             CacheOptions,
             cancellationToken: cancellationToken);
+        return (playback, proxy);
     }
 
-    private PlaybackResponse ToResponse(ResolvedPlayback resolved, string publicOrigin)
+    private PlaybackResponse ToResponse(
+        ResolvedPlayback resolved,
+        string publicOrigin,
+        ProxyEndpoint? proxy)
     {
         var streamType = resolved.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "m3u8" : "mp4";
-        var streamUrl = _streamTickets.Issue(publicOrigin, resolved.Url, resolved.Headers);
+        var streamUrl = _streamTickets.Issue(publicOrigin, resolved.Url, resolved.Headers, proxy);
         var variants = resolved.Variants?
             .Select(variant => new PlaybackVariant(
-                _streamTickets.Issue(publicOrigin, variant.Url, resolved.Headers)))
+                _streamTickets.Issue(publicOrigin, variant.Url, resolved.Headers, proxy)))
             .ToArray();
         return new PlaybackResponse(
             streamUrl,

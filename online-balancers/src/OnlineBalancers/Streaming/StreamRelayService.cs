@@ -20,6 +20,7 @@ public sealed partial class StreamRelayService(
             return;
         }
 
+        using var route = ProxyRouteScope.Pin(ticket.Proxy);
         using var request = new HttpRequestMessage(HttpMethod.Get, ticket.Target);
         CopyRequestHeader(incoming, request, "Range");
         CopyRequestHeader(incoming, request, "If-None-Match");
@@ -55,7 +56,8 @@ public sealed partial class StreamRelayService(
             manifest,
             ticket.Target,
             ticket.Headers,
-            PublicUrl.Origin(incoming));
+            PublicUrl.Origin(incoming),
+            ticket.Proxy);
         outgoing.ContentType = "application/vnd.apple.mpegurl";
         var bytes = Encoding.UTF8.GetBytes(rewritten);
         outgoing.ContentLength = bytes.Length;
@@ -66,7 +68,8 @@ public sealed partial class StreamRelayService(
         string manifest,
         Uri manifestUrl,
         IReadOnlyDictionary<string, string> headers,
-        string publicOrigin)
+        string publicOrigin,
+        ProxyEndpoint? proxy = null)
     {
         var lines = manifest.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         for (var index = 0; index < lines.Length; index++)
@@ -77,12 +80,12 @@ public sealed partial class StreamRelayService(
 
             if (!line.StartsWith('#'))
             {
-                lines[index] = RelayUrl(line.Trim(), manifestUrl, headers, publicOrigin);
+                lines[index] = RelayUrl(line.Trim(), manifestUrl, headers, publicOrigin, proxy);
                 continue;
             }
 
             lines[index] = UriAttributeRegex().Replace(line, match =>
-                $"URI=\"{RelayUrl(match.Groups[1].Value, manifestUrl, headers, publicOrigin)}\"");
+                $"URI=\"{RelayUrl(match.Groups[1].Value, manifestUrl, headers, publicOrigin, proxy)}\"");
         }
         return string.Join('\n', lines);
     }
@@ -91,12 +94,13 @@ public sealed partial class StreamRelayService(
         string value,
         Uri manifestUrl,
         IReadOnlyDictionary<string, string> headers,
-        string publicOrigin)
+        string publicOrigin,
+        ProxyEndpoint? proxy)
     {
         if (!Uri.TryCreate(manifestUrl, value, out var absolute) ||
             absolute.Scheme is not ("http" or "https"))
             return value;
-        return tickets.Issue(publicOrigin, absolute.AbsoluteUri, headers);
+        return tickets.Issue(publicOrigin, absolute.AbsoluteUri, headers, proxy);
     }
 
     private static bool IsManifest(Uri uri, string? mediaType) =>
