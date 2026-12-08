@@ -84,6 +84,18 @@ test('API client derives its origin from the served plugin module and forwards p
   assert.equal(client.audioUrl('ticket', 'mp4'), 'https://api.test/api/v1/audio/ticket.mp4');
 });
 
+test('API client falls back to the sandbox page origin when runtime API context is absent', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { baseURI: 'https://online.potok.rip/plugin/media/42' };
+
+  try {
+    assert.equal(resolveApiBase(), 'https://online.potok.rip');
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
 test('API client exposes problem details from failed requests', async () => {
   const client = createOnlineBalancersClient({
     apiBase: 'https://api.test',

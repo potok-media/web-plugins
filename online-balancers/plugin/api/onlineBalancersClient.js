@@ -13,6 +13,8 @@ export function resolveApiBase(baseUri) {
   if (baseUri) return new URL('../', baseUri).origin;
   const runtimeBase = PotokSDK?.runtime?.context?.plugin?.apiBase;
   if (runtimeBase) return String(runtimeBase).replace(/\/+$/, '');
+  const pageBase = globalThis.document?.baseURI || globalThis.location?.href;
+  if (pageBase) return new URL(pageBase).origin;
   throw new Error('Online Balancers: plugin API base is unavailable');
 }
 
