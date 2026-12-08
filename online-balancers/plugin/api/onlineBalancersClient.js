@@ -20,12 +20,11 @@ export function resolveApiBase(baseUri) {
 
 export function createOnlineBalancersClient({
   apiBase = resolveApiBase(),
-  http = PotokSDK?.http,
   fetchImpl = globalThis.fetch,
   sessionId = createOnlineSessionId(),
 } = {}) {
-  if (!http && typeof fetchImpl !== 'function') {
-    throw new Error('Online Balancers: Potok Core HTTP transport is unavailable');
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('Online Balancers: fetch transport is unavailable');
   }
   const base = String(apiBase).replace(/\/+$/, '');
   const headers = Object.freeze({
@@ -34,15 +33,6 @@ export function createOnlineBalancersClient({
   });
 
   async function post(path, body) {
-    if (http) {
-      const response = await http.request({
-        url: `${base}${path}`,
-        method: 'POST',
-        headers,
-        body,
-      });
-      return response.data;
-    }
     const response = await fetchImpl(`${base}${path}`, {
       method: 'POST',
       headers,

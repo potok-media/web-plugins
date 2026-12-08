@@ -39,30 +39,54 @@ test('API client sends one page session id with regular and streaming requests',
   ]);
 });
 
-test('API client sends the page session header with playback batch through PotokSDK HTTP', async () => {
+test('API client sends episodes and playback batch through fetch with the page session header', async () => {
   const calls = [];
   const client = createOnlineBalancersClient({
     apiBase: 'https://online.test',
     sessionId: 'page-session-batch',
     http: {
-      async request(options) {
-        calls.push(options);
-        return { data: {} };
+      async request() {
+        throw new Error('PotokSDK HTTP must not handle backend requests');
       },
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return { ok: true, json: async () => ({}) };
     },
   });
 
+  await client.getEpisodes({ provider: 'kodik', sourceId: '1', query: {} });
   await client.resolvePlaybacks([
     { id: 'current', provider: 'kodik', sourceId: '1', query: {} },
   ]);
 
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, 'https://online.test/api/v1/playback/batch');
-  assert.equal(calls[0].method, 'POST');
-  assert.deepEqual(calls[0].headers, {
-    'Content-Type': 'application/json',
-    'X-Potok-Online-Session': 'page-session-batch',
-  });
+  assert.deepEqual(calls.map(({ url, options }) => ({
+    path: new URL(url).pathname,
+    method: options.method,
+    headers: options.headers,
+    body: JSON.parse(options.body),
+  })), [
+    {
+      path: '/api/v1/episodes',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Potok-Online-Session': 'page-session-batch',
+      },
+      body: { provider: 'kodik', sourceId: '1', query: {} },
+    },
+    {
+      path: '/api/v1/playback/batch',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Potok-Online-Session': 'page-session-batch',
+      },
+      body: {
+        items: [{ id: 'current', provider: 'kodik', sourceId: '1', query: {} }],
+      },
+    },
+  ]);
 });
 
 test('streaming search always uses fetch and never PotokSDK HTTP', async () => {
