@@ -12,7 +12,7 @@ namespace OnlineBalancers.Providers;
 public sealed class AnimevostProvider(HttpClient http, IMemoryCache? cache = null)
     : ProviderBase(http, cache), IOnlineProvider
 {
-    private const string Host = "https://animevost.org";
+    private const string Host = "https://animevost.one";
 
     public string Id => "animevost";
     public string Name => "Animevost";
