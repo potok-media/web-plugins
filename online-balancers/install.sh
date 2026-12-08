@@ -2,8 +2,7 @@
 set -euo pipefail
 
 readonly REPOSITORY_URL="https://github.com/potok-media/web-plugins.git"
-readonly INSTALL_ROOT="${XDG_DATA_HOME:-${HOME}/.local/share}/potok-web-plugins"
-readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+readonly PLUGIN_DIRECTORY="online-balancers"
 
 log() {
   printf '[online-balancers] %s\n' "$1"
@@ -55,39 +54,105 @@ wait_for_docker() {
   exit 1
 }
 
-resolve_project() {
-  if [ -f "${SCRIPT_DIR}/docker-compose.yaml" ] && [ -d "${SCRIPT_DIR}/../.git" ]; then
-    PROJECT_DIR="${SCRIPT_DIR}"
-    REPOSITORY_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
-  else
-    REPOSITORY_DIR="${INSTALL_ROOT}"
-    PROJECT_DIR="${REPOSITORY_DIR}/online-balancers"
-    if [ ! -d "${REPOSITORY_DIR}/.git" ]; then
-      log "Клонирую web-plugins."
-      mkdir -p -- "$(dirname -- "${REPOSITORY_DIR}")"
-      git clone "${REPOSITORY_URL}" "${REPOSITORY_DIR}"
+resolve_project_directory() {
+  PROJECT_DIR="${POTOK_ONLINE_BALANCERS_DIR:-${HOME}/${PLUGIN_DIRECTORY}}"
+  if [[ "${PROJECT_DIR}" != /* ]]; then
+    PROJECT_DIR="${PWD}/${PROJECT_DIR}"
+  fi
+
+  LEGACY_CONFIG_FILE=""
+  LEGACY_ENV_FILE=""
+  if [ ! -f "${PROJECT_DIR}/cfg.yaml" ]; then
+    if [ "$(basename -- "${PWD}")" = "${PLUGIN_DIRECTORY}" ] \
+      && [ -f "${PWD}/cfg.yaml" ] && [ -f "${PWD}/docker-compose.yaml" ]; then
+      LEGACY_CONFIG_FILE="${PWD}/cfg.yaml"
+    fi
+  fi
+  if [ ! -f "${PROJECT_DIR}/.env" ]; then
+    if [ "$(basename -- "${PWD}")" = "${PLUGIN_DIRECTORY}" ] \
+      && [ -f "${PWD}/.env" ] && [ -f "${PWD}/docker-compose.yaml" ]; then
+      LEGACY_ENV_FILE="${PWD}/.env"
     fi
   fi
 }
 
-update_repository() {
-  if [ -n "$(git -C "${REPOSITORY_DIR}" status --porcelain)" ]; then
-    log "В checkout есть локальные изменения — обновление пропущено, файлы не затронуты."
-    return
+download_plugin() {
+  DOWNLOAD_ROOT="$(mktemp -d)"
+  trap 'rm -rf -- "${DOWNLOAD_ROOT}"' EXIT
+
+  log "Скачиваю online-balancers."
+  git clone --quiet --depth 1 --filter=blob:none --sparse --branch main "${REPOSITORY_URL}" "${DOWNLOAD_ROOT}/repository"
+  git -C "${DOWNLOAD_ROOT}/repository" sparse-checkout set "${PLUGIN_DIRECTORY}"
+  DOWNLOADED_PLUGIN_DIR="${DOWNLOAD_ROOT}/repository/${PLUGIN_DIRECTORY}"
+
+  if [ ! -f "${DOWNLOADED_PLUGIN_DIR}/docker-compose.yaml" ]; then
+    log "Не удалось скачать файлы online-balancers."
+    exit 1
   fi
-  log "Обновляю web-plugins."
-  git -C "${REPOSITORY_DIR}" pull --ff-only
+}
+
+install_plugin_files() {
+  local project_parent project_name staging_dir backup_dir
+  project_parent="$(dirname -- "${PROJECT_DIR}")"
+  project_name="$(basename -- "${PROJECT_DIR}")"
+  mkdir -p -- "${project_parent}"
+  staging_dir="$(mktemp -d "${project_parent}/.${project_name}.new.XXXXXX")"
+  backup_dir="$(mktemp -d "${project_parent}/.${project_name}.old.XXXXXX")"
+  rmdir -- "${backup_dir}"
+
+  cp -R -- "${DOWNLOADED_PLUGIN_DIR}/." "${staging_dir}/"
+
+  if [ -f "${PROJECT_DIR}/cfg.yaml" ] || [ -n "${LEGACY_CONFIG_FILE}" ]; then
+    cp -- "${LEGACY_CONFIG_FILE:-${PROJECT_DIR}/cfg.yaml}" "${staging_dir}/cfg.yaml"
+    chmod 600 "${staging_dir}/cfg.yaml"
+    if [ -n "${LEGACY_CONFIG_FILE}" ]; then
+      log "Существующий cfg.yaml перенесён в ${PROJECT_DIR}."
+    else
+      log "Существующий cfg.yaml сохранён без изменений."
+    fi
+  else
+    cp -- "${staging_dir}/cfg.example.yaml" "${staging_dir}/cfg.yaml"
+    chmod 600 "${staging_dir}/cfg.yaml"
+    log "Создан конфиг: ${PROJECT_DIR}/cfg.yaml"
+  fi
+
+  if [ -f "${PROJECT_DIR}/.env" ] || [ -n "${LEGACY_ENV_FILE}" ]; then
+    cp -- "${LEGACY_ENV_FILE:-${PROJECT_DIR}/.env}" "${staging_dir}/.env"
+    chmod 600 "${staging_dir}/.env"
+  fi
+
+  if [ -e "${PROJECT_DIR}" ]; then
+    if [ "$(pwd -P)" = "$(cd -- "${PROJECT_DIR}" && pwd -P)" ]; then
+      cd -- "${project_parent}"
+    fi
+    mv -- "${PROJECT_DIR}" "${backup_dir}"
+  else
+    backup_dir=""
+  fi
+
+  if ! mv -- "${staging_dir}" "${PROJECT_DIR}"; then
+    if [ -n "${backup_dir}" ] && [ -e "${backup_dir}" ]; then
+      mv -- "${backup_dir}" "${PROJECT_DIR}"
+    fi
+    exit 1
+  fi
+
+  if [ -n "${backup_dir}" ]; then
+    rm -rf -- "${backup_dir}"
+  fi
 }
 
 start_service() {
-  log "Собираю и запускаю сервис."
+  log "Собираю и запускаю сервис из ${PROJECT_DIR}."
   docker compose --file "${PROJECT_DIR}/docker-compose.yaml" build --pull
   docker compose --file "${PROJECT_DIR}/docker-compose.yaml" up --detach --remove-orphans
-  log "Готово. URL плагина: http://localhost:8090/plugin"
+  log "Готово. Конфиг: ${PROJECT_DIR}/cfg.yaml"
+  log "URL плагина: http://localhost:8090/plugin"
 }
 
 install_docker
 wait_for_docker
-resolve_project
-update_repository
+resolve_project_directory
+download_plugin
+install_plugin_files
 start_service

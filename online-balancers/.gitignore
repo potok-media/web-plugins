@@ -2,3 +2,4 @@
 **/obj/
 **/.idea/
 .env
+cfg.yaml

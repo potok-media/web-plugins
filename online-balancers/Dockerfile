@@ -2,7 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /source
 
 COPY plugin/ plugin/
-COPY cfg.yaml cfg.yaml
+COPY cfg.example.yaml cfg.yaml
 COPY src/OnlineBalancers/OnlineBalancers.csproj src/OnlineBalancers/
 RUN dotnet restore src/OnlineBalancers/OnlineBalancers.csproj
 
