@@ -157,7 +157,7 @@ static async Task KodikContract()
     const string encodedStream = "https://cdn.test/manifest.m3u8";
     var http = FakeHttp.Create(request => request.RequestUri!.Host switch
     {
-        "kodik-api.com" => api,
+        "kodik-api.com" => KodikSearchResponse(request, api),
         "kodikplayer.com" when request.RequestUri.AbsolutePath.StartsWith("/video/") => iframe,
         "kodikplayer.com" when request.RequestUri.AbsolutePath.Contains("app.player") => $"type:\"POST\",url:atob(\"{encodedEndpoint}\")",
         "kodikplayer.com" when request.RequestUri.AbsolutePath == "/get-video" => $"{{\"720\":[{{\"src\":\"{encodedStream}\"}}]}}",
@@ -178,6 +178,15 @@ static async Task KodikContract()
     var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, "Дубляж", episode.Locator), default);
     Equal("https://cdn.test/manifest.m3u8", playback.Url);
     Equal("720p", playback.Quality);
+}
+
+static string KodikSearchResponse(HttpRequestMessage request, string response)
+{
+    var query = request.RequestUri!.Query;
+    Equal(true, query.Contains("title=Test%20Anime", StringComparison.Ordinal));
+    Equal(false, query.Contains("imdb_id=", StringComparison.Ordinal));
+    Equal(false, query.Contains("kinopoisk_id=", StringComparison.Ordinal));
+    return response;
 }
 
 static async Task AnimeGoCurrentContract()
