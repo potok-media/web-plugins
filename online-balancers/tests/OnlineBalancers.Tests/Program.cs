@@ -46,6 +46,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Playback cache keeps account credentials isolated", PlaybackAccountCacheIsolationContract),
     ("Provider search caches each provider result for one hour", ProviderSearchCacheContract),
     ("Stream relay forwards provider headers and rewrites every HLS resource", StreamRelayContract),
+    ("Proxy config keeps a page session sticky and distributes sessions across the pool", ProxyRoutingContract),
+    ("Playback resolution and stream tickets keep the selected session proxy", ProxyPlaybackContract),
+    ("Search runs under the session proxy and partitions its cache by proxy", ProxySearchContract),
+    ("Backend accepts the plugin session header and rejects malformed ids", OnlineSessionHeaderContract),
     ("Paid provider accounts are scoped and field-allowlisted", ProviderAccountContract),
     ("Service registration discovers all backend providers", ProviderDiscoveryContract),
     ("Provider failures log one structured error and rethrow", ProviderLoggingContract),
@@ -1274,9 +1278,11 @@ static ServiceProvider CacheServices()
 static async Task StreamRelayContract()
 {
     string? referer = null;
+    string? observedProxyKey = null;
     var http = FakeHttp.Create(request =>
     {
         referer = request.Headers.Referrer?.ToString();
+        observedProxyKey = ProxyRouteScope.Current?.Key;
         return """
             #EXTM3U
             #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
@@ -1286,10 +1292,12 @@ static async Task StreamRelayContract()
     using var cache = new MemoryCache(new MemoryCacheOptions());
     var tickets = new StreamTicketService(cache);
     var relay = new StreamRelayService(new StubHttpClientFactory(http), tickets);
+    var proxy = new ProxyEndpoint("relay-proxy", new Uri("socks5://127.0.0.1:8001"), null);
     var relayUrl = tickets.Issue(
         "https://plugin.test",
         "https://vd.test/path/video.m3u8?sig=private",
-        new Dictionary<string, string> { ["Referer"] = "https://hdkino.pub/" });
+        new Dictionary<string, string> { ["Referer"] = "https://hdkino.pub/" },
+        proxy);
     var token = new Uri(relayUrl).Segments[^1];
     var context = new DefaultHttpContext();
     context.Request.Scheme = "https";
@@ -1301,8 +1309,126 @@ static async Task StreamRelayContract()
     context.Response.Body.Position = 0;
     var manifest = await new StreamReader(context.Response.Body).ReadToEndAsync();
     Equal("https://hdkino.pub/", referer);
+    Equal(proxy.Key, observedProxyKey);
     Equal(false, manifest.Contains("vd.test", StringComparison.Ordinal));
     Equal(2, manifest.Split("https://plugin.test/stream/", StringSplitOptions.None).Length - 1);
+    var nestedTokens = manifest.Split('\n')
+        .SelectMany(line => line.Split('"', StringSplitOptions.RemoveEmptyEntries))
+        .Where(value => value.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal))
+        .Select(value => new Uri(value).Segments[^1])
+        .ToArray();
+    Equal(2, nestedTokens.Length);
+    Equal(true, nestedTokens.All(nested => tickets.TryGet(nested, out var ticket) && ticket?.Proxy?.Key == proxy.Key));
+}
+
+static Task ProxyRoutingContract()
+{
+    const string yaml = """
+        balancers:
+          kodik:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://first-user:first-pass@127.0.0.1:8001"
+                - "socks5://second-user:second-pass@127.0.0.1:8002"
+                - "socks5://third-user:third-pass@127.0.0.1:8003"
+          aniliberty:
+            proxy:
+              enabled: false
+              urls:
+                - "socks5://ignored:ignored@127.0.0.1:9001"
+        """;
+    var router = new StickyProxyRouter(BalancerProxyCatalog.Parse(yaml));
+
+    var selected = router.Select("kodik", "page-session-1");
+    Equal(true, selected is not null);
+    Equal(selected!.Key, router.Select("kodik", "page-session-1")!.Key);
+    Equal("first-user", router.Endpoints("kodik").Single(item => item.ProxyUri.Port == 8001).Credentials?.UserName);
+    Equal("first-pass", router.Endpoints("kodik").Single(item => item.ProxyUri.Port == 8001).Credentials?.Password);
+    Equal<ProxyEndpoint?>(null, router.Select("aniliberty", "page-session-1"));
+
+    var used = Enumerable.Range(0, 256)
+        .Select(index => router.Select("kodik", $"page-session-{index}")!.Key)
+        .Distinct(StringComparer.Ordinal)
+        .Count();
+    Equal(3, used);
+    return Task.CompletedTask;
+}
+
+static async Task ProxyPlaybackContract()
+{
+    const string yaml = """
+        balancers:
+          proxy-aware:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://user:pass@127.0.0.1:8001"
+                - "socks5://user:pass@127.0.0.1:8002"
+        """;
+    var router = new StickyProxyRouter(BalancerProxyCatalog.Parse(yaml));
+    var provider = new ProxyAwarePlaybackProvider();
+    using var streamCache = new MemoryCache(new MemoryCacheOptions());
+    var tickets = new StreamTicketService(streamCache);
+    var service = new PlaybackService(new ProviderRegistry([provider]), tickets, router);
+    var query = new MediaQuery("movie", "Movie", null, null, 2026, 10, null);
+
+    var playback = await service.ResolveAsync(
+        new PlaybackRequest(provider.Id, "source", query, null, null, null, null),
+        "https://plugin.test",
+        "page-session-1",
+        CancellationToken.None);
+
+    var expected = router.Select(provider.Id, "page-session-1")!;
+    Equal(expected.Key, provider.ObservedProxyKey);
+    var token = new Uri(playback.StreamUrl).Segments[^1];
+    Equal(true, tickets.TryGet(token, out var ticket));
+    Equal(expected.Key, ticket!.Proxy?.Key);
+}
+
+static async Task ProxySearchContract()
+{
+    const string yaml = """
+        balancers:
+          proxy-search:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://127.0.0.1:8001"
+                - "socks5://127.0.0.1:8002"
+        """;
+    var router = new StickyProxyRouter(BalancerProxyCatalog.Parse(yaml));
+    var firstSession = "page-session-0";
+    var secondSession = Enumerable.Range(1, 1000)
+        .Select(index => $"page-session-{index}")
+        .First(session => router.Select("proxy-search", session)!.Key !=
+            router.Select("proxy-search", firstSession)!.Key);
+    var provider = new ProxyAwareSearchProvider();
+    using var services = CacheServices();
+    var coordinator = new ProviderSearchCoordinator(
+        new ProviderRegistry([provider]),
+        services.GetRequiredService<HybridCache>(),
+        router);
+    var query = new MediaQuery("movie", "Movie", null, null, 2026, 10, null);
+
+    await coordinator.SearchStreamingAsync(query, [provider.Id], null, null, firstSession, CancellationToken.None);
+    await coordinator.SearchStreamingAsync(query, [provider.Id], null, null, firstSession, CancellationToken.None);
+    await coordinator.SearchStreamingAsync(query, [provider.Id], null, null, secondSession, CancellationToken.None);
+
+    Equal(2, provider.ObservedProxyKeys.Count);
+    Equal(2, provider.ObservedProxyKeys.Distinct(StringComparer.Ordinal).Count());
+}
+
+static Task OnlineSessionHeaderContract()
+{
+    var valid = new DefaultHttpContext();
+    valid.Request.Headers[OnlineSession.HeaderName] = "page-session-1";
+    Equal("page-session-1", OnlineSession.Read(valid.Request));
+
+    var invalid = new DefaultHttpContext();
+    invalid.Request.Headers[OnlineSession.HeaderName] = "bad session/value";
+    Throws<ProviderException>(() => OnlineSession.Read(invalid.Request));
+    return Task.CompletedTask;
 }
 
 static Task ProviderAccountContract()
@@ -1633,6 +1759,33 @@ file sealed class StubProvider(
         throw new NotSupportedException();
 }
 
+file sealed class ProxyAwareSearchProvider : IOnlineProvider
+{
+    public string Id => "proxy-search";
+    public string Name => "Proxy search";
+    public List<string> ObservedProxyKeys { get; } = [];
+
+    public Task<IReadOnlyList<SourceItem>> SearchAsync(MediaQuery query, CancellationToken cancellationToken) =>
+        SearchAsync(query, ProviderRequestContext.Empty, cancellationToken);
+
+    public Task<IReadOnlyList<SourceItem>> SearchAsync(
+        MediaQuery query,
+        ProviderRequestContext context,
+        CancellationToken cancellationToken)
+    {
+        ObservedProxyKeys.Add(ProxyRouteScope.Current?.Key ?? string.Empty);
+        return Task.FromResult<IReadOnlyList<SourceItem>>([
+            new SourceItem(Id, Name, "source", query.Title ?? "Movie", null, query.Year, null, null, null, query.Type ?? "movie"),
+        ]);
+    }
+
+    public Task<EpisodesResult> GetEpisodesAsync(SourceSelection source, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+}
+
 file sealed class SearchConcurrencyTracker
 {
     private int _current;
@@ -1717,6 +1870,25 @@ file sealed class PlaybackStubProvider : IOnlineProvider
     {
         ResolveCalls++;
         return Task.FromResult(new ResolvedPlayback("https://cdn.test/master.m3u8", "1080p", "Dub"));
+    }
+}
+
+file sealed class ProxyAwarePlaybackProvider : IOnlineProvider
+{
+    public string Id => "proxy-aware";
+    public string Name => "Proxy aware";
+    public string? ObservedProxyKey { get; private set; }
+
+    public Task<IReadOnlyList<SourceItem>> SearchAsync(MediaQuery query, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<SourceItem>>([]);
+
+    public Task<EpisodesResult> GetEpisodesAsync(SourceSelection source, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
+    {
+        ObservedProxyKey = ProxyRouteScope.Current?.Key;
+        return Task.FromResult(new ResolvedPlayback("https://cdn.test/master.m3u8"));
     }
 }
 

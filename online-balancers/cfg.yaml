@@ -1,0 +1,10 @@
+balancers:
+  kodik:
+    proxy:
+      enabled: false
+      urls: []
+
+  aniliberty:
+    proxy:
+      enabled: false
+      urls: []

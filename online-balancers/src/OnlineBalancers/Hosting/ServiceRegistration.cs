@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Configuration;
@@ -21,32 +20,23 @@ public static class ServiceRegistration
             .AllowAnyMethod()
             .AllowAnyHeader()
             .AllowCredentials()));
+        var proxyCatalog = BalancerProxyCatalog.Load(Path.Combine(AppContext.BaseDirectory, "cfg.yaml"));
+        services.AddSingleton(proxyCatalog);
+        services.AddSingleton<StickyProxyRouter>();
         services.AddHttpClient("upstream", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(20);
             client.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.All,
-            AllowAutoRedirect = true,
-            UseCookies = false,
-            ConnectTimeout = TimeSpan.FromSeconds(8),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        });
+        }).ConfigurePrimaryHttpMessageHandler(serviceProvider => new SessionRoutingHandler(
+            serviceProvider.GetRequiredService<BalancerProxyCatalog>().AllEndpoints));
         services.AddHttpClient("stream", client =>
         {
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.All,
-            AllowAutoRedirect = true,
-            UseCookies = false,
-            ConnectTimeout = TimeSpan.FromSeconds(8),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        });
+        }).ConfigurePrimaryHttpMessageHandler(serviceProvider => new SessionRoutingHandler(
+            serviceProvider.GetRequiredService<BalancerProxyCatalog>().AllEndpoints));
 
         services.AddSingleton<IMediaResolverService>(serviceProvider => new MediaResolverService(
             serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient("upstream"),
@@ -78,14 +68,18 @@ public static class ServiceRegistration
         services.AddSingleton<ProviderRegistry>();
         services.AddSingleton(serviceProvider => new ProviderSearchCoordinator(
             serviceProvider.GetRequiredService<ProviderRegistry>(),
-            serviceProvider.GetRequiredService<HybridCache>()));
-        services.AddSingleton<EpisodeService>();
+            serviceProvider.GetRequiredService<HybridCache>(),
+            serviceProvider.GetRequiredService<StickyProxyRouter>()));
+        services.AddSingleton(serviceProvider => new EpisodeService(
+            serviceProvider.GetRequiredService<ProviderRegistry>(),
+            serviceProvider.GetRequiredService<StickyProxyRouter>()));
         services.AddSingleton<StreamTicketService>();
         services.AddSingleton<StreamRelayService>();
         services.AddSingleton(serviceProvider => new PlaybackService(
             serviceProvider.GetRequiredService<ProviderRegistry>(),
             serviceProvider.GetRequiredService<StreamTicketService>(),
-            serviceProvider.GetRequiredService<HybridCache>()));
+            serviceProvider.GetRequiredService<HybridCache>(),
+            serviceProvider.GetRequiredService<StickyProxyRouter>()));
         services.AddSingleton<AccountConnectionService>();
         return services;
     }

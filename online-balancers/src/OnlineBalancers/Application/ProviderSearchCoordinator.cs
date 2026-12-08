@@ -24,15 +24,22 @@ public sealed class ProviderSearchCoordinator
     private readonly TimeSpan _perProviderTimeout;
     private readonly ILogger<ProviderSearchCoordinator>? _logger;
     private readonly HybridCache? _cache;
+    private readonly StickyProxyRouter _proxyRouter;
 
     public ProviderSearchCoordinator(ProviderRegistry registry)
-        : this(registry, (HybridCache?)null, 8, DefaultPerProviderTimeout, null) { }
+        : this(registry, (HybridCache?)null, 8, DefaultPerProviderTimeout, null, StickyProxyRouter.Direct) { }
 
     public ProviderSearchCoordinator(ProviderRegistry registry, HybridCache cache)
         : this(registry, cache, 8) { }
 
+    public ProviderSearchCoordinator(
+        ProviderRegistry registry,
+        HybridCache cache,
+        StickyProxyRouter proxyRouter)
+        : this(registry, cache, 8, DefaultPerProviderTimeout, null, proxyRouter) { }
+
     public ProviderSearchCoordinator(ProviderRegistry registry, int maxConcurrency)
-        : this(registry, null, maxConcurrency, DefaultPerProviderTimeout, null) { }
+        : this(registry, null, maxConcurrency, DefaultPerProviderTimeout, null, StickyProxyRouter.Direct) { }
 
     public ProviderSearchCoordinator(ProviderRegistry registry, HybridCache cache, int maxConcurrency)
         : this(registry, cache, maxConcurrency, DefaultPerProviderTimeout, null) { }
@@ -42,20 +49,22 @@ public sealed class ProviderSearchCoordinator
         int maxConcurrency,
         TimeSpan perProviderTimeout,
         ILogger<ProviderSearchCoordinator>? logger = null)
-        : this(registry, null, maxConcurrency, perProviderTimeout, logger) { }
+        : this(registry, null, maxConcurrency, perProviderTimeout, logger, StickyProxyRouter.Direct) { }
 
     internal ProviderSearchCoordinator(
         ProviderRegistry registry,
         HybridCache? cache,
         int maxConcurrency,
         TimeSpan perProviderTimeout,
-        ILogger<ProviderSearchCoordinator>? logger = null)
+        ILogger<ProviderSearchCoordinator>? logger = null,
+        StickyProxyRouter? proxyRouter = null)
     {
         _registry = registry;
         _cache = cache;
         _maxConcurrency = Math.Max(1, maxConcurrency);
         _perProviderTimeout = perProviderTimeout;
         _logger = logger;
+        _proxyRouter = proxyRouter ?? StickyProxyRouter.Direct;
     }
 
     public async Task<SearchResponse> SearchAsync(
@@ -91,6 +100,15 @@ public sealed class ProviderSearchCoordinator
         IReadOnlyList<string>? providerIds,
         IReadOnlyDictionary<string, ProviderAccount>? accounts,
         Func<ProviderSearchChunk, CancellationToken, ValueTask>? onChunk,
+        CancellationToken cancellationToken) =>
+        await SearchStreamingAsync(query, providerIds, accounts, onChunk, null, cancellationToken);
+
+    public async Task<SearchResponse> SearchStreamingAsync(
+        MediaQuery query,
+        IReadOnlyList<string>? providerIds,
+        IReadOnlyDictionary<string, ProviderAccount>? accounts,
+        Func<ProviderSearchChunk, CancellationToken, ValueTask>? onChunk,
+        string? proxySessionId,
         CancellationToken cancellationToken)
     {
         var errors = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -110,7 +128,10 @@ public sealed class ProviderSearchCoordinator
                     ? matched
                     : null;
                 var context = ProviderRequestContext.For(provider, providerAccount);
-                items = await SearchProviderAsync(provider, query, context, providerAccount, budget.Token);
+                var proxy = _proxyRouter.Select(provider.Id, proxySessionId ?? string.Empty);
+                using var route = ProxyRouteScope.Pin(proxy);
+                items = await SearchProviderAsync(
+                    provider, query, context, providerAccount, proxy, budget.Token);
             }
             catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
@@ -173,15 +194,19 @@ public sealed class ProviderSearchCoordinator
         MediaQuery query,
         ProviderRequestContext context,
         ProviderAccount? account,
+        ProxyEndpoint? proxy,
         CancellationToken cancellationToken)
     {
         if (_cache is null)
             return await provider.SearchAsync(query, context, cancellationToken);
 
         return await _cache.GetOrCreateAsync(
-            ProviderCacheKeys.Search(provider.Id, query, account),
+            ProviderCacheKeys.Search(provider.Id, query, account, proxy?.Key),
             async sharedCancellationToken =>
-                (await provider.SearchAsync(query, context, sharedCancellationToken)).ToArray(),
+            {
+                using var route = ProxyRouteScope.Pin(proxy);
+                return (await provider.SearchAsync(query, context, sharedCancellationToken)).ToArray();
+            },
             CacheOptions,
             cancellationToken: cancellationToken);
     }

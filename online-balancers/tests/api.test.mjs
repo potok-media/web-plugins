@@ -3,6 +3,42 @@ import test from 'node:test';
 
 import { createOnlineBalancersClient, resolveApiBase } from '../plugin/api/onlineBalancersClient.js';
 
+test('API client sends one page session id with regular and streaming requests', async () => {
+  const calls = [];
+  const done = `${JSON.stringify({ type: 'done', response: { items: [], errors: {} } })}\n`;
+  const client = createOnlineBalancersClient({
+    apiBase: 'https://api.test',
+    sessionId: 'page-session-1',
+    fetchImpl: async (url, options) => {
+      calls.push({ path: new URL(url).pathname, headers: options.headers });
+      return {
+        ok: true,
+        json: async () => ({}),
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(done));
+            controller.close();
+          },
+        }),
+      };
+    },
+  });
+
+  await client.getEpisodes({ provider: 'kodik', sourceId: '1', query: {} });
+  await client.search({ title: 'Anime' }, ['kodik']);
+
+  assert.deepEqual(calls, [
+    {
+      path: '/api/v1/episodes',
+      headers: { 'Content-Type': 'application/json', 'X-Potok-Online-Session': 'page-session-1' },
+    },
+    {
+      path: '/api/v1/search',
+      headers: { 'Content-Type': 'application/json', 'X-Potok-Online-Session': 'page-session-1' },
+    },
+  ]);
+});
+
 test('API client derives its origin from the served plugin module and forwards provider filters', async () => {
   const calls = [];
   const client = createOnlineBalancersClient({
