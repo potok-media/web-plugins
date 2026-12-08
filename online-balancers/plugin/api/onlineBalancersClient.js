@@ -64,33 +64,6 @@ export function createOnlineBalancersClient({
   // Each provider chunk is forwarded to onProviderResult as it arrives; the promise
   // resolves with the done payload and rejects if the stream ends without it.
   async function streamSearch(path, body, onProviderResult) {
-    if (http) {
-      let buffer = '';
-      let donePayload;
-      const consume = chunk => {
-        buffer += String(chunk || '');
-        let newline = buffer.indexOf('\n');
-        while (newline >= 0) {
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
-          newline = buffer.indexOf('\n');
-          if (!line) continue;
-          const event = JSON.parse(line);
-          if (event.type === 'done') donePayload = event.response;
-          else onProviderResult?.(event);
-        }
-      };
-      await http.stream({
-        url: `${base}${path}`,
-        method: 'POST',
-        headers,
-        body,
-      }, consume);
-      if (donePayload === undefined) {
-        throw new Error('Online Balancers: search stream ended without a done chunk');
-      }
-      return donePayload;
-    }
     const response = await fetchImpl(`${base}${path}`, {
       method: 'POST',
       headers,

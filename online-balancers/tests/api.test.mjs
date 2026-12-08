@@ -65,6 +65,44 @@ test('API client sends the page session header with playback batch through Potok
   });
 });
 
+test('streaming search always uses fetch and never PotokSDK HTTP', async () => {
+  const calls = [];
+  const done = `${JSON.stringify({ type: 'done', response: { items: [], errors: {} } })}\n`;
+  const client = createOnlineBalancersClient({
+    apiBase: 'https://online.test',
+    sessionId: 'page-session-search',
+    http: {
+      async request() {
+        throw new Error('request transport must not handle streaming search');
+      },
+      async stream() {
+        throw new Error('stream transport must not handle streaming search');
+      },
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(done));
+            controller.close();
+          },
+        }),
+      };
+    },
+  });
+
+  await client.search({ title: 'Anime' }, ['kodik']);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://online.test/api/v1/search');
+  assert.deepEqual(calls[0].options.headers, {
+    'Content-Type': 'application/json',
+    'X-Potok-Online-Session': 'page-session-search',
+  });
+});
+
 test('API client derives its origin from the served plugin module and forwards provider filters', async () => {
   const calls = [];
   const client = createOnlineBalancersClient({
