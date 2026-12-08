@@ -6,18 +6,13 @@ namespace OnlineBalancers;
 
 internal static class ProviderCacheKeys
 {
-    public static string Search(
-        string providerId,
-        MediaQuery query,
-        ProviderAccount? account,
-        string? proxyKey = null) =>
-        Hash("provider-search", providerId, Query(query), Account(account), proxyKey);
+    public static string Search(string providerId, MediaQuery query, ProviderAccount? account) =>
+        Hash("provider-search", providerId, Query(query), Account(account));
 
     public static string Playback(
         string providerId,
         PlaybackSelection selection,
-        ProviderAccount? account,
-        string? proxyKey = null) =>
+        ProviderAccount? account) =>
         Hash(
             "provider-playback",
             providerId,
@@ -27,8 +22,7 @@ internal static class ProviderCacheKeys
             selection.Episode?.ToString("R", CultureInfo.InvariantCulture),
             selection.Voice,
             selection.Locator,
-            Account(account),
-            proxyKey);
+            Account(account));
 
     private static string Query(MediaQuery query) => string.Join('\u001e',
         query.Type,

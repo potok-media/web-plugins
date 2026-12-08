@@ -1,14 +1,5 @@
 import { PotokSDK } from 'potok-sdk';
 
-export const ONLINE_SESSION_HEADER = 'X-Potok-Online-Session';
-
-export function createOnlineSessionId({ now = Date.now, random = Math.random } = {}) {
-  const timestamp = Math.trunc(now()).toString(36);
-  const entropy = Array.from({ length: 4 }, () =>
-    Math.floor(random() * 0x100000000).toString(36).padStart(7, '0')).join('');
-  return `${timestamp}-${entropy}`;
-}
-
 export function resolveApiBase(baseUri) {
   if (baseUri) return new URL('../', baseUri).origin;
   const runtimeBase = PotokSDK?.runtime?.context?.plugin?.apiBase;
@@ -20,30 +11,25 @@ export function createOnlineBalancersClient({
   apiBase = resolveApiBase(),
   http = PotokSDK?.http,
   fetchImpl,
-  sessionId = createOnlineSessionId(),
 } = {}) {
   if (!http && typeof fetchImpl !== 'function') {
     throw new Error('Online Balancers: Potok Core HTTP transport is unavailable');
   }
   const base = String(apiBase).replace(/\/+$/, '');
-  const headers = Object.freeze({
-    'Content-Type': 'application/json',
-    [ONLINE_SESSION_HEADER]: String(sessionId),
-  });
 
   async function post(path, body) {
     if (http) {
       const response = await http.request({
         url: `${base}${path}`,
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body,
       });
       return response.data;
     }
     const response = await fetchImpl(`${base}${path}`, {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!response.ok) {
@@ -81,7 +67,7 @@ export function createOnlineBalancersClient({
       await http.stream({
         url: `${base}${path}`,
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body,
       }, consume);
       if (donePayload === undefined) {
@@ -91,7 +77,7 @@ export function createOnlineBalancersClient({
     }
     const response = await fetchImpl(`${base}${path}`, {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!response.ok) {

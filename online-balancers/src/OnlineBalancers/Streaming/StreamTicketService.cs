@@ -5,8 +5,7 @@ namespace OnlineBalancers;
 
 public sealed record StreamTicket(
     Uri Target,
-    IReadOnlyDictionary<string, string> Headers,
-    ProxyEndpoint? Proxy);
+    IReadOnlyDictionary<string, string> Headers);
 
 public sealed class StreamTicketService(IMemoryCache cache)
 {
@@ -15,8 +14,7 @@ public sealed class StreamTicketService(IMemoryCache cache)
     public string Issue(
         string publicOrigin,
         string targetUrl,
-        IReadOnlyDictionary<string, string>? headers = null,
-        ProxyEndpoint? proxy = null)
+        IReadOnlyDictionary<string, string>? headers = null)
     {
         if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var target) ||
             target.Scheme is not ("http" or "https") ||
@@ -33,8 +31,7 @@ public sealed class StreamTicketService(IMemoryCache cache)
                 target,
                 headers is null
                     ? new Dictionary<string, string>()
-                    : new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase),
-                proxy),
+                    : new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase)),
             Lifetime);
         return $"{publicOrigin.TrimEnd('/')}/stream/{token}";
     }

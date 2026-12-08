@@ -33,9 +33,7 @@ public abstract class ProviderBase(HttpClient http, IMemoryCache? cache = null)
         if (cache is null)
             return factory();
 
-        var proxyKey = ProxyRouteScope.Current?.Key;
-        var scopedKey = proxyKey is null ? key : $"{key}:proxy:{proxyKey}";
-        return cache.GetOrCreateAsync(scopedKey, entry =>
+        return cache.GetOrCreateAsync(key, entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = lifetime;
             return factory();

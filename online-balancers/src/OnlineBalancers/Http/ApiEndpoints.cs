@@ -19,7 +19,6 @@ public static class ApiEndpoints
         endpoints.MapPost("/api/v1/search", async (
             SearchRequest request,
             ProviderSearchCoordinator coordinator,
-            HttpRequest httpRequest,
             HttpResponse response,
             CancellationToken cancellationToken) =>
         {
@@ -57,7 +56,6 @@ public static class ApiEndpoints
                         writeLock.Release();
                     }
                 },
-                OnlineSession.Read(httpRequest),
                 cancellationToken);
             await writeLock.WaitAsync(cancellationToken);
             try
@@ -80,7 +78,6 @@ public static class ApiEndpoints
                 Results.Ok(await episodes.GetEpisodesAsync(
                     request,
                     PublicUrl.Origin(httpRequest),
-                    OnlineSession.Read(httpRequest),
                     cancellationToken))));
 
         endpoints.MapPost("/api/v1/playback", async (
@@ -91,7 +88,6 @@ public static class ApiEndpoints
                 Results.Ok(await playback.ResolveAsync(
                     request,
                     PublicUrl.Origin(httpRequest),
-                    OnlineSession.Read(httpRequest),
                     cancellationToken))));
 
         endpoints.MapPost("/api/v1/playback/batch", async (
@@ -102,72 +98,41 @@ public static class ApiEndpoints
                 Results.Ok(await playback.ResolveBatchAsync(
                     request,
                     PublicUrl.Origin(httpRequest),
-                    OnlineSession.Read(httpRequest),
                     cancellationToken))));
 
         endpoints.MapPost("/api/v1/accounts/kinopub/device/start", async (
-            HttpRequest httpRequest,
             AccountConnectionService accounts,
-            StickyProxyRouter proxyRouter,
             CancellationToken cancellationToken) => await HandleAsync(async () =>
-            {
-                using var route = proxyRouter.Pin("kinopub", OnlineSession.Read(httpRequest));
-                return Results.Ok(await accounts.StartKinoPubAsync(cancellationToken));
-            }));
+                Results.Ok(await accounts.StartKinoPubAsync(cancellationToken))));
 
         endpoints.MapPost("/api/v1/accounts/kinopub/device/poll", async (
             KinoPubDevicePollRequest request,
-            HttpRequest httpRequest,
             AccountConnectionService accounts,
-            StickyProxyRouter proxyRouter,
             CancellationToken cancellationToken) => await HandleAsync(async () =>
-            {
-                using var route = proxyRouter.Pin("kinopub", OnlineSession.Read(httpRequest));
-                return Results.Ok(await accounts.PollKinoPubAsync(request, cancellationToken));
-            }));
+                Results.Ok(await accounts.PollKinoPubAsync(request, cancellationToken))));
 
         endpoints.MapPost("/api/v1/accounts/kinopub/refresh", async (
             KinoPubRefreshRequest request,
-            HttpRequest httpRequest,
             AccountConnectionService accounts,
-            StickyProxyRouter proxyRouter,
             CancellationToken cancellationToken) => await HandleAsync(async () =>
-            {
-                using var route = proxyRouter.Pin("kinopub", OnlineSession.Read(httpRequest));
-                return Results.Ok(await accounts.RefreshKinoPubAsync(request, cancellationToken));
-            }));
+                Results.Ok(await accounts.RefreshKinoPubAsync(request, cancellationToken))));
 
         endpoints.MapPost("/api/v1/accounts/filmix/device/start", async (
-            HttpRequest httpRequest,
             AccountConnectionService accounts,
-            StickyProxyRouter proxyRouter,
             CancellationToken cancellationToken) => await HandleAsync(async () =>
-            {
-                using var route = proxyRouter.Pin("filmix", OnlineSession.Read(httpRequest));
-                return Results.Ok(await accounts.StartFilmixAsync(cancellationToken));
-            }));
+                Results.Ok(await accounts.StartFilmixAsync(cancellationToken))));
 
         endpoints.MapPost("/api/v1/accounts/filmix/device/poll", async (
             KinoPubDevicePollRequest request,
-            HttpRequest httpRequest,
             AccountConnectionService accounts,
-            StickyProxyRouter proxyRouter,
             CancellationToken cancellationToken) => await HandleAsync(async () =>
-            {
-                using var route = proxyRouter.Pin("filmix", OnlineSession.Read(httpRequest));
-                return Results.Ok(await accounts.PollFilmixAsync(request, cancellationToken));
-            }));
+                Results.Ok(await accounts.PollFilmixAsync(request, cancellationToken))));
 
         endpoints.MapPost("/api/v1/accounts/rezka/login", async (
             RezkaLoginRequest request,
-            HttpRequest httpRequest,
             AccountConnectionService accounts,
-            StickyProxyRouter proxyRouter,
             CancellationToken cancellationToken) => await HandleAsync(async () =>
-            {
-                using var route = proxyRouter.Pin("rezka", OnlineSession.Read(httpRequest));
-                return Results.Ok(await accounts.LoginRezkaAsync(request, cancellationToken));
-            }));
+                Results.Ok(await accounts.LoginRezkaAsync(request, cancellationToken))));
 
         return endpoints;
     }
