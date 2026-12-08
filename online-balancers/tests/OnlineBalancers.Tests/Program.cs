@@ -1469,6 +1469,13 @@ static Task PluginAssetsContract()
     var indexPath = PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "index.js");
     Equal(true, indexPath is not null);
     Equal("text/javascript; charset=utf-8", PluginAssetsEndpoints.ContentTypeFor(indexPath!));
+    using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(pluginRoot, "manifest.json")));
+    Equal("index.js?v=proxy-session-1", manifest.RootElement.GetProperty("entrypoint").GetString());
+    var headers = new HeaderDictionary();
+    PluginAssetsEndpoints.ApplyNoCacheHeaders(headers);
+    Equal("no-store, no-cache, must-revalidate", headers["Cache-Control"].ToString());
+    Equal("no-cache", headers["Pragma"].ToString());
+    Equal("0", headers["Expires"].ToString());
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "../OnlineBalancers.dll"));
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "missing.js"));
     return Task.CompletedTask;

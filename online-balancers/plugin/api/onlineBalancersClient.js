@@ -19,7 +19,7 @@ export function resolveApiBase(baseUri) {
 export function createOnlineBalancersClient({
   apiBase = resolveApiBase(),
   http = PotokSDK?.http,
-  fetchImpl,
+  fetchImpl = globalThis.fetch,
   sessionId = createOnlineSessionId(),
 } = {}) {
   if (!http && typeof fetchImpl !== 'function') {

@@ -39,6 +39,32 @@ test('API client sends one page session id with regular and streaming requests',
   ]);
 });
 
+test('API client sends the page session header with playback batch through PotokSDK HTTP', async () => {
+  const calls = [];
+  const client = createOnlineBalancersClient({
+    apiBase: 'https://online.test',
+    sessionId: 'page-session-batch',
+    http: {
+      async request(options) {
+        calls.push(options);
+        return { data: {} };
+      },
+    },
+  });
+
+  await client.resolvePlaybacks([
+    { id: 'current', provider: 'kodik', sourceId: '1', query: {} },
+  ]);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://online.test/api/v1/playback/batch');
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(calls[0].headers, {
+    'Content-Type': 'application/json',
+    'X-Potok-Online-Session': 'page-session-batch',
+  });
+});
+
 test('API client derives its origin from the served plugin module and forwards provider filters', async () => {
   const calls = [];
   const client = createOnlineBalancersClient({

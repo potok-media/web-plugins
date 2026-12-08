@@ -13,8 +13,19 @@ public static class PluginAssetsEndpoints
 
     public static IEndpointRouteBuilder MapPluginAssets(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/plugin/{**assetPath}", (string? assetPath) => ResolveAsset(assetPath));
+        endpoints.MapGet("/plugin/{**assetPath}", (HttpContext context, string? assetPath) =>
+        {
+            ApplyNoCacheHeaders(context.Response.Headers);
+            return ResolveAsset(assetPath);
+        });
         return endpoints;
+    }
+
+    internal static void ApplyNoCacheHeaders(IHeaderDictionary headers)
+    {
+        headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+        headers["Pragma"] = "no-cache";
+        headers["Expires"] = "0";
     }
 
     internal static IResult ResolveAsset(string? assetPath)

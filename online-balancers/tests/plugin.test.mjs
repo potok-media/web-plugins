@@ -77,6 +77,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
 
   globalThis.document = { baseURI: 'https://api.test/plugin/' };
   globalThis.PotokSDK = {
+    runtime: { context: { plugin: { apiBase: 'https://api.test' } } },
     storage: {
       local: {
         async getItem(key) { return pluginStorage.get(key) ?? null; },

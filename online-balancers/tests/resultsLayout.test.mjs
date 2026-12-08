@@ -57,6 +57,7 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     ['provider-accounts', JSON.stringify({ version: 1, accounts: { filmix: { accessToken: 'tok' } } })],
   ]);
   globalThis.PotokSDK = {
+    runtime: { context: { plugin: { apiBase: 'https://api.test' } } },
     storage: {
       local: {
         async getItem(key) { return pluginStorage.get(key) ?? null; },
