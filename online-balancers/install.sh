@@ -104,7 +104,7 @@ install_plugin_files() {
 
   if [ -f "${PROJECT_DIR}/cfg.yaml" ] || [ -n "${LEGACY_CONFIG_FILE}" ]; then
     cp -- "${LEGACY_CONFIG_FILE:-${PROJECT_DIR}/cfg.yaml}" "${staging_dir}/cfg.yaml"
-    chmod 600 "${staging_dir}/cfg.yaml"
+    chmod 644 "${staging_dir}/cfg.yaml"
     if [ -n "${LEGACY_CONFIG_FILE}" ]; then
       log "Существующий cfg.yaml перенесён в ${PROJECT_DIR}."
     else
@@ -112,7 +112,7 @@ install_plugin_files() {
     fi
   else
     cp -- "${staging_dir}/cfg.example.yaml" "${staging_dir}/cfg.yaml"
-    chmod 600 "${staging_dir}/cfg.yaml"
+    chmod 644 "${staging_dir}/cfg.yaml"
     log "Создан конфиг: ${PROJECT_DIR}/cfg.yaml"
   fi
 

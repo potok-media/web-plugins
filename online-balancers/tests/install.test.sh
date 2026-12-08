@@ -64,12 +64,21 @@ run_installer() {
   )
 }
 
+file_mode() {
+  if stat -c '%a' "$1" >/dev/null 2>&1; then
+    stat -c '%a' "$1"
+  else
+    stat -f '%Lp' "$1"
+  fi
+}
+
 run_installer "${LEGACY_DIR}"
 
 readonly INSTALLED_DIR="${TEST_HOME}/online-balancers"
 test -f "${INSTALLED_DIR}/docker-compose.yaml"
 test -f "${INSTALLED_DIR}/cfg.yaml"
 cmp "${TEST_ROOT}/legacy-cfg.yaml" "${INSTALLED_DIR}/cfg.yaml"
+test "$(file_mode "${INSTALLED_DIR}/cfg.yaml")" = "644"
 test ! -e "${INSTALLED_DIR}/.git"
 test "$(cat "${INSTALLED_DIR}/version.txt")" = "version-one"
 
@@ -81,6 +90,7 @@ printf 'version-two\n' > "${SOURCE_DIR}/version.txt"
 run_installer "${INSTALLED_DIR}"
 
 cmp "${TEST_ROOT}/expected-cfg.yaml" "${INSTALLED_DIR}/cfg.yaml"
+test "$(file_mode "${INSTALLED_DIR}/cfg.yaml")" = "644"
 test "$(cat "${INSTALLED_DIR}/version.txt")" = "version-two"
 test ! -e "${INSTALLED_DIR}/removed-in-update.txt"
 test ! -e "${INSTALLED_DIR}/online-balancers"
