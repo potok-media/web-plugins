@@ -2,8 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createPlaybackPayload, withAudioIndex } from '../plugin/playback/playbackMapper.js';
-import { createPlaybackService } from '../plugin/playback/playbackController.js';
+import { createPlaybackService, selectAudio } from '../plugin/playback/playbackController.js';
 import { createSessionStore } from '../plugin/playback/sessionStore.js';
+
+test('selecting an audio keeps its playback locator', () => {
+  const selected = selectAudio({
+    locator: 'episode-locator',
+    audios: [
+      { id: 'missing', name: 'Missing', locator: null },
+      { id: 'working', name: 'Working', locator: 'audio-locator', providerId: 'anidub' },
+    ],
+  }, 'working');
+
+  assert.equal(selected.locator, 'audio-locator');
+});
 
 test('playback mapper keeps media tracking fields and exposes every resolved audio on the item', () => {
   const client = { audioUrl: (session, type) => `https://api.test/audio/${session}.${type}` };

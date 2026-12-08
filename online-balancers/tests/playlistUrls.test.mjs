@@ -839,7 +839,7 @@ test('resume without activeEpisodeId anchors the payload index on the selected e
   assert.equal(payload.playlist[0].streamUrl, pseudoUrl);
 });
 
-test('an AnimeLib candidate without its playback locator is skipped without an upstream call', async () => {
+test('locator-dependent providers without playback locators are skipped without upstream calls', async () => {
   const calls = [];
   const client = {
     async resolvePlayback(selection) {
@@ -868,6 +868,8 @@ test('an AnimeLib candidate without its playback locator is skipped without an u
     query: kodikStream.query,
     voice: 'AnimeLib',
     audios: [
+      { name: 'AniDUB', voice: 'AniDUB', providerId: 'anidub', sourceId: 'anidub-source', query: kodikStream.query, url: '' },
+      { name: 'AnimeVost', voice: 'AnimeVost', providerId: 'animevost', sourceId: 'animevost-source', query: kodikStream.query, url: '' },
       { name: 'AnimeLib', voice: 'AnimeLib', providerId: 'animelib', sourceId: '8562--x', query: kodikStream.query, url: '' },
       { name: 'Dub A', voice: 'Dub A', providerId: 'kodik', sourceId: 'serial-4898', query: kodikStream.query, url: '' },
     ],
@@ -883,12 +885,14 @@ test('an AnimeLib candidate without its playback locator is skipped without an u
 
   // The requested AnimeLib voice is unresolvable — playback falls back to the next candidate
   // and the doomed AnimeLib resolve never hits the upstream.
-  assert.ok(calls.every(call => call.provider !== 'animelib'));
+  assert.ok(calls.every(call => !['anidub', 'animelib', 'animevost'].includes(call.provider)));
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
   assert.equal(payload.voice, 'Dub A');
-  // The skipped candidate stays in the menu with a blank url; the resolved one is ready.
+  // Skipped candidates stay in the menu with blank urls; the resolved one is ready.
   assert.equal(currentItem(payload).audios[0].url, '');
-  assert.equal(currentItem(payload).audios[1].url, 'https://cdn.test/kodik-s1e1.m3u8');
+  assert.equal(currentItem(payload).audios[1].url, '');
+  assert.equal(currentItem(payload).audios[2].url, '');
+  assert.equal(currentItem(payload).audios[3].url, 'https://cdn.test/kodik-s1e1.m3u8');
 });
 
 test('a failing primary candidate falls back to the next resolvable one', async () => {

@@ -3,11 +3,11 @@ import { createPlaybackPayload } from './playbackMapper.js';
 import { providerAccountEnvelope } from '../accounts/accountVault.js';
 import { PLUGIN_ID } from '../constants.js';
 
-// Providers whose resolve REQUIRES a playback locator captured at search time (AnimeLib has no
-// query/sourceId resolve path). Descriptors restored from a saved lastSource do not carry the
-// locator, so resolving them is a guaranteed upstream failure — skip them instead of burning a
-// request and a PROVIDER FAILED log line on every resume.
-const LOCATOR_REQUIRED_PROVIDERS = new Set(['animelib']);
+// Providers whose resolve REQUIRES a playback locator captured with the episode/audio metadata.
+// Descriptors restored from a saved lastSource may not carry that locator, so resolving them is a
+// guaranteed upstream failure — skip them instead of burning a request and a PROVIDER FAILED log
+// line on every resume.
+const LOCATOR_REQUIRED_PROVIDERS = new Set(['anidub', 'animelib', 'animeon', 'animevost']);
 
 const isLocatorMissing = (candidate) =>
   candidate?.providerId != null
@@ -41,6 +41,7 @@ export function selectAudio(episode, audioId) {
     sourceId: audio.sourceId,
     quality: audio.quality,
     query: audio.query,
+    locator: audio.locator || episode.locator || null,
   };
 }
 

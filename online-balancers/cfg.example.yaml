@@ -1,10 +1,75 @@
 balancers:
-  kodik:
+  alloha:
+    proxy:
+      enabled: false
+      urls: []
+
+  anidub:
     proxy:
       enabled: false
       urls: []
 
   aniliberty:
+    proxy:
+      enabled: false
+      urls: []
+
+  animego:
+    proxy:
+      enabled: false
+      urls: []
+
+  animelib:
+    proxy:
+      enabled: false
+      urls: []
+
+  animeon:
+    proxy:
+      enabled: false
+      urls: []
+
+  animevost:
+    proxy:
+      enabled: false
+      urls: []
+
+  filmix:
+    proxy:
+      enabled: false
+      urls: []
+
+  kinopub:
+    proxy:
+      enabled: false
+      urls: []
+
+  kodik:
+    proxy:
+      enabled: false
+      urls: []
+
+  lordfilm:
+    proxy:
+      enabled: false
+      urls: []
+
+  rezka:
+    proxy:
+      enabled: false
+      urls: []
+
+  rutubemovie:
+    proxy:
+      enabled: false
+      urls: []
+
+  veoveo:
+    proxy:
+      enabled: false
+      urls: []
+
+  videohub:
     proxy:
       enabled: false
       urls: []

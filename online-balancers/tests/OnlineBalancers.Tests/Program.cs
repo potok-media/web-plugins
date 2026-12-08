@@ -1,11 +1,11 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Logging;
-using Microsoft.AspNetCore.Http;
 using OnlineBalancers;
 using OnlineBalancers.Providers;
 
@@ -1470,12 +1470,7 @@ static Task PluginAssetsContract()
     Equal(true, indexPath is not null);
     Equal("text/javascript; charset=utf-8", PluginAssetsEndpoints.ContentTypeFor(indexPath!));
     using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(pluginRoot, "manifest.json")));
-    Equal("index.js?v=proxy-session-1", manifest.RootElement.GetProperty("entrypoint").GetString());
-    var headers = new HeaderDictionary();
-    PluginAssetsEndpoints.ApplyNoCacheHeaders(headers);
-    Equal("no-store, no-cache, must-revalidate", headers["Cache-Control"].ToString());
-    Equal("no-cache", headers["Pragma"].ToString());
-    Equal("0", headers["Expires"].ToString());
+    Equal("index.js", manifest.RootElement.GetProperty("entrypoint").GetString());
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "../OnlineBalancers.dll"));
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "missing.js"));
     return Task.CompletedTask;

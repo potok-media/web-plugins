@@ -41,29 +41,34 @@ export function createEpisodeService({ client, translate, accountVault = null, a
       query: sourceQuery(stream, context),
       ...(account ? { account: providerAccountEnvelope(id, account) } : {}),
     });
-    let episodes = (response.episodes || []).map(item => ({
-      id: item.id,
-      season: item.season,
-      episode: item.number,
-      title: item.title || translate('episodes.fallbackTitle', { number: item.number }),
-      url: item.url || '',
-      voice: item.voice || stream.voice || '',
-      provider: stream.provider,
-      providerId: providerId(stream),
-      sourceId: sourceId(stream),
-      quality: stream.quality,
-      query: stream.query,
-      audios: (item.audios || []).map(audio => ({
+    let episodes = (response.episodes || []).map(item => {
+      const audios = (item.audios || []).map(audio => ({
         id: audio.id,
         name: audio.name,
         url: audio.url || item.url || '',
+        locator: audio.locator || null,
         provider: stream.provider,
         providerId: providerId(stream),
         sourceId: sourceId(stream),
         quality: stream.quality,
         query: stream.query,
-      })),
-    }));
+      }));
+      return {
+        id: item.id,
+        season: item.season,
+        episode: item.number,
+        title: item.title || translate('episodes.fallbackTitle', { number: item.number }),
+        url: item.url || '',
+        locator: item.locator || audios[0]?.locator || null,
+        voice: item.voice || stream.voice || '',
+        provider: stream.provider,
+        providerId: providerId(stream),
+        sourceId: sourceId(stream),
+        quality: stream.quality,
+        query: stream.query,
+        audios,
+      };
+    });
 
     // Single-source callers (the continue-watching resume above all) must attach the ARM
     // identity like the grouped flow does: without workId/episodeId the host falls back to
