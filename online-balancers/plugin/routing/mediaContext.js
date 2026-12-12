@@ -11,6 +11,33 @@ export function sanitizeTitle(value) {
   return letters ? letters.join(' ').trim() : '';
 }
 
+function mediaIdentifiers(value) {
+  const identifiers = [];
+  const seen = new Set();
+  const add = (type, rawValue) => {
+    const rawType = String(type || '').trim().toLowerCase();
+    const normalizedType = ({
+      tmdb_id: 'tmdb',
+      imdb_id: 'imdb',
+      kp: 'kinopoisk',
+      kinopoisk_id: 'kinopoisk',
+    })[rawType] || rawType;
+    const normalizedValue = String(rawValue ?? '').trim();
+    if (!normalizedType || !normalizedValue) return;
+    if (seen.has(normalizedType)) return;
+    seen.add(normalizedType);
+    identifiers.push({ type: normalizedType, value: normalizedValue });
+  };
+
+  for (const identifier of Array.isArray(value.identifiers) ? value.identifiers : []) {
+    add(identifier?.type, identifier?.value);
+  }
+  add('tmdb', numericRouteValue(value.tmdbId));
+  add('imdb', value.imdbId);
+  add('kinopoisk', numericRouteValue(value.kinopoiskId));
+  return identifiers;
+}
+
 export function mediaQuery(value = {}) {
   const workId = value.workId || value.arm?.workId || null;
   const entryId = value.entryId || value.arm?.entryId || null;
@@ -23,6 +50,7 @@ export function mediaQuery(value = {}) {
     year: numericRouteValue(value.year),
     tmdbId: numericRouteValue(value.tmdbId),
     kinopoiskId: numericRouteValue(value.kinopoiskId),
+    identifiers: mediaIdentifiers(value),
     ...(workId ? { workId } : {}),
     ...(entryId ? { entryId } : {}),
     ...(episodeId ? { episodeId } : {}),

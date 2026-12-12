@@ -16,18 +16,22 @@ public sealed class MediaResolverService(
 {
     public async Task<long?> ResolveKinopoiskIdAsync(MediaQuery query, CancellationToken cancellationToken)
     {
+        var kinopoiskId = query.GetNumericIdentifier(MediaIdentifierTypes.Kinopoisk);
+        if (kinopoiskId is > 0)
+            return kinopoiskId;
+
         if (string.IsNullOrWhiteSpace(allohaToken))
             return null;
 
-        if (query.TmdbId is > 0)
+        var tmdbId = query.GetIdentifier(MediaIdentifierTypes.Tmdb);
+        if (!string.IsNullOrWhiteSpace(tmdbId))
         {
-            var tmdbId = query.TmdbId.Value.ToString(CultureInfo.InvariantCulture);
             var resolved = await ResolveCachedAsync("tmdb", tmdbId, cancellationToken);
             if (resolved is > 0)
                 return resolved;
         }
 
-        var imdbId = query.ImdbId?.Trim();
+        var imdbId = query.GetIdentifier(MediaIdentifierTypes.Imdb);
         if (!string.IsNullOrWhiteSpace(imdbId))
             return await ResolveCachedAsync("imdb", imdbId, cancellationToken);
 

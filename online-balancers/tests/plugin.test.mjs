@@ -256,7 +256,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
       voice: null,
       providerId: 'aniliberty',
       sourceId: '42',
-      query: { imdbId: null, kinopoiskId: null, originalTitle: null, title: 'Anime', tmdbId: null, type: 'tv', year: null },
+      query: { identifiers: [], imdbId: null, kinopoiskId: null, originalTitle: null, title: 'Anime', tmdbId: null, type: 'tv', year: null },
       url: 'https://api.test/playback?sourceId=42&ep=1',
     },
   ]);
@@ -405,7 +405,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // information, not a fake voice); the real voice label and each candidate's OWN provider
   // identity (the merged list spans AniLiberty + two Kodik sources) ride along — urls are the
   // candidates' own links, never fabricated `?audio=N` variants of one stream.
-  const mergedQuery = { imdbId: null, kinopoiskId: null, originalTitle: null, title: 'Anime', tmdbId: null, type: null, year: null };
+  const mergedQuery = { identifiers: [], imdbId: null, kinopoiskId: null, originalTitle: null, title: 'Anime', tmdbId: null, type: null, year: null };
   assert.deepEqual(played[0].playlist[played[0].playlistIndex].audios, [
     {
       name: '1080p · AniLiberty', label: '1080p · AniLiberty',

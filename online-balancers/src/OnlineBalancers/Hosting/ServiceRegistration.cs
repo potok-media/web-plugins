@@ -23,13 +23,16 @@ public static class ServiceRegistration
         var proxyCatalog = BalancerProxyCatalog.Load(Path.Combine(AppContext.BaseDirectory, "cfg.yaml"));
         services.AddSingleton(proxyCatalog);
         services.AddSingleton<StickyProxyRouter>();
+        services.AddTransient<ProviderHttpLoggingHandler>();
         services.AddHttpClient("upstream", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(20);
             client.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
-        }).ConfigurePrimaryHttpMessageHandler(serviceProvider => new SessionRoutingHandler(
-            serviceProvider.GetRequiredService<BalancerProxyCatalog>().AllEndpoints));
+        })
+            .AddHttpMessageHandler<ProviderHttpLoggingHandler>()
+            .ConfigurePrimaryHttpMessageHandler(serviceProvider => new SessionRoutingHandler(
+                serviceProvider.GetRequiredService<BalancerProxyCatalog>().AllEndpoints));
         services.AddHttpClient("stream", client =>
         {
             client.Timeout = Timeout.InfiniteTimeSpan;

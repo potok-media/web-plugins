@@ -98,14 +98,17 @@ public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) :
 
     private Task<IReadOnlyList<KodikResult>> GetResultsAsync(MediaQuery query, CancellationToken cancellationToken)
     {
+        var kinopoiskId = query.GetIdentifier(MediaIdentifierTypes.Kinopoisk);
         var title = !string.IsNullOrWhiteSpace(query.OriginalTitle)
             ? query.OriginalTitle
             : query.Title;
-        var cacheKey = $"kodik:search:title:{title}";
+        var cacheKey = $"kodik:search:kp:{kinopoiskId}:title:{title}";
         return CachedAsync<IReadOnlyList<KodikResult>>(cacheKey, TimeSpan.FromMinutes(40), async () =>
         {
             var results = new List<KodikResult>();
-            if (!string.IsNullOrWhiteSpace(title))
+            if (!string.IsNullOrWhiteSpace(kinopoiskId))
+                await AddResultsAsync(results, "kinopoisk_id", kinopoiskId, cancellationToken);
+            if (results.Count == 0 && !string.IsNullOrWhiteSpace(title))
                 await AddResultsAsync(results, "title", title, cancellationToken);
 
             return results;
