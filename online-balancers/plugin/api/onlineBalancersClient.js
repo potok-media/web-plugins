@@ -20,12 +20,8 @@ export function resolveApiBase(baseUri) {
 
 export function createOnlineBalancersClient({
   apiBase = resolveApiBase(),
-  fetchImpl = globalThis.fetch,
   sessionId = createOnlineSessionId(),
 } = {}) {
-  if (typeof fetchImpl !== 'function') {
-    throw new Error('Online Balancers: fetch transport is unavailable');
-  }
   const base = String(apiBase).replace(/\/+$/, '');
   const headers = Object.freeze({
     'Content-Type': 'application/json',
@@ -33,20 +29,8 @@ export function createOnlineBalancersClient({
   });
 
   async function post(path, body) {
-    const response = await fetchImpl(`${base}${path}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-      let message = `Online Balancers: HTTP ${response.status}`;
-      try {
-        const problem = await response.json();
-        message = problem.detail || problem.title || message;
-      } catch {}
-      throw new Error(message);
-    }
-    return response.json();
+    const response = await PotokSDK.http.post(`${base}${path}`, body, headers);
+    return response.data;
   }
 
   // Streaming search: the backend answers with NDJSON chunks — one per finished provider
@@ -54,48 +38,39 @@ export function createOnlineBalancersClient({
   // Each provider chunk is forwarded to onProviderResult as it arrives; the promise
   // resolves with the done payload and rejects if the stream ends without it.
   async function streamSearch(path, body, onProviderResult) {
-    const response = await fetchImpl(`${base}${path}`, {
+    let buffer = '';
+    let doneResponse;
+
+    const consumeLine = (line) => {
+      if (!line) return;
+      const chunk = JSON.parse(line);
+      if (chunk.type === 'done') {
+        doneResponse = chunk.response;
+        return;
+      }
+      onProviderResult?.(chunk);
+    };
+
+    const consumeChunk = (rawChunk) => {
+      buffer += String(rawChunk ?? '');
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        consumeLine(buffer.slice(0, newline).trim());
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf('\n');
+      }
+    };
+
+    await PotokSDK.http.stream({
+      url: `${base}${path}`,
       method: 'POST',
       headers,
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-      let message = `Online Balancers: HTTP ${response.status}`;
-      try {
-        const problem = await response.json();
-        message = problem.detail || problem.title || message;
-      } catch {}
-      throw new Error(message);
-    }
-    const reader = response.body?.getReader?.();
-    if (!reader) return response.json();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    return new Promise((resolve, reject) => {
-      const pump = async () => {
-        const { done, value } = await reader.read();
-        if (done) {
-          reject(new Error('Online Balancers: search stream ended without a done chunk'));
-          return;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        let newline = buffer.indexOf('\n');
-        while (newline >= 0) {
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
-          newline = buffer.indexOf('\n');
-          if (!line) continue;
-          const chunk = JSON.parse(line);
-          if (chunk.type === 'done') {
-            resolve(chunk.response);
-            return;
-          }
-          onProviderResult?.(chunk);
-        }
-        await pump();
-      };
-      pump().catch(reject);
-    });
+      body,
+    }, consumeChunk);
+
+    consumeLine(buffer.trim());
+    if (doneResponse !== undefined) return doneResponse;
+    throw new Error('Online Balancers: search stream ended without a done chunk');
   }
 
   return Object.freeze({
