@@ -158,29 +158,33 @@ export function createPlaybackSettings({
   };
 
   const settings = [];
-  if (players.length > 1) {
-    settings.push({
-      id: 'online-source',
-      type: 'select',
-      label: translate('filters.source'),
-      selectedId: selection.player.id,
-      options: players.map(player => ({ id: player.id, label: player.name || player.id })),
-      onChange(playerId, context) {
-        const player = findByIdentity(players, playerId);
-        const voice = findByIdentity(
-          player?.voices || [],
-          selection.voice.id,
-          selection.voice.name,
-        );
-        const quality = findByIdentity(
-          voice?.qualities || [],
-          context.quality,
-          selection.quality.name,
-        );
-        switchTo(player && voice && quality ? { player, voice, quality } : null, context);
-      },
-    });
-  }
+  const sourceDisabled = players.length <= 1;
+  settings.push({
+    id: 'online-source',
+    type: 'select',
+    label: translate('filters.source'),
+    selectedId: selection.player.id,
+    options: players.map(player => ({
+      id: player.id,
+      label: player.name || player.id,
+      ...(sourceDisabled ? { disabled: true } : {}),
+    })),
+    onChange(playerId, context) {
+      if (sourceDisabled) return;
+      const player = findByIdentity(players, playerId);
+      const voice = findByIdentity(
+        player?.voices || [],
+        selection.voice.id,
+        selection.voice.name,
+      );
+      const quality = findByIdentity(
+        voice?.qualities || [],
+        context.quality,
+        selection.quality.name,
+      );
+      switchTo(player && voice && quality ? { player, voice, quality } : null, context);
+    },
+  });
 
   if (selection.player.voices.length > 1) {
     settings.push({

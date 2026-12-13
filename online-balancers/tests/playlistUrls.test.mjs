@@ -211,6 +211,18 @@ test('a multi-voice response is resolved once and exposes local voice and qualit
     { url: 'https://cdn.test/dub-b-1080.m3u8', quality: '1080p' },
     { url: 'https://cdn.test/dub-b-720.m3u8', quality: '720p' },
   ]);
+  const sourceSetting = currentItem(payload).settings.find(setting => setting.id === 'online-source');
+  assert.equal(sourceSetting.selectedId, 'kodik');
+  assert.deepEqual(sourceSetting.options, [
+    { id: 'kodik', label: 'Kodik', disabled: true },
+  ]);
+  sourceSetting.onChange('kodik', {
+    playlistIndex: 0,
+    episodeId: '1:1',
+    positionSec: 42.5,
+    quality: '1080p',
+  });
+  assert.equal(switches.length, 0);
   const voiceSetting = currentItem(payload).settings.find(setting => setting.id === 'online-voice');
   assert.equal(voiceSetting.selectedId, 'dub-b');
   voiceSetting.onChange('dub-a', {
@@ -766,6 +778,7 @@ test('cross-provider player trees merge into one local source control', async ()
   assert.ok(calls.every(call => !Object.hasOwn(call, 'voice')));
   const sourceSetting = currentItem(first).settings.find(setting => setting.id === 'online-source');
   assert.deepEqual(sourceSetting.options.map(option => option.id), ['aniliberty', 'kodik']);
+  assert.ok(sourceSetting.options.every(option => option.disabled !== true));
   const callsBeforeSwitch = calls.length;
   sourceSetting.onChange('kodik', {
     playlistIndex: first.playlistIndex,
