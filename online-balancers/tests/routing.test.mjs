@@ -21,6 +21,7 @@ test('route values are normalized into a backend media query', () => {
     year: null,
     tmdbId: 10,
     kinopoiskId: null,
+    identifiers: [{ type: 'tmdb', value: '10' }],
   });
 });
 
@@ -45,8 +46,28 @@ test('plugin page URL and route parser keep media identity fields', () => {
     year: 2024,
     tmdbId: 10,
     kinopoiskId: 20,
+    identifiers: [
+      { type: 'tmdb', value: '10' },
+      { type: 'imdb', value: 'tt42' },
+      { type: 'kinopoisk', value: '20' },
+    ],
     workId: 'work-10',
     entryId: 'entry-1',
     episodeId: 'episode-3',
   });
+});
+
+test('media query preserves supplied identifiers and removes exact duplicates', () => {
+  assert.deepEqual(mediaQuery({
+    identifiers: [
+      { type: 'imdb', value: 'tt42' },
+      { type: 'shikimori', value: '7' },
+    ],
+    imdbId: 'tt42',
+    tmdbId: 10,
+  }).identifiers, [
+    { type: 'imdb', value: 'tt42' },
+    { type: 'shikimori', value: '7' },
+    { type: 'tmdb', value: '10' },
+  ]);
 });

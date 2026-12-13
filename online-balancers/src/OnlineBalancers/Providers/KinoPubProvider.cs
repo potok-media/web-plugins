@@ -185,13 +185,14 @@ public sealed class KinoPubProvider(HttpClient http, IMemoryCache? cache = null)
             throw new ProviderException("KinoWatch (KinoPub) did not return a playable stream.");
 
         var variants = streams.Select(s => new PlaybackVariant(
-            Url: ProviderParsing.AbsoluteHttps(s.Url!)
+            Url: ProviderParsing.AbsoluteHttps(s.Url!),
+            Quality: s.RawQuality
         )).ToList();
 
         var primary = variants[0];
         return new ResolvedPlayback(
             primary.Url,
-            Quality: null,
+            Quality: primary.Quality,
             locator.Voice,
             Variants: variants);
     }

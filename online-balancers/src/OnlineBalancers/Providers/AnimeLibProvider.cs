@@ -110,20 +110,26 @@ public sealed class AnimeLibProvider(HttpClient http, IMemoryCache? cache = null
         {
             if (!string.Equals(player.Team, locator.Voice, StringComparison.Ordinal))
                 continue;
-            var stream = player.Qualities
+            var streams = player.Qualities
                 .Where(quality => !string.IsNullOrWhiteSpace(quality.Href))
                 .Where(quality => servers.TryGetValue(player.VideoDomain ?? string.Empty, out _))
                 .OrderByDescending(quality => quality.Quality)
                 .Select(quality => (
                     Url: $"{servers[player.VideoDomain ?? string.Empty]}/{quality.Href!.TrimStart('/')}",
                     Quality: quality.Quality))
-                .FirstOrDefault();
-            if (stream.Url is not null)
-                return new ResolvedPlayback(stream.Url, $"{stream.Quality}p", player.Team);
+                .ToArray();
+            if (streams.Length > 0)
+                return new ResolvedPlayback(
+                    streams[0].Url,
+                    $"{streams[0].Quality}p",
+                    player.Team,
+                    Variants: streams
+                        .Select(stream => new PlaybackVariant(stream.Url, $"{stream.Quality}p"))
+                        .ToArray());
         }
 
         // Fall back to any team when the requested voice carried no streams.
-        var fallback = players
+        var fallbackStreams = players
             .Where(player => servers.TryGetValue(player.VideoDomain ?? string.Empty, out _))
             .SelectMany(player => player.Qualities
                 .Where(quality => !string.IsNullOrWhiteSpace(quality.Href))
@@ -132,10 +138,18 @@ public sealed class AnimeLibProvider(HttpClient http, IMemoryCache? cache = null
                     Quality: quality.Quality,
                     Team: player.Team)))
             .OrderByDescending(stream => stream.Quality)
-            .FirstOrDefault();
-        if (fallback.Url is null)
+            .ToArray();
+        if (fallbackStreams.Length == 0)
             throw new ProviderException("AnimeLib did not return a playable stream.");
-        return new ResolvedPlayback(fallback.Url, $"{fallback.Quality}p", fallback.Team);
+        var fallback = fallbackStreams[0];
+        return new ResolvedPlayback(
+            fallback.Url,
+            $"{fallback.Quality}p",
+            fallback.Team,
+            Variants: fallbackStreams
+                .Where(stream => string.Equals(stream.Team, fallback.Team, StringComparison.Ordinal))
+                .Select(stream => new PlaybackVariant(stream.Url, $"{stream.Quality}p"))
+                .ToArray());
     }
 
     private Task<IReadOnlyList<AnimeLibEpisode>> LoadEpisodesAsync(string slug, CancellationToken cancellationToken) =>

@@ -3,6 +3,130 @@ import test from 'node:test';
 
 import { createOnlineBalancersClient, resolveApiBase } from '../plugin/api/onlineBalancersClient.js';
 
+test('API client sends one page session id with regular and streaming requests', async () => {
+  const calls = [];
+  const done = `${JSON.stringify({ type: 'done', response: { items: [], errors: {} } })}\n`;
+  const client = createOnlineBalancersClient({
+    apiBase: 'https://api.test',
+    sessionId: 'page-session-1',
+    fetchImpl: async (url, options) => {
+      calls.push({ path: new URL(url).pathname, headers: options.headers });
+      return {
+        ok: true,
+        json: async () => ({}),
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(done));
+            controller.close();
+          },
+        }),
+      };
+    },
+  });
+
+  await client.getEpisodes({ provider: 'kodik', sourceId: '1', query: {} });
+  await client.search({ title: 'Anime' }, ['kodik']);
+
+  assert.deepEqual(calls, [
+    {
+      path: '/api/v1/episodes',
+      headers: { 'Content-Type': 'application/json', 'X-Potok-Online-Session': 'page-session-1' },
+    },
+    {
+      path: '/api/v1/search',
+      headers: { 'Content-Type': 'application/json', 'X-Potok-Online-Session': 'page-session-1' },
+    },
+  ]);
+});
+
+test('API client sends episodes and playback batch through fetch with the page session header', async () => {
+  const calls = [];
+  const client = createOnlineBalancersClient({
+    apiBase: 'https://online.test',
+    sessionId: 'page-session-batch',
+    http: {
+      async request() {
+        throw new Error('PotokSDK HTTP must not handle backend requests');
+      },
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+
+  await client.getEpisodes({ provider: 'kodik', sourceId: '1', query: {} });
+  await client.resolvePlaybacks([
+    { id: 'current', provider: 'kodik', sourceId: '1', query: {} },
+  ]);
+
+  assert.deepEqual(calls.map(({ url, options }) => ({
+    path: new URL(url).pathname,
+    method: options.method,
+    headers: options.headers,
+    body: JSON.parse(options.body),
+  })), [
+    {
+      path: '/api/v1/episodes',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Potok-Online-Session': 'page-session-batch',
+      },
+      body: { provider: 'kodik', sourceId: '1', query: {} },
+    },
+    {
+      path: '/api/v1/playback/batch',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Potok-Online-Session': 'page-session-batch',
+      },
+      body: {
+        items: [{ id: 'current', provider: 'kodik', sourceId: '1', query: {} }],
+      },
+    },
+  ]);
+});
+
+test('streaming search always uses fetch and never PotokSDK HTTP', async () => {
+  const calls = [];
+  const done = `${JSON.stringify({ type: 'done', response: { items: [], errors: {} } })}\n`;
+  const client = createOnlineBalancersClient({
+    apiBase: 'https://online.test',
+    sessionId: 'page-session-search',
+    http: {
+      async request() {
+        throw new Error('request transport must not handle streaming search');
+      },
+      async stream() {
+        throw new Error('stream transport must not handle streaming search');
+      },
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(done));
+            controller.close();
+          },
+        }),
+      };
+    },
+  });
+
+  await client.search({ title: 'Anime' }, ['kodik']);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://online.test/api/v1/search');
+  assert.deepEqual(calls[0].options.headers, {
+    'Content-Type': 'application/json',
+    'X-Potok-Online-Session': 'page-session-search',
+  });
+});
+
 test('API client derives its origin from the served plugin module and forwards provider filters', async () => {
   const calls = [];
   const client = createOnlineBalancersClient({
@@ -20,6 +144,18 @@ test('API client derives its origin from the served plugin module and forwards p
     providers: ['kodik'],
   });
   assert.equal(client.audioUrl('ticket', 'mp4'), 'https://api.test/api/v1/audio/ticket.mp4');
+});
+
+test('API client falls back to the sandbox page origin when runtime API context is absent', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { baseURI: 'https://online.potok.rip/plugin/media/42' };
+
+  try {
+    assert.equal(resolveApiBase(), 'https://online.potok.rip');
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
 });
 
 test('API client exposes problem details from failed requests', async () => {

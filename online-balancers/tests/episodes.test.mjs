@@ -22,6 +22,37 @@ test('episodes from several providers merge while preserving playback candidates
   assert.deepEqual(episode.audios.map(item => item.providerId), ['a', 'b']);
 });
 
+test('episode loading preserves provider playback locators', async () => {
+  const service = createEpisodeService({
+    client: {
+      async getEpisodes() {
+        return {
+          seasonsCount: 1,
+          episodes: [{
+            id: 'anidub:episode-1',
+            season: 1,
+            number: 1,
+            title: '1 серия',
+            audios: [{ id: 'anidub:audio-1', name: 'AniDUB', locator: 'encoded-locator' }],
+          }],
+        };
+      },
+    },
+    translate: key => key,
+  });
+
+  const result = await service.fetchEpisodes({
+    id: 'anidub:source-1',
+    providerId: 'anidub',
+    provider: 'AniDUB',
+    sourceId: 'source-1',
+    query: {},
+  }, {});
+
+  assert.equal(result.episodes[0].locator, 'encoded-locator');
+  assert.equal(result.episodes[0].audios[0].locator, 'encoded-locator');
+});
+
 test('movie groups become a single playable pseudo-episode', () => {
   const episode = movieEpisode({
     id: 'group:movie',

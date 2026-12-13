@@ -1,11 +1,11 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Logging;
-using Microsoft.AspNetCore.Http;
 using OnlineBalancers;
 using OnlineBalancers.Providers;
 
@@ -15,6 +15,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("AnimeGo exposes translations and resolves an HLS stream", AnimeGoContract),
     ("AnimeGo supports the current player/videos contract", AnimeGoCurrentContract),
     ("Kodik maps API seasons and decodes player streams", KodikContract),
+    ("Kodik prefers a Kinopoisk identifier and never searches by IMDb", KodikIdentifierPriorityContract),
     ("Kodik supports the current spaced bootstrap contract", KodikCurrentPlayerContract),
     ("KinoPub uses a request account for search, episodes and audio selection", KinoPubContract),
     ("KinoPub finds multi-season series like The Mentalist with Russian title and broadcast season year", KinoPubMentalistContract),
@@ -24,8 +25,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Animevost parses the DLE search, page playlist and frame streams", AnimevostContract),
     ("LordFilm parses DLE search and the nextembed player config", LordFilmContract),
     ("VideoHUB resolves a movie directly from its search source id", VideoHubMovieContract),
+    ("VideoHUB accepts a Kinopoisk identifier from the identifier set", VideoHubIdentifierContract),
     ("VideoHUB falls back from an unresolved Alloha TMDB lookup to IMDb", VideoHubImdbFallbackContract),
     ("VideoHUB degrades to no result when Alloha is unavailable", VideoHubAllohaFailureContract),
+    ("VeoVeo accepts an IMDb identifier from the identifier set", VeoVeoIdentifierContract),
     ("RUTUBE finds full-length movies and resolves play options", RutubeMovieContract),
     ("RUTUBE accepts film queries without a release year", RutubeRelaxedMovieContract),
     ("RUTUBE falls back to the original movie title", RutubeOriginalTitleFallbackContract),
@@ -35,6 +38,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("KinoWatch persists renewable credentials and rotates them", KinoWatchTokenLifecycleContract),
     ("KinoWatch reports expired authorization instead of an empty search", KinoWatchExpiredTokenContract),
     ("Alloha keeps account tokens request-scoped across search and playback", AllohaContract),
+    ("Alloha chooses supported identifiers locally and falls back between them", AllohaIdentifierFallbackContract),
+    ("Media identifiers keep legacy fields backward compatible", MediaIdentifiersContract),
     ("Rezka uses the local account session for episodes and playback headers", RezkaContract),
     ("Provider search isolates failures and honors the requested source set", ProviderSearchContract),
     ("Provider search removes irrelevant title matches", ProviderSearchRelevanceContract),
@@ -46,9 +51,16 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Playback cache keeps account credentials isolated", PlaybackAccountCacheIsolationContract),
     ("Provider search caches each provider result for one hour", ProviderSearchCacheContract),
     ("Stream relay forwards provider headers and rewrites every HLS resource", StreamRelayContract),
+    ("Proxy config keeps a page session sticky and distributes sessions across the pool", ProxyRoutingContract),
+    ("Playback resolution and stream tickets keep the selected session proxy", ProxyPlaybackContract),
+    ("Search runs under the session proxy and partitions its cache by proxy", ProxySearchContract),
+    ("Backend accepts the plugin session header and rejects malformed ids", OnlineSessionHeaderContract),
     ("Paid provider accounts are scoped and field-allowlisted", ProviderAccountContract),
     ("Service registration discovers all backend providers", ProviderDiscoveryContract),
     ("Provider failures log one structured error and rethrow", ProviderLoggingContract),
+    ("Provider HTTP logging records one sanitized request", ProviderHttpRequestLoggingContract),
+    ("Provider HTTP logging includes the complete upstream error body", ProviderHttpErrorLoggingContract),
+    ("Provider HTTP logging includes transport exceptions", ProviderHttpExceptionLoggingContract),
     ("A stuck provider times out on its own budget and never blocks the search", ProviderTimeoutContract),
     ("Streaming search emits provider chunks in completion order before the final response", ProviderStreamingContract),
     ("An unexpected provider exception lands in errors without failing the batch", ProviderCatchAllContract),
@@ -153,7 +165,7 @@ static async Task KodikContract()
     const string encodedStream = "https://cdn.test/manifest.m3u8";
     var http = FakeHttp.Create(request => request.RequestUri!.Host switch
     {
-        "kodik-api.com" => api,
+        "kodik-api.com" => KodikSearchResponse(request, api),
         "kodikplayer.com" when request.RequestUri.AbsolutePath.StartsWith("/video/") => iframe,
         "kodikplayer.com" when request.RequestUri.AbsolutePath.Contains("app.player") => $"type:\"POST\",url:atob(\"{encodedEndpoint}\")",
         "kodikplayer.com" when request.RequestUri.AbsolutePath == "/get-video" => $"{{\"720\":[{{\"src\":\"{encodedStream}\"}}]}}",
@@ -176,6 +188,46 @@ static async Task KodikContract()
     Equal("720p", playback.Quality);
 }
 
+static string KodikSearchResponse(HttpRequestMessage request, string response)
+{
+    var query = request.RequestUri!.Query;
+    Equal(true, query.Contains("title=Test%20Anime", StringComparison.Ordinal));
+    Equal(false, query.Contains("imdb_id=", StringComparison.Ordinal));
+    Equal(false, query.Contains("kinopoisk_id=", StringComparison.Ordinal));
+    return response;
+}
+
+static async Task KodikIdentifierPriorityContract()
+{
+    var calls = new List<Uri>();
+    var http = FakeHttp.Create(request =>
+    {
+        calls.Add(request.RequestUri!);
+        return """
+            {"results":[{"id":"kodik-kp","title":"Блич","title_orig":"Bleach","type":"anime-serial","year":2022}]}
+            """;
+    });
+    var provider = new KodikProvider(http);
+    var query = new MediaQuery(
+        "tv",
+        "Блич",
+        "BLEACH",
+        "tt0434665",
+        2022,
+        30984,
+        null,
+        [
+            new MediaIdentifier(MediaIdentifierTypes.Imdb, "tt0434665"),
+            new MediaIdentifier(MediaIdentifierTypes.Kinopoisk, "123456"),
+        ]);
+
+    Equal("kodik-kp", Single(await provider.SearchAsync(query, default)).SourceId);
+    Equal(1, calls.Count);
+    Contains("kinopoisk_id=123456", calls[0].Query);
+    Equal(false, calls[0].Query.Contains("imdb_id=", StringComparison.Ordinal));
+    Equal(false, calls[0].Query.Contains("title=", StringComparison.Ordinal));
+}
+
 static async Task AnimeGoCurrentContract()
 {
     const string searchHtml = """
@@ -193,7 +245,12 @@ static async Task AnimeGoCurrentContract()
         </div>
         """;
     const string videoHtml = """
+        <button data-player="//aniboom.one/embed/amber" data-provider-slug="aniboom" data-translation-id="10" data-translation-title="Amber"></button>
+        <button data-player="//aniboom.one/embed/jam-club" data-provider-slug="aniboom" data-translation-id="20" data-translation-title="JAM CLUB"></button>
+        <button data-player="//aniboom.one/embed/anilibria" data-provider-slug="aniboom" data-translation-id="30" data-translation-title="AniLibria"></button>
         <button data-player="//kodikplayer.com/video/current-link" data-provider-slug="kodik" data-translation-id="20" data-translation-title="Дубляж B"></button>
+        <button data-player="/cdn-iframe/123/1/1" data-provider-slug="cvh" data-translation-id="40" data-translation-title="CVH Voice"></button>
+        <button data-player="//unknown.test/embed/ignored" data-provider-slug="future-player" data-translation-id="50" data-translation-title="Future Voice"></button>
         """;
     const string iframe = """
         <script src="/assets/js/app.player_deadbeef.js"></script><script>advertDebug=false;domain="d";d_sign="ds";pd="p";pd_sign="ps";ref="r";ref_sign="rs";vInfo.type='anime';vInfo.hash='h';vInfo.id='i';preview-icons=true;</script>
@@ -204,9 +261,18 @@ static async Task AnimeGoCurrentContract()
         ("GET", "animego.me", "/search/anime") => searchHtml,
         ("GET", "animego.me", "/player/777") => System.Text.Json.JsonSerializer.Serialize(new { status = "success", data = new { content = playerHtml } }),
         ("GET", "animego.me", "/player/videos/5001") => System.Text.Json.JsonSerializer.Serialize(new { status = "success", data = new { content = videoHtml } }),
+        ("GET", "aniboom.one", "/embed/amber") => """<script>window.data={"hls":"{\"src\":\"//cdn.test/amber.m3u8\"}"};</script>""",
+        ("GET", "aniboom.one", "/embed/jam-club") => """<script>window.data={"hls":"{\"src\":\"//cdn.test/jam-club.m3u8\"}"};</script>""",
+        ("GET", "aniboom.one", "/embed/anilibria") => """<script>window.data={"hls":"{\"src\":\"//cdn.test/anilibria.m3u8\"}"};</script>""",
         ("GET", "kodikplayer.com", "/video/current-link") => iframe,
         ("GET", "kodikplayer.com", "/assets/js/app.player_deadbeef.js") => $"type:\"POST\",url:atob(\"{encodedEndpoint}\")",
-        ("POST", "kodikplayer.com", "/get-video") => "{\"720\":[{\"src\":\"https://cdn.test/current.m3u8\"}]}",
+        ("POST", "kodikplayer.com", "/get-video") => "{\"1080\":[{\"src\":\"https://cdn.test/current-1080.m3u8\"}],\"720\":[{\"src\":\"https://cdn.test/current-720.m3u8\"}]}",
+        ("GET", "plapi.cdnvideohub.com", "/api/v1/player/sv/playlist") => """
+            {"items":[{"vkId":"cvh-video","voiceStudio":"CVH Voice","voiceType":"Дубляж","season":1,"episode":1}]}
+            """,
+        ("GET", "plapi.cdnvideohub.com", "/api/v1/player/sv/video/cvh-video") => """
+            {"sources":{"mpegFullHdUrl":"https://cdn.test/cvh-1080.m3u8","mpegHighUrl":"https://cdn.test/cvh-720.m3u8"}}
+            """,
         _ => throw new InvalidOperationException(request.RequestUri.ToString()),
     });
     var provider = new AnimeGoProvider(http);
@@ -222,8 +288,40 @@ static async Task AnimeGoCurrentContract()
     Equal(1d, episode.Number);
 
     var playback = await provider.ResolveAsync(new PlaybackSelection("777", query, 1, 1, null, episode.Locator), default);
-    Equal("https://cdn.test/current.m3u8", playback.Url);
-    Equal("Дубляж B", playback.Voice);
+    Equal("https://cdn.test/amber.m3u8", playback.Url);
+    Equal("Amber", playback.Voice);
+    Equal("aniboom", playback.Player);
+    Equal(3, playback.Players!.Count);
+
+    var aniboom = playback.Players.Single(item => item.Id == "aniboom");
+    Equal("AniBoom", aniboom.Name);
+    Equal("Amber|JAM CLUB|AniLibria", string.Join('|', aniboom.Voices.Select(item => item.Name)));
+    Equal("https://cdn.test/amber.m3u8", aniboom.Voices[0].Qualities[0].Url);
+
+    var kodik = playback.Players.Single(item => item.Id == "kodik");
+    Equal("1080p|720p", string.Join('|', kodik.Voices[0].Qualities.Select(item => item.Quality)));
+    Equal("https://cdn.test/current-1080.m3u8", kodik.Voices[0].Qualities[0].Url);
+
+    var cvh = playback.Players.Single(item => item.Id == "cvh");
+    Equal("CVH", cvh.Name);
+    Equal("1080p|720p", string.Join('|', cvh.Voices[0].Qualities.Select(item => item.Quality)));
+    Equal("https://cdn.test/cvh-1080.m3u8", cvh.Voices[0].Qualities[0].Url);
+
+    using var streamCache = new MemoryCache(new MemoryCacheOptions());
+    var service = new PlaybackService(
+        new ProviderRegistry([provider]),
+        new StreamTicketService(streamCache));
+    var response = await service.ResolveAsync(
+        new PlaybackRequest("animego", "777", query, 1, 1, null, episode.Locator),
+        "https://plugin.test",
+        default);
+    Equal(3, response.Players!.Count);
+    Equal(true, response.Players
+        .SelectMany(player => player.Voices)
+        .SelectMany(voice => voice.Qualities)
+        .All(quality => quality.StreamUrl.StartsWith(
+            "https://plugin.test/stream/",
+            StringComparison.Ordinal)));
 }
 
 static async Task KodikCurrentPlayerContract()
@@ -459,6 +557,65 @@ static async Task AllohaContract()
     Equal(true, secretSeenOnlyInDirectRequest);
     Equal("https://cdn.test/movie-1080.m3u8", playback.Url);
     Equal(0, cache.Count);
+}
+
+static async Task AllohaIdentifierFallbackContract()
+{
+    var calls = new List<Uri>();
+    var http = FakeHttp.Create(request =>
+    {
+        calls.Add(request.RequestUri!);
+        if (request.RequestUri!.Query.Contains("tmdb=30984", StringComparison.Ordinal))
+            return "{\"data\":null}";
+        if (request.RequestUri.Query.Contains("imdb=tt0434665", StringComparison.Ordinal))
+        {
+            return """
+                {"data":{"name":"Блич","original_name":"BLEACH","year":2004,"token":"bleach-token","category":{"slug":"serial"}}}
+                """;
+        }
+        throw new InvalidOperationException(request.RequestUri.ToString());
+    });
+    var provider = new AllohaProvider(http);
+    var context = ProviderRequestContext.For(provider, new ProviderAccount("alloha",
+        new Dictionary<string, string>
+        {
+            ["apiToken"] = "api-private",
+            ["secretToken"] = "secret-private",
+        }));
+    var query = new MediaQuery(
+        "tv",
+        "Блич",
+        "BLEACH",
+        null,
+        2004,
+        null,
+        null,
+        [
+            new MediaIdentifier(MediaIdentifierTypes.Imdb, "tt0434665"),
+            new MediaIdentifier(MediaIdentifierTypes.Tmdb, "30984"),
+        ]);
+
+    Equal("bleach-token", Single(await provider.SearchAsync(query, context, default)).SourceId);
+    Equal(2, calls.Count);
+    Equal("tmdb=30984", calls[0].Query.TrimStart('?'));
+    Equal("imdb=tt0434665", calls[1].Query.TrimStart('?'));
+}
+
+static Task MediaIdentifiersContract()
+{
+    var legacy = JsonSerializer.Deserialize<MediaQuery>(
+        """{"type":"movie","title":"Movie","imdbId":"tt42","tmdbId":10,"kinopoiskId":20}""",
+        new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    Equal("10", legacy.GetIdentifier(MediaIdentifierTypes.Tmdb));
+    Equal("tt42", legacy.GetIdentifier(MediaIdentifierTypes.Imdb));
+    Equal(20L, legacy.GetNumericIdentifier(MediaIdentifierTypes.Kinopoisk));
+
+    var identifiers = JsonSerializer.Deserialize<MediaQuery>(
+        """{"type":"movie","title":"Movie","identifiers":[{"type":"tmdb_id","value":"99"},{"type":"kp","value":"77"}]}""",
+        new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    Equal("99", identifiers.GetIdentifier(MediaIdentifierTypes.Tmdb));
+    Equal(77L, identifiers.GetNumericIdentifier(MediaIdentifierTypes.Kinopoisk));
+    return Task.CompletedTask;
 }
 
 static async Task RezkaContract()
@@ -703,7 +860,7 @@ static async Task AnimevostContract()
     Equal("2|https://animevost.org/123-test-2-season.html", source.SourceId);
     Equal("Тайтл 2nd Season", source.Title);
     Equal(2020, source.Year);
-    Equal("https://animevost.org/uploads/posts/1.jpg", source.Poster);
+    Equal("https://animevost.one/uploads/posts/1.jpg", source.Poster);
 
     var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
     Equal(2, episodes.Episodes.Count);
@@ -800,6 +957,34 @@ static async Task VideoHubMovieContract()
     Equal("Дубляж", playback.Voice);
 }
 
+static async Task VideoHubIdentifierContract()
+{
+    var calls = new List<Uri>();
+    var http = FakeHttp.Create(request =>
+    {
+        calls.Add(request.RequestUri!);
+        if (request.RequestUri!.Host != "plapi.cdnvideohub.com")
+            throw new InvalidOperationException("VideoHUB must not resolve an already supplied Kinopoisk id.");
+        return "{\"isSerial\":false,\"items\":[{\"vkId\":\"movie-vk-id\"}]}";
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var resolver = new MediaResolverService(http, cache, "env-token");
+    var provider = new VideoHubProvider(http, cache, resolver);
+    var query = new MediaQuery(
+        "movie",
+        "Интерстеллар",
+        "Interstellar",
+        null,
+        2014,
+        null,
+        null,
+        [new MediaIdentifier(MediaIdentifierTypes.Kinopoisk, "258687")]);
+
+    Equal("258687", Single(await provider.SearchAsync(query, default)).SourceId);
+    Equal(1, calls.Count);
+    Equal("pub=12&aggr=kp&id=258687", calls[0].Query.TrimStart('?'));
+}
+
 static async Task VideoHubImdbFallbackContract()
 {
     var calls = new List<Uri>();
@@ -840,6 +1025,29 @@ static async Task VideoHubAllohaFailureContract()
         default);
 
     Equal(0, sources.Count);
+}
+
+static async Task VeoVeoIdentifierContract()
+{
+    Uri? call = null;
+    var http = FakeHttp.Create(request =>
+    {
+        call = request.RequestUri;
+        return "<script>window.MOVIE_ID = 4242;</script>";
+    });
+    var provider = new VeoVeoProvider(http);
+    var query = new MediaQuery(
+        "movie",
+        "Интерстеллар",
+        "Interstellar",
+        null,
+        2014,
+        null,
+        null,
+        [new MediaIdentifier(MediaIdentifierTypes.Imdb, "tt0816692")]);
+
+    Equal("4242", Single(await provider.SearchAsync(query, default)).SourceId);
+    Equal("imdb=tt0816692", call!.Query.TrimStart('?'));
 }
 
 static async Task RutubeMovieContract()
@@ -1147,6 +1355,15 @@ static async Task ApplicationServicesContract()
     Equal(true, playback.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal));
     Equal("m3u8", playback.StreamType);
     Equal("Dub", playback.Voice);
+    Equal("kodik", playback.Player);
+    var player = Single(playback.Players!);
+    Equal("Kodik", player.Name);
+    Equal(2, player.Voices.Count);
+    Equal("Dub", player.Voices[0].Name);
+    Equal(2, player.Voices[0].Qualities.Count);
+    Equal(true, player.Voices
+        .SelectMany(voice => voice.Qualities)
+        .All(quality => quality.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal)));
 }
 
 static async Task PlaybackBatchCacheContract()
@@ -1176,6 +1393,12 @@ static async Task PlaybackBatchCacheContract()
     Equal(1, broken.ResolveCalls);
     Equal(2, first.Items.Count(item => item.Playback is not null));
     Equal(true, first.Items.Single(item => item.Id == "broken").Error!.Contains("failed", StringComparison.Ordinal));
+    var batchPlayback = first.Items.Single(item => item.Id == "good-1").Playback!;
+    var batchPlayer = Single(batchPlayback.Players!);
+    Equal("good", batchPlayer.Id);
+    Equal("1080p|720p", string.Join('|', batchPlayer.Voices[0].Qualities.Select(item => item.Name)));
+    Equal(true, batchPlayer.Voices[0].Qualities.All(quality =>
+        quality.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal)));
 
     var second = await service.ResolveBatchAsync(
         new PlaybackBatchRequest([sameSelection with { Id = "good-3" }]),
@@ -1274,9 +1497,11 @@ static ServiceProvider CacheServices()
 static async Task StreamRelayContract()
 {
     string? referer = null;
+    string? observedProxyKey = null;
     var http = FakeHttp.Create(request =>
     {
         referer = request.Headers.Referrer?.ToString();
+        observedProxyKey = ProxyRouteScope.Current?.Key;
         return """
             #EXTM3U
             #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
@@ -1286,10 +1511,12 @@ static async Task StreamRelayContract()
     using var cache = new MemoryCache(new MemoryCacheOptions());
     var tickets = new StreamTicketService(cache);
     var relay = new StreamRelayService(new StubHttpClientFactory(http), tickets);
+    var proxy = new ProxyEndpoint("relay-proxy", new Uri("socks5://127.0.0.1:8001"), null);
     var relayUrl = tickets.Issue(
         "https://plugin.test",
         "https://vd.test/path/video.m3u8?sig=private",
-        new Dictionary<string, string> { ["Referer"] = "https://hdkino.pub/" });
+        new Dictionary<string, string> { ["Referer"] = "https://hdkino.pub/" },
+        proxy);
     var token = new Uri(relayUrl).Segments[^1];
     var context = new DefaultHttpContext();
     context.Request.Scheme = "https";
@@ -1301,8 +1528,126 @@ static async Task StreamRelayContract()
     context.Response.Body.Position = 0;
     var manifest = await new StreamReader(context.Response.Body).ReadToEndAsync();
     Equal("https://hdkino.pub/", referer);
+    Equal(proxy.Key, observedProxyKey);
     Equal(false, manifest.Contains("vd.test", StringComparison.Ordinal));
     Equal(2, manifest.Split("https://plugin.test/stream/", StringSplitOptions.None).Length - 1);
+    var nestedTokens = manifest.Split('\n')
+        .SelectMany(line => line.Split('"', StringSplitOptions.RemoveEmptyEntries))
+        .Where(value => value.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal))
+        .Select(value => new Uri(value).Segments[^1])
+        .ToArray();
+    Equal(2, nestedTokens.Length);
+    Equal(true, nestedTokens.All(nested => tickets.TryGet(nested, out var ticket) && ticket?.Proxy?.Key == proxy.Key));
+}
+
+static Task ProxyRoutingContract()
+{
+    const string yaml = """
+        balancers:
+          kodik:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://first-user:first-pass@127.0.0.1:8001"
+                - "socks5://second-user:second-pass@127.0.0.1:8002"
+                - "socks5://third-user:third-pass@127.0.0.1:8003"
+          aniliberty:
+            proxy:
+              enabled: false
+              urls:
+                - "socks5://ignored:ignored@127.0.0.1:9001"
+        """;
+    var router = new StickyProxyRouter(BalancerProxyCatalog.Parse(yaml));
+
+    var selected = router.Select("kodik", "page-session-1");
+    Equal(true, selected is not null);
+    Equal(selected!.Key, router.Select("kodik", "page-session-1")!.Key);
+    Equal("first-user", router.Endpoints("kodik").Single(item => item.ProxyUri.Port == 8001).Credentials?.UserName);
+    Equal("first-pass", router.Endpoints("kodik").Single(item => item.ProxyUri.Port == 8001).Credentials?.Password);
+    Equal<ProxyEndpoint?>(null, router.Select("aniliberty", "page-session-1"));
+
+    var used = Enumerable.Range(0, 256)
+        .Select(index => router.Select("kodik", $"page-session-{index}")!.Key)
+        .Distinct(StringComparer.Ordinal)
+        .Count();
+    Equal(3, used);
+    return Task.CompletedTask;
+}
+
+static async Task ProxyPlaybackContract()
+{
+    const string yaml = """
+        balancers:
+          proxy-aware:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://user:pass@127.0.0.1:8001"
+                - "socks5://user:pass@127.0.0.1:8002"
+        """;
+    var router = new StickyProxyRouter(BalancerProxyCatalog.Parse(yaml));
+    var provider = new ProxyAwarePlaybackProvider();
+    using var streamCache = new MemoryCache(new MemoryCacheOptions());
+    var tickets = new StreamTicketService(streamCache);
+    var service = new PlaybackService(new ProviderRegistry([provider]), tickets, router);
+    var query = new MediaQuery("movie", "Movie", null, null, 2026, 10, null);
+
+    var playback = await service.ResolveAsync(
+        new PlaybackRequest(provider.Id, "source", query, null, null, null, null),
+        "https://plugin.test",
+        "page-session-1",
+        CancellationToken.None);
+
+    var expected = router.Select(provider.Id, "page-session-1")!;
+    Equal(expected.Key, provider.ObservedProxyKey);
+    var token = new Uri(playback.StreamUrl).Segments[^1];
+    Equal(true, tickets.TryGet(token, out var ticket));
+    Equal(expected.Key, ticket!.Proxy?.Key);
+}
+
+static async Task ProxySearchContract()
+{
+    const string yaml = """
+        balancers:
+          proxy-search:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://127.0.0.1:8001"
+                - "socks5://127.0.0.1:8002"
+        """;
+    var router = new StickyProxyRouter(BalancerProxyCatalog.Parse(yaml));
+    var firstSession = "page-session-0";
+    var secondSession = Enumerable.Range(1, 1000)
+        .Select(index => $"page-session-{index}")
+        .First(session => router.Select("proxy-search", session)!.Key !=
+            router.Select("proxy-search", firstSession)!.Key);
+    var provider = new ProxyAwareSearchProvider();
+    using var services = CacheServices();
+    var coordinator = new ProviderSearchCoordinator(
+        new ProviderRegistry([provider]),
+        services.GetRequiredService<HybridCache>(),
+        router);
+    var query = new MediaQuery("movie", "Movie", null, null, 2026, 10, null);
+
+    await coordinator.SearchStreamingAsync(query, [provider.Id], null, null, firstSession, CancellationToken.None);
+    await coordinator.SearchStreamingAsync(query, [provider.Id], null, null, firstSession, CancellationToken.None);
+    await coordinator.SearchStreamingAsync(query, [provider.Id], null, null, secondSession, CancellationToken.None);
+
+    Equal(2, provider.ObservedProxyKeys.Count);
+    Equal(2, provider.ObservedProxyKeys.Distinct(StringComparer.Ordinal).Count());
+}
+
+static Task OnlineSessionHeaderContract()
+{
+    var valid = new DefaultHttpContext();
+    valid.Request.Headers[OnlineSession.HeaderName] = "page-session-1";
+    Equal("page-session-1", OnlineSession.Read(valid.Request));
+
+    var invalid = new DefaultHttpContext();
+    invalid.Request.Headers[OnlineSession.HeaderName] = "bad session/value";
+    Throws<ProviderException>(() => OnlineSession.Read(invalid.Request));
+    return Task.CompletedTask;
 }
 
 static Task ProviderAccountContract()
@@ -1343,6 +1688,8 @@ static Task PluginAssetsContract()
     var indexPath = PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "index.js");
     Equal(true, indexPath is not null);
     Equal("text/javascript; charset=utf-8", PluginAssetsEndpoints.ContentTypeFor(indexPath!));
+    using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(pluginRoot, "manifest.json")));
+    Equal("index.js", manifest.RootElement.GetProperty("entrypoint").GetString());
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "../OnlineBalancers.dll"));
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "missing.js"));
     return Task.CompletedTask;
@@ -1410,6 +1757,76 @@ static async Task ProviderLoggingContract()
     // Successful operations stay silent.
     await provider.SearchAsync(query, CancellationToken.None);
     Equal(1, logger.Entries.Count);
+}
+
+static async Task ProviderHttpRequestLoggingContract()
+{
+    var logger = new CapturingProviderHttpLogger();
+    using var handler = new ProviderHttpLoggingHandler(logger)
+    {
+        InnerHandler = new StaticResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+    };
+    using var client = new HttpClient(handler);
+
+    using var response = await client.GetAsync(
+        "https://provider.test/api/search?token=top-secret&q=movie");
+
+    Equal(HttpStatusCode.OK, response.StatusCode);
+    Equal(1, logger.Entries.Count);
+    Equal(LogLevel.Information, logger.Entries[0].Level);
+    Contains("GET https://provider.test/api/search?<redacted>", logger.Entries[0].Message);
+    Equal(false, logger.Entries[0].Message.Contains("top-secret", StringComparison.Ordinal));
+}
+
+static async Task ProviderHttpErrorLoggingContract()
+{
+    const string errorBody = """
+        {"error":"upstream exploded","details":{"request":"provider-42","reason":"database unavailable"}}
+        """;
+    var logger = new CapturingProviderHttpLogger();
+    using var handler = new ProviderHttpLoggingHandler(logger)
+    {
+        InnerHandler = new StaticResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            ReasonPhrase = "Provider Failure",
+            Content = new StringContent(errorBody, Encoding.UTF8, "application/json"),
+        }),
+    };
+    using var client = new HttpClient(handler);
+
+    using var response = await client.GetAsync("https://provider.test/api/item/42");
+
+    Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+    Equal(2, logger.Entries.Count);
+    Equal(LogLevel.Error, logger.Entries[1].Level);
+    Contains("500", logger.Entries[1].Message);
+    Contains("Provider Failure", logger.Entries[1].Message);
+    Contains(errorBody, logger.Entries[1].Message);
+    Equal(errorBody, await response.Content.ReadAsStringAsync());
+}
+
+static async Task ProviderHttpExceptionLoggingContract()
+{
+    var logger = new CapturingProviderHttpLogger();
+    using var handler = new ProviderHttpLoggingHandler(logger)
+    {
+        InnerHandler = new ThrowingHttpHandler(new HttpRequestException("connection reset by peer")),
+    };
+    using var client = new HttpClient(handler);
+
+    try
+    {
+        await client.GetAsync("https://provider.test/api/item/42");
+        throw new InvalidOperationException("Expected provider request to fail.");
+    }
+    catch (HttpRequestException)
+    {
+    }
+
+    Equal(2, logger.Entries.Count);
+    Equal(LogLevel.Error, logger.Entries[1].Level);
+    Contains("GET https://provider.test/api/item/42", logger.Entries[1].Message);
+    Equal("connection reset by peer", logger.Entries[1].Exception?.Message ?? string.Empty);
 }
 
 static void Contains(string expected, string actual)
@@ -1527,6 +1944,32 @@ file sealed class CapturingLogger : ILogger<LoggingOnlineProvider>
         Entries.Add((logLevel, formatter(state, exception)));
 }
 
+file sealed class CapturingProviderHttpLogger : ILogger<ProviderHttpLoggingHandler>
+{
+    public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+    IDisposable? ILogger.BeginScope<TState>(TState state) => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public void Log<TState>(
+        LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter) =>
+        Entries.Add((logLevel, formatter(state, exception), exception));
+}
+
+file sealed class StaticResponseHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken) => Task.FromResult(response(request));
+}
+
+file sealed class ThrowingHttpHandler(Exception exception) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken) => Task.FromException<HttpResponseMessage>(exception);
+}
+
 
 file static class FakeHttp
 {
@@ -1633,6 +2076,33 @@ file sealed class StubProvider(
         throw new NotSupportedException();
 }
 
+file sealed class ProxyAwareSearchProvider : IOnlineProvider
+{
+    public string Id => "proxy-search";
+    public string Name => "Proxy search";
+    public List<string> ObservedProxyKeys { get; } = [];
+
+    public Task<IReadOnlyList<SourceItem>> SearchAsync(MediaQuery query, CancellationToken cancellationToken) =>
+        SearchAsync(query, ProviderRequestContext.Empty, cancellationToken);
+
+    public Task<IReadOnlyList<SourceItem>> SearchAsync(
+        MediaQuery query,
+        ProviderRequestContext context,
+        CancellationToken cancellationToken)
+    {
+        ObservedProxyKeys.Add(ProxyRouteScope.Current?.Key ?? string.Empty);
+        return Task.FromResult<IReadOnlyList<SourceItem>>([
+            new SourceItem(Id, Name, "source", query.Title ?? "Movie", null, query.Year, null, null, null, query.Type ?? "movie"),
+        ]);
+    }
+
+    public Task<EpisodesResult> GetEpisodesAsync(SourceSelection source, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+}
+
 file sealed class SearchConcurrencyTracker
 {
     private int _current;
@@ -1716,7 +2186,49 @@ file sealed class PlaybackStubProvider : IOnlineProvider
     public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
     {
         ResolveCalls++;
-        return Task.FromResult(new ResolvedPlayback("https://cdn.test/master.m3u8", "1080p", "Dub"));
+        var dubQualities = new PlaybackVariant[]
+        {
+            new("https://cdn.test/master-1080.m3u8", "1080p"),
+            new("https://cdn.test/master-720.m3u8", "720p"),
+        };
+        return Task.FromResult(new ResolvedPlayback(
+            dubQualities[0].Url,
+            "1080p",
+            "Dub",
+            Variants: dubQualities,
+            Player: "kodik",
+            Players:
+            [
+                new ResolvedPlaybackPlayer(
+                    "kodik",
+                    "Kodik",
+                    [
+                        new ResolvedPlaybackVoice("dub", "Dub", dubQualities),
+                        new ResolvedPlaybackVoice(
+                            "original",
+                            "Original",
+                            [new PlaybackVariant("https://cdn.test/original-1080.m3u8", "1080p")]),
+                    ]),
+            ]));
+    }
+}
+
+file sealed class ProxyAwarePlaybackProvider : IOnlineProvider
+{
+    public string Id => "proxy-aware";
+    public string Name => "Proxy aware";
+    public string? ObservedProxyKey { get; private set; }
+
+    public Task<IReadOnlyList<SourceItem>> SearchAsync(MediaQuery query, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<SourceItem>>([]);
+
+    public Task<EpisodesResult> GetEpisodesAsync(SourceSelection source, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
+    {
+        ObservedProxyKey = ProxyRouteScope.Current?.Key;
+        return Task.FromResult(new ResolvedPlayback("https://cdn.test/master.m3u8"));
     }
 }
 
@@ -1740,7 +2252,14 @@ file sealed class BatchPlaybackProvider(string id, bool shouldFail = false) : IO
         await Task.Delay(20, cancellationToken);
         if (shouldFail)
             throw new ProviderException($"{id} failed");
-        return new ResolvedPlayback($"https://cdn.test/{id}/{selection.SourceId}.m3u8");
+        return new ResolvedPlayback(
+            $"https://cdn.test/{id}/{selection.SourceId}-1080.m3u8",
+            "1080p",
+            Variants:
+            [
+                new PlaybackVariant($"https://cdn.test/{id}/{selection.SourceId}-1080.m3u8", "1080p"),
+                new PlaybackVariant($"https://cdn.test/{id}/{selection.SourceId}-720.m3u8", "720p"),
+            ]);
     }
 }
 

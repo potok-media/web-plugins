@@ -1,4 +1,15 @@
+using System.Globalization;
+
 namespace OnlineBalancers;
+
+public static class MediaIdentifierTypes
+{
+    public const string Tmdb = "tmdb";
+    public const string Imdb = "imdb";
+    public const string Kinopoisk = "kinopoisk";
+}
+
+public sealed record MediaIdentifier(string Type, string Value);
 
 public sealed record MediaQuery(
     string? Type,
@@ -7,7 +18,50 @@ public sealed record MediaQuery(
     string? ImdbId,
     int? Year,
     long? TmdbId,
-    long? KinopoiskId);
+    long? KinopoiskId,
+    IReadOnlyList<MediaIdentifier>? Identifiers = null)
+{
+    public string? GetIdentifier(string type)
+    {
+        var normalizedType = NormalizeIdentifierType(type);
+        var explicitValue = Identifiers?
+            .FirstOrDefault(identifier =>
+                identifier is not null &&
+                string.Equals(
+                    NormalizeIdentifierType(identifier.Type),
+                    normalizedType,
+                    StringComparison.OrdinalIgnoreCase))
+            ?.Value
+            ?.Trim();
+        if (!string.IsNullOrWhiteSpace(explicitValue))
+            return explicitValue;
+
+        return normalizedType switch
+        {
+            MediaIdentifierTypes.Tmdb when TmdbId is > 0 => TmdbId.Value.ToString(CultureInfo.InvariantCulture),
+            MediaIdentifierTypes.Imdb when !string.IsNullOrWhiteSpace(ImdbId) => ImdbId.Trim(),
+            MediaIdentifierTypes.Kinopoisk when KinopoiskId is > 0 => KinopoiskId.Value.ToString(CultureInfo.InvariantCulture),
+            _ => null,
+        };
+    }
+
+    public long? GetNumericIdentifier(string type) =>
+        long.TryParse(
+            GetIdentifier(type),
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out var value) && value > 0
+            ? value
+            : null;
+
+    private static string NormalizeIdentifierType(string? type) => type?.Trim().ToLowerInvariant() switch
+    {
+        "tmdb_id" => MediaIdentifierTypes.Tmdb,
+        "imdb_id" => MediaIdentifierTypes.Imdb,
+        "kp" or "kinopoisk_id" => MediaIdentifierTypes.Kinopoisk,
+        var value => value ?? string.Empty,
+    };
+}
 
 public sealed record ProviderAccount(string Provider, IReadOnlyDictionary<string, string> Values);
 

@@ -93,26 +93,27 @@ public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) :
             best.Url,
             $"{best.Height}p",
             selected.Translation?.Title ?? selection.Voice,
-            new Dictionary<string, string> { ["Referer"] = Referer });
+            new Dictionary<string, string> { ["Referer"] = Referer },
+            streams
+                .OrderByDescending(item => item.Height)
+                .Select(item => new PlaybackVariant(item.Url, $"{item.Height}p"))
+                .ToArray());
     }
 
     private Task<IReadOnlyList<KodikResult>> GetResultsAsync(MediaQuery query, CancellationToken cancellationToken)
     {
-        var cacheKey = $"kodik:search:{query.ImdbId}:{query.KinopoiskId}:{query.OriginalTitle}:{query.Title}";
+        var kinopoiskId = query.GetIdentifier(MediaIdentifierTypes.Kinopoisk);
+        var title = !string.IsNullOrWhiteSpace(query.OriginalTitle)
+            ? query.OriginalTitle
+            : query.Title;
+        var cacheKey = $"kodik:search:kp:{kinopoiskId}:title:{title}";
         return CachedAsync<IReadOnlyList<KodikResult>>(cacheKey, TimeSpan.FromMinutes(40), async () =>
         {
             var results = new List<KodikResult>();
-            if (!string.IsNullOrWhiteSpace(query.ImdbId))
-                await AddResultsAsync(results, "imdb_id", query.ImdbId, cancellationToken);
-            if (query.KinopoiskId is > 0)
-                await AddResultsAsync(results, "kinopoisk_id", query.KinopoiskId.Value.ToString(), cancellationToken);
-
-            if (results.Count == 0)
-            {
-                var title = query.OriginalTitle ?? query.Title;
-                if (!string.IsNullOrWhiteSpace(title))
-                    await AddResultsAsync(results, "title", title, cancellationToken);
-            }
+            if (!string.IsNullOrWhiteSpace(kinopoiskId))
+                await AddResultsAsync(results, "kinopoisk_id", kinopoiskId, cancellationToken);
+            if (results.Count == 0 && !string.IsNullOrWhiteSpace(title))
+                await AddResultsAsync(results, "title", title, cancellationToken);
 
             return results;
         });

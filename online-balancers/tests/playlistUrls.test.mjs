@@ -137,12 +137,38 @@ test('playback payload resolves playlist episodes that only carry a pseudo strea
   assert.deepEqual(currentItem(replay).headers, streamHeaders);
 });
 
-test('a multi-voice episode resolves every voice candidate and lists each with a ready url', async () => {
+test('a multi-voice response is resolved once and exposes local voice and quality controls', async () => {
   let playbackCalls = 0;
+  const switches = [];
   const client = {
     async resolvePlayback(selection) {
       playbackCalls += 1;
-      return { streamUrl: `https://cdn.test/s${selection.season}e${selection.episode}.m3u8`, streamType: 'm3u8' };
+      assert.equal('voice' in selection, false);
+      return {
+        streamUrl: 'https://cdn.test/dub-b-1080.m3u8',
+        streamType: 'm3u8',
+        player: 'kodik',
+        voice: 'Dub B',
+        quality: '1080p',
+        players: [{
+          id: 'kodik',
+          name: 'Kodik',
+          voices: [{
+            id: 'dub-a',
+            name: 'Dub A',
+            qualities: [
+              { id: '720p', name: '720p', streamUrl: 'https://cdn.test/dub-a-720.m3u8', streamType: 'm3u8' },
+            ],
+          }, {
+            id: 'dub-b',
+            name: 'Dub B',
+            qualities: [
+              { id: '1080p', name: '1080p', streamUrl: 'https://cdn.test/dub-b-1080.m3u8', streamType: 'm3u8' },
+              { id: '720p', name: '720p', streamUrl: 'https://cdn.test/dub-b-720.m3u8', streamType: 'm3u8' },
+            ],
+          }],
+        }],
+      };
     },
   };
   const episodeService = { fetchEpisodes: async () => ({ episodes: [] }) };
@@ -153,6 +179,7 @@ test('a multi-voice episode resolves every voice candidate and lists each with a
     pluginId: 'online-balancers',
     translate: key => key,
     playVideo: () => {},
+    switchCurrentItemSource: update => switches.push(update),
   });
 
   const episode = {
@@ -177,14 +204,48 @@ test('a multi-voice episode resolves every voice candidate and lists each with a
     '1:1',
   );
 
-  // Every candidate is resolved upfront (one per voice) — the player switches voices by a
-  // local swap on the ready url, never by re-resolving.
-  assert.equal(playbackCalls, 2);
-  assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/s1e1.m3u8');
-  assert.deepEqual(currentItem(payload).audios, [
-    { name: 'Dub A', label: 'Dub A', voice: 'Dub A', providerId: null, sourceId: null, query: null, url: 'https://cdn.test/s1e1.m3u8' },
-    { name: 'Dub B', label: 'Dub B', voice: 'Dub B', providerId: null, sourceId: null, query: null, url: 'https://cdn.test/s1e1.m3u8' },
+  assert.equal(playbackCalls, 1);
+  assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/dub-b-1080.m3u8');
+  assert.deepEqual(currentItem(payload).audios, [{
+    id: 'dub-a',
+    name: 'Dub A',
+    voice: 'Dub A',
+    url: 'https://cdn.test/dub-a-720.m3u8',
+    quality: '720p',
+    variants: [
+      { url: 'https://cdn.test/dub-a-720.m3u8', quality: '720p' },
+    ],
+  }, {
+    id: 'dub-b',
+    name: 'Dub B',
+    voice: 'Dub B',
+    url: 'https://cdn.test/dub-b-1080.m3u8',
+    quality: '1080p',
+    variants: [
+      { url: 'https://cdn.test/dub-b-1080.m3u8', quality: '1080p' },
+      { url: 'https://cdn.test/dub-b-720.m3u8', quality: '720p' },
+    ],
+  }]);
+  assert.deepEqual(currentItem(payload).variants, [
+    { url: 'https://cdn.test/dub-b-1080.m3u8', quality: '1080p' },
+    { url: 'https://cdn.test/dub-b-720.m3u8', quality: '720p' },
   ]);
+  const sourceSetting = currentItem(payload).settings.find(setting => setting.id === 'online-source');
+  assert.equal(sourceSetting.selectedId, 'kodik');
+  assert.deepEqual(sourceSetting.options, [
+    { id: 'kodik', label: 'Kodik', disabled: true },
+  ]);
+  sourceSetting.onChange('kodik', {
+    playlistIndex: 0,
+    episodeId: '1:1',
+    positionSec: 42.5,
+    quality: '1080p',
+  });
+  assert.equal(switches.length, 0);
+  assert.equal(
+    currentItem(payload).settings.some(setting => setting.id === 'online-voice'),
+    false,
+  );
 });
 
 test('a host-forwarded episode without audio ids keeps its voice via name matching', async () => {
@@ -268,19 +329,18 @@ test('resolution cache serves repeat episode switches without extra API calls', 
   await service.resolvePlayback(stream, episode, { type: 'tv', title: 'Serial' });
   assert.equal(playbackCalls, 1);
 
-  // A DIFFERENT voice is a different baked-in stream — it must resolve again (voice-keyed cache).
+  // A UI voice hint does not split the backend resolution cache.
   await service.resolvePlayback(stream, { ...episode, voice: 'SHIZA' }, { type: 'tv', title: 'Serial' });
-  assert.equal(playbackCalls, 2);
-  // Re-requesting that same voice hits the cache.
+  assert.equal(playbackCalls, 1);
   await service.resolvePlayback(stream, { ...episode, voice: 'SHIZA' }, { type: 'tv', title: 'Serial' });
-  assert.equal(playbackCalls, 2);
+  assert.equal(playbackCalls, 1);
 
   // A different source is a different stream and must resolve again.
   await service.resolvePlayback(stream, { ...episode, sourceId: 'serial-9999' }, { type: 'tv', title: 'Serial' });
-  assert.equal(playbackCalls, 3);
+  assert.equal(playbackCalls, 2);
 });
 
-test('an explicitly requested voice wins over selectedAudioId and resolves every candidate', async () => {
+test('legacy voice hints affect local ordering but are never sent to playback API', async () => {
   const calls = [];
   const client = {
     async resolvePlayback(selection) {
@@ -323,9 +383,8 @@ test('an explicitly requested voice wins over selectedAudioId and resolves every
     '1:1',
   );
 
-  // All three candidates resolve upfront; the FIRST call is the requested voice.
-  assert.equal(calls.length, 3);
-  assert.equal(calls[0].voice, 'Анилибрия');
+  assert.equal(calls.length, 1);
+  assert.equal('voice' in calls[0], false);
   assert.equal(payload.voice, 'Анилибрия');
   // The streamUrl is the resolved URL verbatim — the matched candidate is resolved through
   // its own provider (calls[0]), not selected via a `?audio=N` suffix.
@@ -413,8 +472,8 @@ test('no requested voice keeps the stored selection semantics unchanged', async 
     [],
   );
   assert.equal(currentItem(byDefault).streamUrl, 'https://cdn.test/s1e2.m3u8');
-  // Each of the two episodes resolved both of its candidates upfront.
-  assert.equal(calls.length, 4);
+  // Each episode is resolved once; candidate UI labels never multiply backend work.
+  assert.equal(calls.length, 2);
 });
 
 test('a repeat voice switch for the same episode is served from the resolution cache', async () => {
@@ -452,8 +511,8 @@ test('a repeat voice switch for the same episode is served from the resolution c
   const first = await service.resolvePlayback(kodikStream, episode, { type: 'tv', title: 'Serial', tmdbId: 1 }, [episode], '1:1');
   const second = await service.resolvePlayback(kodikStream, episode, { type: 'tv', title: 'Serial', tmdbId: 1 }, [episode], '1:1');
 
-  // Both candidates resolved once; the repeat playback is served entirely from the cache.
-  assert.equal(calls.length, 2);
+  // One complete response is cached; the repeat playback performs no work.
+  assert.equal(calls.length, 1);
   assert.equal(currentItem(second).streamUrl, currentItem(first).streamUrl);
   assert.equal(second.voice, 'Анилибрия');
 });
@@ -664,20 +723,33 @@ test('a window anchored at the first episode has no "before" part and a far jump
   assert.equal(calls.length, 11);
 });
 
-test('after a cross-provider voice switch the window resolves neighbors under the switched voice', async () => {
+test('cross-provider player trees merge into one local source control', async () => {
   const calls = [];
+  const switches = [];
   const client = {
     async resolvePlayback(selection) {
       calls.push(selection);
-      const known = { aniliberty: ['AniLiberty', 'AniDUB'], kodik: ['AniDUB', 'SHIZA'] };
-      const list = known[selection.provider] || [];
-      if (selection.voice && !list.includes(selection.voice)) {
-        throw new Error(`HTTP 502: voice '${selection.voice}' not found at ${selection.provider}`);
-      }
+      const player = selection.provider;
       return {
-        streamUrl: `https://cdn.test/${selection.provider}-${selection.voice || 'def'}-s${selection.season}e${selection.episode}.m3u8`,
+        streamUrl: `https://cdn.test/${player}-s${selection.season}e${selection.episode}.m3u8`,
         streamType: 'm3u8',
-        voice: selection.voice,
+        player,
+        voice: player === 'kodik' ? 'AniDUB' : 'AniLiberty',
+        quality: player === 'kodik' ? '720p' : '1080p',
+        players: [{
+          id: player,
+          name: player === 'kodik' ? 'Kodik' : 'AniLiberty',
+          voices: [{
+            id: player === 'kodik' ? 'anidub' : 'aniliberty',
+            name: player === 'kodik' ? 'AniDUB' : 'AniLiberty',
+            qualities: [{
+              id: player === 'kodik' ? '720p' : '1080p',
+              name: player === 'kodik' ? '720p' : '1080p',
+              streamUrl: `https://cdn.test/${player}-s${selection.season}e${selection.episode}.m3u8`,
+              streamType: 'm3u8',
+            }],
+          }],
+        }],
       };
     },
   };
@@ -690,6 +762,7 @@ test('after a cross-provider voice switch the window resolves neighbors under th
     pluginId: 'online-balancers',
     translate: key => key,
     playVideo: () => {},
+    switchCurrentItemSource: update => switches.push(update),
   });
 
   const stream = { id: 'aniliberty:42', title: 'Anime', mediaType: 'tv', providerId: 'aniliberty', sourceId: '42', query: { tmdbId: 1 } };
@@ -703,7 +776,6 @@ test('after a cross-provider voice switch the window resolves neighbors under th
   }));
   const context = { type: 'tv', title: 'Anime', tmdbId: 1 };
 
-  // Play episode 1 with the default AniLiberty voice.
   const first = await service.resolvePlayback(
     stream,
     { id: '1:1', season: 1, episode: 1, voice: 'AniLiberty', audios: mergedAudios },
@@ -711,38 +783,20 @@ test('after a cross-provider voice switch the window resolves neighbors under th
     episodes,
     '1:1',
   );
-  assert.equal(currentItem(first).streamUrl, 'https://cdn.test/aniliberty-AniLiberty-s1e1.m3u8');
-
-  // Switch to the cross-provider AniDUB (Kodik) candidate.
-  const ref = ep => ({ ...ep });
-  const switched = await service.resolvePlayback(
-    first.sourceStream,
-    { id: '1:1', season: 1, episode: 1, title: '1 серия', url: '', voice: 'AniDUB · 720p · Kodik', audios: currentItem(first).audios },
-    context,
-    episodes.map(ref),
-    '1:1',
-  );
-  assert.equal(currentItem(switched).streamUrl, 'https://cdn.test/kodik-AniDUB-s1e1.m3u8');
-
-  // The background window must NOT resolve episode 2 as «kodik + old voice AniLiberty»
-  // (that was the voiceNotFound that broke «Дальше» after a switch). The latest window
-  // (from the switched playback) resolves it through the switched candidate's provider.
-  await new Promise(resolve => setTimeout(resolve, 0));
-  const ep2Calls = calls.filter(c => c.episode === 2);
-  assert.equal(ep2Calls.at(-1).provider, 'kodik');
-  assert.equal(ep2Calls.at(-1).voice, 'AniDUB');
-
-  // «Дальше» to episode 2 is served from the window cache under the switched voice.
-  const callsBeforeNext = calls.length;
-  const next = await service.resolvePlayback(
-    switched.sourceStream,
-    { id: '1:2', season: 1, episode: 2, title: '2 серия', url: '', voice: 'AniDUB · 720p · Kodik', audios: currentItem(switched).audios },
-    context,
-    episodes.map(ref),
-    '1:2',
-  );
-  assert.equal(currentItem(next).streamUrl, 'https://cdn.test/kodik-AniDUB-s1e2.m3u8');
-  assert.equal(calls.length, callsBeforeNext);
+  assert.ok(calls.every(call => !Object.hasOwn(call, 'voice')));
+  const sourceSetting = currentItem(first).settings.find(setting => setting.id === 'online-source');
+  assert.deepEqual(sourceSetting.options.map(option => option.id), ['aniliberty', 'kodik']);
+  assert.ok(sourceSetting.options.every(option => option.disabled !== true));
+  const callsBeforeSwitch = calls.length;
+  sourceSetting.onChange('kodik', {
+    playlistIndex: first.playlistIndex,
+    episodeId: '1:1',
+    positionSec: 75,
+    quality: '1080p',
+  });
+  assert.equal(calls.length, callsBeforeSwitch);
+  assert.equal(switches[0].streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
+  assert.equal(switches[0].startAt, 75);
 });
 
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {
@@ -775,7 +829,7 @@ test('a short voice label matches a full "Voice · Quality · Provider" candidat
     [],
   );
   assert.equal(byShort.voice, 'Studio Band');
-  assert.equal(calls[0].voice, 'Studio Band');
+  assert.equal('voice' in calls[0], false);
 
   // Host sends the FULL label (menu entry name).
   const byFull = await service.resolvePlayback(
@@ -785,11 +839,9 @@ test('a short voice label matches a full "Voice · Quality · Provider" candidat
     [],
   );
   assert.equal(byFull.voice, 'AniLibria');
-  // The primary ep2 resolution used the matched candidate's plain voice (the extra call is
-  // the other candidate resolved for the ready-urls menu).
+  // The UI hint picks the display label, but no backend request contains that selection.
   const ep2Voices = calls.filter(c => c.episode === 2).map(c => c.voice);
-  assert.ok(ep2Voices.includes('AniLibria'));
-  assert.equal(ep2Voices[0], 'AniLibria');
+  assert.deepEqual(ep2Voices, [undefined]);
 });
 
 
@@ -839,7 +891,7 @@ test('resume without activeEpisodeId anchors the payload index on the selected e
   assert.equal(payload.playlist[0].streamUrl, pseudoUrl);
 });
 
-test('an AnimeLib candidate without its playback locator is skipped without an upstream call', async () => {
+test('locator-dependent providers without playback locators are skipped without upstream calls', async () => {
   const calls = [];
   const client = {
     async resolvePlayback(selection) {
@@ -868,6 +920,8 @@ test('an AnimeLib candidate without its playback locator is skipped without an u
     query: kodikStream.query,
     voice: 'AnimeLib',
     audios: [
+      { name: 'AniDUB', voice: 'AniDUB', providerId: 'anidub', sourceId: 'anidub-source', query: kodikStream.query, url: '' },
+      { name: 'AnimeVost', voice: 'AnimeVost', providerId: 'animevost', sourceId: 'animevost-source', query: kodikStream.query, url: '' },
       { name: 'AnimeLib', voice: 'AnimeLib', providerId: 'animelib', sourceId: '8562--x', query: kodikStream.query, url: '' },
       { name: 'Dub A', voice: 'Dub A', providerId: 'kodik', sourceId: 'serial-4898', query: kodikStream.query, url: '' },
     ],
@@ -883,21 +937,23 @@ test('an AnimeLib candidate without its playback locator is skipped without an u
 
   // The requested AnimeLib voice is unresolvable — playback falls back to the next candidate
   // and the doomed AnimeLib resolve never hits the upstream.
-  assert.ok(calls.every(call => call.provider !== 'animelib'));
+  assert.ok(calls.every(call => !['anidub', 'animelib', 'animevost'].includes(call.provider)));
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
   assert.equal(payload.voice, 'Dub A');
-  // The skipped candidate stays in the menu with a blank url; the resolved one is ready.
+  // Skipped candidates stay in the menu with blank urls; the resolved one is ready.
   assert.equal(currentItem(payload).audios[0].url, '');
-  assert.equal(currentItem(payload).audios[1].url, 'https://cdn.test/kodik-s1e1.m3u8');
+  assert.equal(currentItem(payload).audios[1].url, '');
+  assert.equal(currentItem(payload).audios[2].url, '');
+  assert.equal(currentItem(payload).audios[3].url, 'https://cdn.test/kodik-s1e1.m3u8');
 });
 
-test('a failing primary candidate falls back to the next resolvable one', async () => {
+test('a failing provider candidate falls back to the next resolvable provider', async () => {
   const calls = [];
   const client = {
     async resolvePlayback(selection) {
       calls.push(selection);
-      if (selection.voice === 'Dead') throw new Error('HTTP 502: balancer down');
-      return { streamUrl: `https://cdn.test/${selection.voice || 'def'}-s${selection.season}e${selection.episode}.m3u8`, streamType: 'm3u8' };
+      if (selection.provider === 'dead') throw new Error('HTTP 502: balancer down');
+      return { streamUrl: `https://cdn.test/${selection.provider}-s${selection.season}e${selection.episode}.m3u8`, streamType: 'm3u8', voice: 'Alive' };
     },
   };
   const episodeService = { fetchEpisodes: async () => ({ episodes: [] }) };
@@ -914,13 +970,13 @@ test('a failing primary candidate falls back to the next resolvable one', async 
     id: '1:1',
     season: 1,
     episode: 1,
-    providerId: 'kodik',
-    sourceId: 'serial-4898',
+    providerId: 'dead',
+    sourceId: 'dead-source',
     query: kodikStream.query,
     selectedAudioId: 'kodik:1:1:0',
     audios: [
-      { id: 'kodik:1:1:0', voice: 'Dead', name: 'Dead' },
-      { id: 'kodik:1:1:1', voice: 'Alive', name: 'Alive' },
+      { id: 'dead:1:1:0', voice: 'Dead', name: 'Dead', providerId: 'dead', sourceId: 'dead-source' },
+      { id: 'kodik:1:1:1', voice: 'Alive', name: 'Alive', providerId: 'kodik', sourceId: 'serial-4898' },
     ],
   };
 
@@ -932,11 +988,12 @@ test('a failing primary candidate falls back to the next resolvable one', async 
     '1:1',
   );
 
-  assert.equal(calls[0].voice, 'Dead');
-  assert.equal(calls[1].voice, 'Alive');
-  assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/Alive-s1e1.m3u8');
+  assert.equal(calls[0].provider, 'dead');
+  assert.equal(calls[1].provider, 'kodik');
+  assert.ok(calls.every(call => !Object.hasOwn(call, 'voice')));
+  assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
   assert.equal(payload.voice, 'Alive');
   // The dead candidate ships in the menu with a blank url.
   assert.equal(currentItem(payload).audios[0].url, '');
-  assert.equal(currentItem(payload).audios[1].url, 'https://cdn.test/Alive-s1e1.m3u8');
+  assert.equal(currentItem(payload).audios[1].url, 'https://cdn.test/kodik-s1e1.m3u8');
 });

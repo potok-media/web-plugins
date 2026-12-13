@@ -45,7 +45,15 @@
 curl -fsSL https://raw.githubusercontent.com/potok-media/web-plugins/main/online-balancers/install.sh | bash
 ```
 
-Скрипт проверит Docker, при необходимости установит его, скачает или обновит `web-plugins`, соберёт образ и выполнит `docker compose up -d`. Если в локальном checkout есть незакоммиченные изменения, `git pull` безопасно пропускается.
+Скрипт создаёт папку `$HOME/online-balancers`, скачивает только
+файлы этого плагина, собирает образ и выполняет `docker compose up -d`.
+Полный репозиторий и постоянный Git checkout не создаются.
+
+Пользовательский `cfg.yaml` находится по пути
+`$HOME/online-balancers/cfg.yaml`, рядом с файлами плагина. При
+повторном запуске той же команды файлы плагина обновляются, а существующий
+`cfg.yaml` сохраняется без изменений. Путь можно явно переопределить переменной
+`POTOK_ONLINE_BALANCERS_DIR`.
 
 Для VideoHUB нужен серверный токен Alloha: сервис сначала преобразует TMDB ID
 (с fallback на IMDb ID) в Kinopoisk ID через Alloha, затем запрашивает VideoHUB.
@@ -63,7 +71,38 @@ export ALLOHA_TOKEN='ваш-токен'
 http://SERVER:8090/plugin
 ```
 
-Манифест доступен по `http://SERVER:8090/plugin/manifest.json`, healthcheck — по `http://SERVER:8090/healthz`. Для VideoHUB требуется только `ALLOHA_TOKEN`; домены и параметры балансеров настраивать не нужно.
+## Прокси для балансеров
+
+Прокси настраиваются в `cfg.yaml` отдельно для каждого балансера. Отсутствующий
+балансер или `enabled: false` означает прямое подключение:
+
+```yaml
+balancers:
+  kodik:
+    proxy:
+      enabled: true
+      urls:
+        - "socks5://USER:PASSWORD@HOST:PORT"
+        - "socks5://USER:PASSWORD@HOST:PORT"
+
+  aniliberty:
+    proxy:
+      enabled: false
+      urls: []
+```
+
+При каждом открытии страницы плагин создаёт новый случайный идентификатор и
+передаёт его в `X-Potok-Online-Session`. Backend равномерно распределяет новые
+сессии между прокси одного балансера и сохраняет выбранную прокси для поиска,
+серий, получения ссылки и всех HLS/MP4-запросов этой страницы. Все URL в пуле
+имеют одинаковый вес. Если прокси включена, массив `urls` не может быть пустым.
+
+`cfg.yaml` создаётся из `cfg.example.yaml` при первой установке и содержит
+учётные данные прокси: не публикуйте заполненный файл и
+ограничьте права на чтение. В Docker Compose он подключается в контейнер только
+для чтения; после изменения конфигурации перезапустите сервис.
+
+Манифест доступен по `http://SERVER:8090/plugin/manifest.json`, healthcheck — по `http://SERVER:8090/healthz`. Для VideoHUB требуется `ALLOHA_TOKEN`; без включённых прокси остальные параметры балансеров настраивать не нужно.
 
 ## Деплой (git clone → compose up)
 
@@ -72,6 +111,7 @@ http://SERVER:8090/plugin
 ```bash
 git clone https://github.com/potok-media/web-plugins.git
 cd web-plugins/online-balancers
+cp cfg.example.yaml cfg.yaml
 docker compose up -d --build
 ```
 
@@ -83,12 +123,10 @@ http://SERVER:8090/plugin
 
 Проверка, что живо: `http://SERVER:8090/healthz`.
 
-Обновление на новую версию:
+Обновление на новую версию выполняется той же установочной командой из любой папки:
 
 ```bash
-cd web-plugins/online-balancers
-git pull
-docker compose up -d --build
+curl -fsSL https://raw.githubusercontent.com/potok-media/web-plugins/main/online-balancers/install.sh | bash
 ```
 
 Остановить / посмотреть состояние:

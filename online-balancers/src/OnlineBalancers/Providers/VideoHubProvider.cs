@@ -19,9 +19,9 @@ public sealed partial class VideoHubProvider(
 
     public async Task<IReadOnlyList<SourceItem>> SearchAsync(MediaQuery query, CancellationToken cancellationToken)
     {
-        var kinopoiskId = mediaResolver is null
-            ? query.KinopoiskId
-            : await mediaResolver.ResolveKinopoiskIdAsync(query, cancellationToken);
+        var kinopoiskId = query.GetNumericIdentifier(MediaIdentifierTypes.Kinopoisk);
+        if (kinopoiskId is not > 0 && mediaResolver is not null)
+            kinopoiskId = await mediaResolver.ResolveKinopoiskIdAsync(query, cancellationToken);
         if (kinopoiskId is not > 0)
             return [];
         var playlist = await GetPlaylistAsync(kinopoiskId.Value, cancellationToken);

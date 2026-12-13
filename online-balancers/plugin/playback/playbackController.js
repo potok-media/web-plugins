@@ -4,11 +4,11 @@ import { providerAccountEnvelope } from '../accounts/accountVault.js';
 import { PLUGIN_ID } from '../constants.js';
 import { PotokSDK } from 'potok-sdk';
 
-// Providers whose resolve REQUIRES a playback locator captured at search time (AnimeLib has no
-// query/sourceId resolve path). Descriptors restored from a saved lastSource do not carry the
-// locator, so resolving them is a guaranteed upstream failure — skip them instead of burning a
-// request and a PROVIDER FAILED log line on every resume.
-const LOCATOR_REQUIRED_PROVIDERS = new Set(['animelib']);
+// Providers whose resolve REQUIRES a playback locator captured with the episode/audio metadata.
+// Descriptors restored from a saved lastSource may not carry that locator, so resolving them is a
+// guaranteed upstream failure — skip them instead of burning a request and a PROVIDER FAILED log
+// line on every resume.
+const LOCATOR_REQUIRED_PROVIDERS = new Set(['anidub', 'animelib', 'animeon', 'animevost']);
 
 const isLocatorMissing = (candidate) =>
   candidate?.providerId != null
@@ -23,8 +23,8 @@ const canonicalValue = (value) => {
   return value ?? null;
 };
 
-const resolutionKey = ({ provider, sourceId: source, query, season, episode, voice, locator }) =>
-  JSON.stringify(canonicalValue({ provider, source, query, season, episode, voice, locator }));
+const resolutionKey = ({ provider, sourceId: source, query, season, episode, locator }) =>
+  JSON.stringify(canonicalValue({ provider, source, query, season, episode, locator }));
 
 export function selectAudio(episode, audioId) {
   const audios = episode?.audios || [];
@@ -42,6 +42,7 @@ export function selectAudio(episode, audioId) {
     sourceId: audio.sourceId,
     quality: audio.quality,
     query: audio.query,
+    locator: audio.locator || episode.locator || null,
   };
 }
 
@@ -52,6 +53,7 @@ export function createPlaybackService({
   pluginId,
   translate,
   playVideo,
+  switchCurrentItemSource = null,
   accountVault = null,
 }) {
   const safeStr = (v) => v != null ? JSON.parse(JSON.stringify(v)) : undefined;
@@ -139,7 +141,6 @@ export function createPlaybackService({
         sourceId(selected) || sourceId(stream),
         selected?.season,
         selected?.episode,
-        selected?.voice,
       );
       const response = refreshResult
         ? { ...cachedResolution, ...Object.fromEntries(Object.entries(refreshResult).filter(([, v]) => v != null)) }
@@ -180,18 +181,10 @@ export function createPlaybackService({
           query: sourceQuery(ep, context),
           season: epSeason ?? null,
           episode: epEpisode ?? null,
-          voice: ep.voice || null,
           ...(account ? { account: providerAccountEnvelope(epProviderId, account) } : {}),
         });
         if (response?.streamUrl) {
-          sessionStore.setResolution(epProviderId, epSourceId, epSeason, epEpisode, {
-            streamUrl: response.streamUrl,
-            streamType: response.streamType,
-            voice: response.voice,
-            headers: response.headers,
-            quality: response.quality,
-            variants: response.variants,
-          });
+          sessionStore.setResolution(epProviderId, epSourceId, epSeason, epEpisode, response);
         }
         return {
           episodeId: ep.id,
@@ -200,6 +193,7 @@ export function createPlaybackService({
           headers: response?.headers,
           quality: response?.quality,
           variants: response?.variants,
+          playbacks: response?.streamUrl ? [response] : [],
         };
       });
       const playlistResolutions = await Promise.allSettled(playlistResolverRequests);
@@ -235,6 +229,8 @@ export function createPlaybackService({
         episodes,
         activeEpisodeId,
         resolvedUrlMap,
+        candidatePlaybacks: new Map([[primary.candidateIndex, primary.response]]),
+        switchCurrentItemSource,
       });
     }
 
@@ -267,19 +263,18 @@ export function createPlaybackService({
     const planned = new Map();
     const resolvedByKey = new Map();
     let nextRequestId = 0;
-    const planResolution = ({ provider, source, query, season, episode, voice, locator = null }) => {
+    const planResolution = ({ provider, source, query, season, episode, locator = null }) => {
       const descriptor = {
         provider,
         sourceId: source,
         query,
         season: season ?? null,
         episode: episode ?? null,
-        voice: voice || null,
         locator: locator || null,
       };
       const key = resolutionKey(descriptor);
       if (resolvedByKey.has(key) || planned.has(key)) return descriptor;
-      const cached = sessionStore.getResolution(provider, source, season, episode, voice);
+      const cached = sessionStore.getResolution(provider, source, season, episode);
       if (cached) {
         resolvedByKey.set(key, { playback: cached, error: null });
         return descriptor;
@@ -307,7 +302,6 @@ export function createPlaybackService({
           query: sourceQuery(target, context),
           season: target?.season ?? context?.season ?? null,
           episode: target?.episode ?? context?.episode ?? null,
-          voice: target?.voice || null,
           locator: target?.locator || null,
         });
       });
@@ -339,7 +333,6 @@ export function createPlaybackService({
               : sourceQuery(ep, context),
             season: epSeason,
             episode: epNumber,
-            voice: candidate?.voice || ep?.voice || null,
             locator: candidate?.locator || ep?.locator || null,
           });
         }
@@ -380,20 +373,19 @@ export function createPlaybackService({
         resolvedByKey.set(key, result);
         const response = result.playback;
         if (response?.streamUrl) {
-          sessionStore.setResolution(item.provider, item.sourceId, item.season, item.episode, {
-            streamUrl: response.streamUrl,
-            streamType: response.streamType,
-            voice: response.voice,
-            headers: response.headers,
-            quality: response.quality,
-            variants: response.variants,
-          }, item.voice);
+          sessionStore.setResolution(
+            item.provider,
+            item.sourceId,
+            item.season,
+            item.episode,
+            response,
+          );
         }
       }
     }
 
-    const resolveCandidateStream = async ({ provider, source, query, season, episode, voice, locator = null }) => {
-      const key = resolutionKey({ provider, sourceId: source, query, season, episode, voice, locator });
+    const resolveCandidateStream = async ({ provider, source, query, season, episode, locator = null }) => {
+      const key = resolutionKey({ provider, sourceId: source, query, season, episode, locator });
       const result = resolvedByKey.get(key);
       if (result?.playback) return result.playback;
       throw new Error(result?.error || 'Playback was not included in the batch plan.');
@@ -434,7 +426,6 @@ export function createPlaybackService({
           query: sourceQuery(candidateTarget, context),
           season: candidateTarget?.season ?? context?.season ?? null,
           episode: candidateTarget?.episode ?? context?.episode ?? null,
-          voice: candidateTarget?.voice || null,
           locator: candidateTarget?.locator || null,
         });
         if (response?.streamUrl) {
@@ -494,12 +485,12 @@ export function createPlaybackService({
       url: primaryResponse.streamUrl,
       headers: primaryResponse.headers,
     }]]);
+    const candidatePlaybacks = new Map([[primaryCandidateIndex, primaryResponse]]);
     await Promise.all(candidates.map(async (candidate, index) => {
       if (index === primaryCandidateIndex) return;
       // Host callbacks can strip the candidate's semantic voice while retaining only its
       // display name. Planning deliberately falls back to the selected voice in that case;
       // use the same descriptor here so the already-resolved batch entry is found.
-      const voice = candidate?.voice || selected?.voice || stream?.voice || null;
       if (isLocatorMissing(candidate)) return;
       try {
         const response = await resolveCandidateStream({
@@ -508,15 +499,15 @@ export function createPlaybackService({
           query: sourceQuery({ ...selected, ...candidate }, context),
           season: primarySeason,
           episode: primaryEpisode,
-          voice,
           locator: candidate?.locator || null,
         });
         if (response?.streamUrl) {
           candidateUrls.set(index, { url: response.streamUrl, headers: response.headers });
+          candidatePlaybacks.set(index, response);
         }
       } catch (error) {
         PotokSDK.logging.warn('[Playback] candidate voice resolve failed', {
-          voice,
+          voice: candidate?.voice || selected?.voice || stream?.voice || null,
           reason: error instanceof Error ? error.message : String(error),
         });
       }
@@ -543,7 +534,6 @@ export function createPlaybackService({
         if (isLocatorMissing(ep)) {
           return { episodeId: ep.id, streamUrl: null, headers: null, audios: null };
         }
-        const voice = ep.voice || null;
         try {
           const response = await resolveCandidateStream({
             provider: ep.providerId || primary.providerId,
@@ -551,7 +541,6 @@ export function createPlaybackService({
             query: sourceQuery(ep, context),
             season: epSeason,
             episode: epNumber,
-            voice,
             locator: ep?.locator || null,
           });
           return {
@@ -559,6 +548,7 @@ export function createPlaybackService({
             streamUrl: response?.streamUrl ?? null,
             headers: response?.headers ?? null,
             audios: null,
+            playbacks: response?.streamUrl ? [response] : [],
           };
         } catch (error) {
           PotokSDK.logging.warn('[Playback] window episode resolve failed', {
@@ -572,7 +562,6 @@ export function createPlaybackService({
       // Full candidate set: resolve every voice variant so the player's menu is ready-made.
       const resolvedAudios = [];
       await Promise.all(candidateList.map(async (candidate, index) => {
-        const voice = candidate?.voice || null;
         if (isLocatorMissing(candidate)) return;
         try {
           const response = await resolveCandidateStream({
@@ -581,16 +570,19 @@ export function createPlaybackService({
             query: candidate?.query || sourceQuery(ep, context),
             season: epSeason,
             episode: epNumber,
-            voice,
             locator: candidate?.locator || ep?.locator || null,
           });
           if (response?.streamUrl) {
-            resolvedAudios[index] = { url: response.streamUrl, headers: response.headers };
+            resolvedAudios[index] = {
+              url: response.streamUrl,
+              headers: response.headers,
+              playback: response,
+            };
           }
         } catch (error) {
           PotokSDK.logging.warn('[Playback] window candidate resolve failed', {
             episodeId: ep.id,
-            voice,
+            voice: candidate?.voice || null,
             reason: error instanceof Error ? error.message : String(error),
           });
         }
@@ -620,6 +612,7 @@ export function createPlaybackService({
         streamUrl: chosen?.url ?? null,
         headers: chosen?.headers ?? null,
         audios: resolvedAudios,
+        playbacks: resolvedAudios.filter(Boolean).map(entry => entry.playback),
       };
     }));
 
@@ -631,6 +624,7 @@ export function createPlaybackService({
           streamUrl: result.streamUrl,
           headers: result.headers,
           audios: result.audios,
+          playbacks: result.playbacks,
         });
         windowResolved += 1;
       }
@@ -642,6 +636,7 @@ export function createPlaybackService({
         streamUrl: primaryResponse.streamUrl,
         headers: primaryResponse.headers,
         audios: candidates.map((candidate, index) => candidateUrls.get(index) ?? null),
+        playbacks: [...candidatePlaybacks.values()],
       });
     }
     PotokSDK.logging.log('[Playback] playlist window resolved', {
@@ -670,6 +665,8 @@ export function createPlaybackService({
       activeEpisodeId: activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null,
       resolvedUrlMap,
       candidateUrls,
+      candidatePlaybacks,
+      switchCurrentItemSource,
     });
   }
 

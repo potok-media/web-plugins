@@ -31,12 +31,21 @@ public sealed class AllohaProvider(HttpClient http, IMemoryCache? cache = null)
         var account = ReadAccount(context);
         try
         {
-            if (!string.IsNullOrWhiteSpace(query.ImdbId) || query.KinopoiskId is > 0)
+            foreach (var (type, parameter) in new[]
             {
+                (MediaIdentifierTypes.Tmdb, "tmdb"),
+                (MediaIdentifierTypes.Imdb, "imdb"),
+                (MediaIdentifierTypes.Kinopoisk, "kp"),
+            })
+            {
+                var value = query.GetIdentifier(type);
+                if (string.IsNullOrWhiteSpace(value))
+                    continue;
                 var root = await GetJsonAsync<ContentRoot>(AuthorizedGet(
-                    $"{ApiHost}/movies/search?imdb={Uri.EscapeDataString(query.ImdbId ?? string.Empty)}&kp={query.KinopoiskId}",
+                    $"{ApiHost}/movies/search?{parameter}={Uri.EscapeDataString(value)}",
                     account.ApiToken), cancellationToken);
-                return root.Data is null ? [] : [MapSource(root.Data)];
+                if (root.Data is not null)
+                    return [MapSource(root.Data)];
             }
 
             var title = query.Title ?? query.OriginalTitle;
@@ -139,7 +148,13 @@ public sealed class AllohaProvider(HttpClient http, IMemoryCache? cache = null)
             return new ResolvedPlayback(
                 ProviderParsing.AbsoluteHttps(selected.Value),
                 selected.Key,
-                locator.Voice);
+                locator.Voice,
+                Variants: qualities
+                    .OrderByDescending(item => QualityNumber(item.Key))
+                    .Select(item => new PlaybackVariant(
+                        ProviderParsing.AbsoluteHttps(item.Value),
+                        item.Key))
+                    .ToArray());
         }
         catch (ProviderException)
         {

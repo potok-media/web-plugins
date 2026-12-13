@@ -96,10 +96,12 @@ public sealed partial class VeoVeoProvider(HttpClient http, IMemoryCache? cache 
 
     private async Task<string?> ResolveSourceIdAsync(MediaQuery query, CancellationToken cancellationToken)
     {
-        var key = query.KinopoiskId is > 0
-            ? $"kp={query.KinopoiskId.Value}"
-            : !string.IsNullOrWhiteSpace(query.ImdbId)
-                ? $"imdb={Uri.EscapeDataString(query.ImdbId)}"
+        var kinopoiskId = query.GetIdentifier(MediaIdentifierTypes.Kinopoisk);
+        var imdbId = query.GetIdentifier(MediaIdentifierTypes.Imdb);
+        var key = !string.IsNullOrWhiteSpace(kinopoiskId)
+            ? $"kp={Uri.EscapeDataString(kinopoiskId)}"
+            : !string.IsNullOrWhiteSpace(imdbId)
+                ? $"imdb={Uri.EscapeDataString(imdbId)}"
                 : null;
         if (key is null)
             return null;

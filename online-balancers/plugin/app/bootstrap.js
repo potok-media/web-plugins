@@ -39,6 +39,7 @@ export function bootstrap({ client = createOnlineBalancersClient(), registry = s
     pluginId: PLUGIN_ID,
     translate: t,
     playVideo: (payload) => PotokSDK.ui.playVideo(payload),
+    switchCurrentItemSource: (update) => PotokSDK.playback.switchCurrentItemSource(update),
     accountVault,
   });
   const controller = createAppController({

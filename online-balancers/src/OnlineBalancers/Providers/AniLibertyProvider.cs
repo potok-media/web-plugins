@@ -92,17 +92,22 @@ public sealed partial class AniLibertyProvider(HttpClient http, IMemoryCache? ca
                 Math.Abs(ProviderParsing.EpisodeNumber(item.Ordinal, -1) - (selection.Episode ?? -2)) < 0.0001)
             ?? throw new ProviderException("AniLiberty episode was not found.");
 
-        var stream = new[]
+        var streams = new[]
         {
             (Quality: "1080p", Url: episode.Hls1080),
             (Quality: "720p", Url: episode.Hls720),
             (Quality: "480p", Url: episode.Hls480),
-        }.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.Url));
+        }
+            .Where(item => !string.IsNullOrWhiteSpace(item.Url))
+            .Select(item => new PlaybackVariant(
+                ProviderParsing.AbsoluteHttps(item.Url!),
+                item.Quality))
+            .ToArray();
 
-        if (string.IsNullOrWhiteSpace(stream.Url))
+        if (streams.Length == 0)
             throw new ProviderException("AniLiberty did not return a playable stream.");
 
-        return new ResolvedPlayback(ProviderParsing.AbsoluteHttps(stream.Url), stream.Quality, null);
+        return new ResolvedPlayback(streams[0].Url, streams[0].Quality, null, Variants: streams);
     }
 
     private Task<ReleaseModel> GetReleaseAsync(string sourceId, CancellationToken cancellationToken)

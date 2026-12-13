@@ -207,7 +207,11 @@ public sealed partial class RezkaProvider(HttpClient http, IMemoryCache? cache =
                 ["Referer"] = detailUrl,
                 ["Origin"] = account.Host,
                 ["Cookie"] = account.Cookie,
-            });
+            },
+            streams
+                .OrderByDescending(item => QualityNumber(item.Quality))
+                .Select(item => new PlaybackVariant(item.Url, item.Quality))
+                .ToArray());
     }
 
     private async Task<JsonDocument> PostPlayerAsync(

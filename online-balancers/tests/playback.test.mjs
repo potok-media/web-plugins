@@ -2,8 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createPlaybackPayload, withAudioIndex } from '../plugin/playback/playbackMapper.js';
-import { createPlaybackService } from '../plugin/playback/playbackController.js';
+import { createPlaybackService, selectAudio } from '../plugin/playback/playbackController.js';
 import { createSessionStore } from '../plugin/playback/sessionStore.js';
+
+test('selecting an audio keeps its playback locator', () => {
+  const selected = selectAudio({
+    locator: 'episode-locator',
+    audios: [
+      { id: 'missing', name: 'Missing', locator: null },
+      { id: 'working', name: 'Working', locator: 'audio-locator', providerId: 'anidub' },
+    ],
+  }, 'working');
+
+  assert.equal(selected.locator, 'audio-locator');
+});
 
 test('playback mapper keeps media tracking fields and exposes every resolved audio on the item', () => {
   const client = { audioUrl: (session, type) => `https://api.test/audio/${session}.${type}` };
@@ -201,8 +213,8 @@ test('playback payload leaves complete: window episodes carry ready streamUrls a
   }
   // Episode 1 is outside the window — it was never requested.
   assert.equal(sessionStore.getResolution('aniliberty', 'src-1', 1, 1, 'AniDUB'), null);
-  // A different voice does not see the AniDUB cache.
-  assert.equal(sessionStore.getResolution('aniliberty', 'src-1', 1, 5, 'AniLibria'), null);
+  // UI selections are local and do not split the backend resolution cache.
+  assert.ok(sessionStore.getResolution('aniliberty', 'src-1', 1, 5));
 });
 
 test('playback prepares the complete window through one backend batch request', async () => {
@@ -217,7 +229,7 @@ test('playback prepares the complete window through one backend batch request', 
         items: items.map(item => ({
           id: item.id,
           playback: {
-            streamUrl: `https://cdn.test/ep${item.episode}-${item.voice}.m3u8`,
+            streamUrl: `https://cdn.test/ep${item.episode}.m3u8`,
             streamType: 'm3u8',
             voice: item.voice,
           },
@@ -254,6 +266,7 @@ test('playback prepares the complete window through one backend batch request', 
   assert.equal(batchCalls.length, 1);
   assert.equal(batchCalls[0].items.length, 9);
   assert.deepEqual(batchCalls[0].accounts, {});
-  assert.equal(payload.playlist[payload.playlistIndex].streamUrl, 'https://cdn.test/ep5-AniDUB.m3u8');
-  assert.equal(payload.playlist[9].streamUrl, 'https://cdn.test/ep10-AniDUB.m3u8');
+  assert.ok(batchCalls[0].items.every(item => !Object.hasOwn(item, 'voice')));
+  assert.equal(payload.playlist[payload.playlistIndex].streamUrl, 'https://cdn.test/ep5.m3u8');
+  assert.equal(payload.playlist[9].streamUrl, 'https://cdn.test/ep10.m3u8');
 });
