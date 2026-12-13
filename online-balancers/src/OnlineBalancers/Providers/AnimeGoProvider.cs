@@ -101,8 +101,16 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
         var players = ParseCurrentPlayers(content);
         if (players.Count == 0)
             throw new ProviderException("AnimeGo did not return a supported player.");
+        // Different AniBoom translations can intentionally share the same display title. Their upstream
+        // translation id is the identity; title-based deduplication loses real tracks.
         var candidates = players
-            .DistinctBy(item => (item.Provider, item.Voice), CurrentPlayerVoiceComparer.Instance)
+            .DistinctBy(
+                item => (
+                    item.Provider,
+                    item.Provider.Equals("aniboom", StringComparison.OrdinalIgnoreCase)
+                        ? item.VoiceId
+                        : item.Voice),
+                CurrentPlayerIdentityComparer.Instance)
             .ToArray();
         var resolved = (await Task.WhenAll(candidates.Select(async player =>
         {
@@ -138,7 +146,7 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
                 group.Key,
                 PlayerLabel(group.Key),
                 group.Select(item => new ResolvedPlaybackVoice(
-                        string.IsNullOrWhiteSpace(item.Player.Voice) ? "default" : item.Player.Voice,
+                        item.Player.VoiceId,
                         string.IsNullOrWhiteSpace(item.Player.Voice) ? null : item.Player.Voice,
                         PlaybackQualities(item.Playback),
                         item.Playback.Headers))
@@ -263,7 +271,7 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
                     "aniboom",
                     PlayerLabel("aniboom"),
                     resolved.Select(item => new ResolvedPlaybackVoice(
-                            string.IsNullOrWhiteSpace(item.Translation.Name) ? "default" : item.Translation.Name,
+                            item.Translation.Id,
                             string.IsNullOrWhiteSpace(item.Translation.Name) ? null : item.Translation.Name,
                             PlaybackQualities(item.Playback),
                             item.Playback.Headers))
@@ -489,10 +497,18 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
             var attributes = match.Groups[1].Value;
             var url = Attribute(attributes, "data-player");
             var provider = Attribute(attributes, "data-provider-slug").ToLowerInvariant();
+            var translationId = Attribute(attributes, "data-translation-id");
             var voice = Attribute(attributes, "data-translation-title");
             if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(provider))
                 continue;
-            players.Add(new CurrentPlayer(provider, WebUtility.HtmlDecode(url), WebUtility.HtmlDecode(voice)));
+            var voiceId = string.IsNullOrWhiteSpace(translationId)
+                ? $"{provider}:{players.Count + 1}"
+                : translationId;
+            players.Add(new CurrentPlayer(
+                provider,
+                voiceId,
+                WebUtility.HtmlDecode(url),
+                WebUtility.HtmlDecode(voice)));
         }
         return players;
     }
@@ -571,21 +587,21 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
     private sealed record AnimeGoLocator(string Mode, string? EpisodeId, string? EmbedHost, string? Token, string? TranslationId);
     private sealed record AnimeGoEpisode(double Number, string? InternalId);
     private sealed record Translation(string Id, string Name);
-    private sealed record CurrentPlayer(string Provider, string Url, string Voice);
+    private sealed record CurrentPlayer(string Provider, string VoiceId, string Url, string Voice);
     private sealed record ResolvedCurrentPlayer(CurrentPlayer Player, ResolvedPlayback Playback);
     private sealed record ResolvedTranslation(Translation Translation, ResolvedPlayback Playback);
-    private sealed class CurrentPlayerVoiceComparer : IEqualityComparer<(string Provider, string Voice)>
+    private sealed class CurrentPlayerIdentityComparer : IEqualityComparer<(string Provider, string Identity)>
     {
-        public static CurrentPlayerVoiceComparer Instance { get; } = new();
+        public static CurrentPlayerIdentityComparer Instance { get; } = new();
 
-        public bool Equals((string Provider, string Voice) x, (string Provider, string Voice) y) =>
+        public bool Equals((string Provider, string Identity) x, (string Provider, string Identity) y) =>
             string.Equals(x.Provider, y.Provider, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(x.Voice, y.Voice, StringComparison.OrdinalIgnoreCase);
+            && string.Equals(x.Identity, y.Identity, StringComparison.OrdinalIgnoreCase);
 
-        public int GetHashCode((string Provider, string Voice) value) =>
+        public int GetHashCode((string Provider, string Identity) value) =>
             HashCode.Combine(
                 StringComparer.OrdinalIgnoreCase.GetHashCode(value.Provider),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(value.Voice));
+                StringComparer.OrdinalIgnoreCase.GetHashCode(value.Identity));
     }
     private sealed record Playlist(
         PlaylistMode Mode,
