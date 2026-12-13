@@ -18,27 +18,21 @@ test('resolution cache returns a stored entry and returns a defensive copy', () 
   assert.equal(store.getResolution('kodik', 'serial-4898', 1, 2).streamUrl, 'https://cdn.test/ep.m3u8');
 });
 
-test('resolution cache keys by provider, source, season, episode AND voice', () => {
+test('resolution cache keys by provider, source, season and episode, not a UI selection', () => {
   const store = createSessionStore();
-  const anidub = { ...resolution, streamUrl: 'https://cdn.test/anidub.m3u8', voice: 'AniDUB' };
-  const anilibria = { ...resolution, streamUrl: 'https://cdn.test/anilibria.m3u8', voice: 'AniLibria' };
+  const tree = {
+    ...resolution,
+    players: [{ id: 'kodik', name: 'Kodik', voices: [] }],
+  };
 
-  // Online streams bake the dub into the URL — each voice is its own cached stream.
-  store.setResolution('aniliberty', 'source-1', 1, 2, anidub, 'AniDUB');
-  store.setResolution('aniliberty', 'source-1', 1, 2, anilibria, 'AniLibria');
+  store.setResolution('aniliberty', 'source-1', 1, 2, tree);
 
-  assert.deepEqual(store.getResolution('aniliberty', 'source-1', 1, 2, 'AniDUB'), anidub);
-  assert.deepEqual(store.getResolution('aniliberty', 'source-1', 1, 2, 'AniLibria'), anilibria);
-  // Voice lookup is case-insensitive / whitespace-tolerant.
-  assert.deepEqual(store.getResolution('aniliberty', 'source-1', 1, 2, ' anidub '), anidub);
-  // No voice given → no hit on a voice-specific entry.
-  assert.equal(store.getResolution('aniliberty', 'source-1', 1, 2), null);
-  assert.equal(store.getResolution('aniliberty', 'source-1', 1, 2, 'SHIZA'), null);
+  assert.deepEqual(store.getResolution('aniliberty', 'source-1', 1, 2), tree);
   // A different source, season or episode is a different stream.
-  assert.equal(store.getResolution('aniliberty', 'other-source', 1, 2, 'AniDUB'), null);
-  assert.equal(store.getResolution('aniliberty', 'source-1', 1, 3, 'AniDUB'), null);
-  assert.equal(store.getResolution('kodik', 'source-1', 1, 2, 'AniDUB'), null);
-  assert.equal(store.getResolution(null, 'source-1', 1, 2, 'AniDUB'), null);
+  assert.equal(store.getResolution('aniliberty', 'other-source', 1, 2), null);
+  assert.equal(store.getResolution('aniliberty', 'source-1', 1, 3), null);
+  assert.equal(store.getResolution('kodik', 'source-1', 1, 2), null);
+  assert.equal(store.getResolution(null, 'source-1', 1, 2), null);
 });
 
 test('resolution cache entries expire after the TTL', () => {

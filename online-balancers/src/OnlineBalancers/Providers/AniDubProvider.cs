@@ -153,7 +153,12 @@ public sealed class AniDubProvider(HttpClient http, IMemoryCache? cache = null)
             {
                 MarkAlive(node);
                 var best = variants[0];
-                return new ResolvedPlayback(best.Url, best.Label, "AniDUB", playerHeaders);
+                return new ResolvedPlayback(
+                    best.Url,
+                    best.Label,
+                    "AniDUB",
+                    playerHeaders,
+                    variants.Select(item => new PlaybackVariant(item.Url, item.Label)).ToArray());
             }
             MarkDead(node);
         }

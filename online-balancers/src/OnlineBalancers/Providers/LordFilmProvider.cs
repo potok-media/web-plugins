@@ -134,10 +134,17 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
         // DASH carries up to 1080p; HLS of this player tops out around 530p.
         if (!string.IsNullOrWhiteSpace(locator.Dash))
             return new ResolvedPlayback(locator.Dash, "1080p", selection.Voice,
-                new Dictionary<string, string> { ["Referer"] = Referer });
+                new Dictionary<string, string> { ["Referer"] = Referer },
+                [
+                    new PlaybackVariant(locator.Dash, "1080p"),
+                    ..(!string.IsNullOrWhiteSpace(locator.Hls)
+                        ? new[] { new PlaybackVariant(locator.Hls, "720p") }
+                        : []),
+                ]);
         if (!string.IsNullOrWhiteSpace(locator.Hls))
             return new ResolvedPlayback(locator.Hls, "720p", selection.Voice,
-                new Dictionary<string, string> { ["Referer"] = Referer });
+                new Dictionary<string, string> { ["Referer"] = Referer },
+                [new PlaybackVariant(locator.Hls, "720p")]);
         throw new ProviderException("LordFilm did not return a playable stream.");
     }
 

@@ -8,7 +8,9 @@ namespace OnlineBalancers.Providers;
 public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache = null) : ProviderBase(http, cache), IOnlineProvider
 {
     private const string Host = "https://animego.me";
+    private static readonly SemaphoreSlim VoiceResolveGate = new(8);
     private readonly KodikPlayerResolver _kodikPlayer = new(http);
+    private readonly CvhPlayerResolver _cvhPlayer = new(http, cache);
 
     public string Id => "animego";
     public string Name => "AnimeGo";
@@ -99,24 +101,103 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
         var players = ParseCurrentPlayers(content);
         if (players.Count == 0)
             throw new ProviderException("AnimeGo did not return a supported player.");
-        var selected = !string.IsNullOrWhiteSpace(selection.Voice)
-            ? players.FirstOrDefault(item => string.Equals(item.Voice, selection.Voice, StringComparison.OrdinalIgnoreCase))
-            : null;
-        selected ??= players.FirstOrDefault(item => item.Provider == "aniboom") ?? players[0];
-
-        if (selected.Provider == "kodik")
+        var candidates = players
+            .DistinctBy(item => (item.Provider, item.Voice), CurrentPlayerVoiceComparer.Instance)
+            .ToArray();
+        var resolved = (await Task.WhenAll(candidates.Select(async player =>
         {
-            var streams = await _kodikPlayer.ResolveAsync(selected.Url, $"{Host}/", cancellationToken);
-            var best = streams.OrderByDescending(item => item.Height).FirstOrDefault()
-                ?? throw new ProviderException("AnimeGo/Kodik did not return a playable stream.");
-            return new ResolvedPlayback(
-                best.Url,
-                $"{best.Height}p",
-                selected.Voice,
-                new Dictionary<string, string> { ["Referer"] = $"{Host}/" });
-        }
+            try
+            {
+                return new ResolvedCurrentPlayer(
+                    player,
+                    await ResolveCurrentPlayerAsync(player, cancellationToken));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or JsonException or ProviderException)
+            {
+                return null;
+            }
+        })))
+            .OfType<ResolvedCurrentPlayer>()
+            .ToArray();
+        if (resolved.Length == 0)
+            throw new ProviderException("AnimeGo did not return a playable stream.");
 
-        return await ResolveAniBoomUrlAsync(selected.Url, selected.Voice, cancellationToken);
+        var selected = !string.IsNullOrWhiteSpace(selection.Voice)
+            ? resolved.FirstOrDefault(item =>
+                string.Equals(item.Player.Voice, selection.Voice, StringComparison.OrdinalIgnoreCase))
+            : null;
+        selected ??= resolved.FirstOrDefault(item => item.Player.Provider == "aniboom") ?? resolved[0];
+
+        var responsePlayers = resolved
+            .GroupBy(item => item.Player.Provider, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ResolvedPlaybackPlayer(
+                group.Key,
+                PlayerLabel(group.Key),
+                group.Select(item => new ResolvedPlaybackVoice(
+                        string.IsNullOrWhiteSpace(item.Player.Voice) ? "default" : item.Player.Voice,
+                        string.IsNullOrWhiteSpace(item.Player.Voice) ? null : item.Player.Voice,
+                        PlaybackQualities(item.Playback),
+                        item.Playback.Headers))
+                    .ToArray()))
+            .ToArray();
+        return selected.Playback with
+        {
+            Player = selected.Player.Provider,
+            Players = responsePlayers,
+        };
+    }
+
+    private async Task<ResolvedPlayback> ResolveCurrentPlayerAsync(
+        CurrentPlayer player,
+        CancellationToken cancellationToken)
+    {
+        await VoiceResolveGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (player.Provider == "kodik")
+            {
+                var streams = await _kodikPlayer.ResolveAsync(player.Url, $"{Host}/", cancellationToken);
+                var best = streams.OrderByDescending(item => item.Height).FirstOrDefault()
+                    ?? throw new ProviderException("AnimeGo/Kodik did not return a playable stream.");
+                return new ResolvedPlayback(
+                    best.Url,
+                    $"{best.Height}p",
+                    player.Voice,
+                    new Dictionary<string, string> { ["Referer"] = $"{Host}/" },
+                    streams
+                        .OrderByDescending(item => item.Height)
+                        .Select(item => new PlaybackVariant(item.Url, $"{item.Height}p"))
+                        .ToArray());
+            }
+
+            if (player.Provider == "cvh")
+            {
+                var streams = await _cvhPlayer.ResolveAsync(player.Url, player.Voice, cancellationToken);
+                var best = streams.OrderByDescending(item => item.Height).FirstOrDefault()
+                    ?? throw new ProviderException("AnimeGo/CVH did not return a playable stream.");
+                return new ResolvedPlayback(
+                    best.Url,
+                    $"{best.Height}p",
+                    player.Voice,
+                    Variants: streams
+                        .OrderByDescending(item => item.Height)
+                        .Select(item => new PlaybackVariant(item.Url, $"{item.Height}p"))
+                        .ToArray());
+            }
+
+            if (player.Provider == "aniboom")
+                return await ResolveAniBoomUrlAsync(player.Url, player.Voice, cancellationToken);
+
+            throw new ProviderException($"AnimeGo player '{player.Provider}' is not supported.");
+        }
+        finally
+        {
+            VoiceResolveGate.Release();
+        }
     }
 
     private async Task<ResolvedPlayback> ResolveLegacyAsync(
@@ -142,8 +223,53 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
             throw new ProviderException("AnimeGo playback locator is invalid.");
 
         var number = selection.Episode!.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
-        var playerUrl = $"https://{embedHost}/embed/{Uri.EscapeDataString(token)}?episode={Uri.EscapeDataString(number)}&translation={Uri.EscapeDataString(translationId)}";
-        return await ResolveAniBoomUrlAsync(playerUrl, voice, cancellationToken);
+        var translations = playlist.Translations.Count > 0
+            ? playlist.Translations
+            : [new Translation(translationId, voice ?? string.Empty)];
+        var resolved = (await Task.WhenAll(translations.Select(async translation =>
+        {
+            if (!SafeTokenRegex().IsMatch(translation.Id))
+                return null;
+            var playerUrl = $"https://{embedHost}/embed/{Uri.EscapeDataString(token)}?episode={Uri.EscapeDataString(number)}&translation={Uri.EscapeDataString(translation.Id)}";
+            try
+            {
+                return new ResolvedTranslation(
+                    translation,
+                    await ResolveAniBoomUrlAsync(playerUrl, translation.Name, cancellationToken));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or JsonException or ProviderException)
+            {
+                return null;
+            }
+        })))
+            .OfType<ResolvedTranslation>()
+            .ToArray();
+        if (resolved.Length == 0)
+            throw new ProviderException("AnimeGo did not return a playable stream.");
+
+        var selected = resolved.FirstOrDefault(item =>
+                string.Equals(item.Translation.Id, translationId, StringComparison.Ordinal))
+            ?? resolved[0];
+        return selected.Playback with
+        {
+            Player = "aniboom",
+            Players =
+            [
+                new ResolvedPlaybackPlayer(
+                    "aniboom",
+                    PlayerLabel("aniboom"),
+                    resolved.Select(item => new ResolvedPlaybackVoice(
+                            string.IsNullOrWhiteSpace(item.Translation.Name) ? "default" : item.Translation.Name,
+                            string.IsNullOrWhiteSpace(item.Translation.Name) ? null : item.Translation.Name,
+                            PlaybackQualities(item.Playback),
+                            item.Playback.Headers))
+                        .ToArray()),
+            ],
+        };
     }
 
     private async Task<ResolvedPlayback> ResolveAniBoomUrlAsync(string playerUrl, string? voice, CancellationToken cancellationToken)
@@ -364,7 +490,7 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
             var url = Attribute(attributes, "data-player");
             var provider = Attribute(attributes, "data-provider-slug").ToLowerInvariant();
             var voice = Attribute(attributes, "data-translation-title");
-            if (string.IsNullOrWhiteSpace(url) || provider is not ("kodik" or "aniboom"))
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(provider))
                 continue;
             players.Add(new CurrentPlayer(provider, WebUtility.HtmlDecode(url), WebUtility.HtmlDecode(voice)));
         }
@@ -378,6 +504,17 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
 
     private static string StripTags(string value) => Regex.Replace(value, "<[^>]+>", string.Empty);
     private static int ParseInt(string value, int fallback) => int.TryParse(value, out var result) ? result : fallback;
+    private static string PlayerLabel(string player) => player.ToLowerInvariant() switch
+    {
+        "aniboom" => "AniBoom",
+        "kodik" => "Kodik",
+        "cvh" => "CVH",
+        _ => player,
+    };
+    private static IReadOnlyList<PlaybackVariant> PlaybackQualities(ResolvedPlayback playback) =>
+        playback.Variants is { Count: > 0 }
+            ? playback.Variants
+            : [new PlaybackVariant(playback.Url, playback.Quality)];
 
     private static void AddAjaxHeaders(HttpRequestMessage request)
     {
@@ -435,6 +572,21 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
     private sealed record AnimeGoEpisode(double Number, string? InternalId);
     private sealed record Translation(string Id, string Name);
     private sealed record CurrentPlayer(string Provider, string Url, string Voice);
+    private sealed record ResolvedCurrentPlayer(CurrentPlayer Player, ResolvedPlayback Playback);
+    private sealed record ResolvedTranslation(Translation Translation, ResolvedPlayback Playback);
+    private sealed class CurrentPlayerVoiceComparer : IEqualityComparer<(string Provider, string Voice)>
+    {
+        public static CurrentPlayerVoiceComparer Instance { get; } = new();
+
+        public bool Equals((string Provider, string Voice) x, (string Provider, string Voice) y) =>
+            string.Equals(x.Provider, y.Provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Voice, y.Voice, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Provider, string Voice) value) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(value.Provider),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(value.Voice));
+    }
     private sealed record Playlist(
         PlaylistMode Mode,
         string? EmbedHost,

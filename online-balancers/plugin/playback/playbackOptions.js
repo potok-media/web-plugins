@@ -1,0 +1,208 @@
+const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
+
+const same = (left, right) =>
+  text(left)?.toLowerCase() === text(right)?.toLowerCase();
+
+function responsePlayers(response, fallbackId = 'default') {
+  const players = Array.isArray(response?.players) ? response.players : [];
+  if (players.length > 0) return players;
+  if (!response?.streamUrl) return [];
+
+  const qualities = Array.isArray(response.variants) && response.variants.length > 0
+    ? response.variants.map((variant, index) => ({
+        id: text(variant?.quality) || `quality-${index + 1}`,
+        name: text(variant?.quality),
+        streamUrl: variant?.url,
+        streamType: response.streamType || 'm3u8',
+      }))
+    : [{
+        id: text(response.quality) || 'default',
+        name: text(response.quality),
+        streamUrl: response.streamUrl,
+        streamType: response.streamType || 'm3u8',
+      }];
+
+  return [{
+    id: text(response.player) || fallbackId,
+    name: text(response.player) || fallbackId,
+    voices: [{
+      id: text(response.voice) || 'default',
+      name: text(response.voice),
+      qualities,
+    }],
+  }];
+}
+
+export function mergePlaybackPlayers(responses) {
+  const players = [];
+  const playerById = new Map();
+
+  for (const [responseIndex, response] of (responses || []).entries()) {
+    for (const rawPlayer of responsePlayers(response, `source-${responseIndex + 1}`)) {
+      const playerId = text(rawPlayer?.id) || `source-${responseIndex + 1}`;
+      let player = playerById.get(playerId);
+      if (!player) {
+        player = {
+          id: playerId,
+          name: text(rawPlayer?.name) || playerId,
+          voices: [],
+          voiceById: new Map(),
+        };
+        playerById.set(playerId, player);
+        players.push(player);
+      }
+
+      for (const [voiceIndex, rawVoice] of (rawPlayer?.voices || []).entries()) {
+        const voiceId = text(rawVoice?.id) || `voice-${voiceIndex + 1}`;
+        let voice = player.voiceById.get(voiceId);
+        if (!voice) {
+          voice = {
+            id: voiceId,
+            name: text(rawVoice?.name) || voiceId,
+            qualities: [],
+            qualityIds: new Set(),
+          };
+          player.voiceById.set(voiceId, voice);
+          player.voices.push(voice);
+        }
+
+        for (const [qualityIndex, rawQuality] of (rawVoice?.qualities || []).entries()) {
+          const streamUrl = text(rawQuality?.streamUrl);
+          if (!streamUrl) continue;
+          const qualityId = text(rawQuality?.id) || `quality-${qualityIndex + 1}`;
+          if (voice.qualityIds.has(qualityId)) continue;
+          voice.qualityIds.add(qualityId);
+          voice.qualities.push({
+            id: qualityId,
+            name: text(rawQuality?.name) || qualityId,
+            streamUrl,
+            streamType: text(rawQuality?.streamType) || 'm3u8',
+          });
+        }
+      }
+    }
+  }
+
+  return players
+    .map(({ voiceById, ...player }) => ({
+      ...player,
+      voices: player.voices
+        .filter(voice => voice.qualities.length > 0)
+        .map(({ qualityIds, ...voice }) => voice),
+    }))
+    .filter(player => player.voices.length > 0);
+}
+
+function findByIdentity(items, id, name = id) {
+  return items.find(item => same(item.id, id))
+    || items.find(item => same(item.name, name))
+    || items[0]
+    || null;
+}
+
+export function selectPlaybackOption(players, preferred = {}) {
+  const player = findByIdentity(players, preferred.playerId, preferred.playerName);
+  if (!player) return null;
+  const voice = findByIdentity(player.voices, preferred.voiceId, preferred.voiceName);
+  if (!voice) return null;
+  const quality = findByIdentity(voice.qualities, preferred.qualityId, preferred.qualityName);
+  if (!quality) return null;
+  return { player, voice, quality };
+}
+
+export function selectionForResponses(players, responses) {
+  const primary = (responses || [])[0] || {};
+  return selectPlaybackOption(players, {
+    playerId: primary.player,
+    playerName: primary.player,
+    voiceId: primary.voice,
+    voiceName: primary.voice,
+    qualityId: primary.quality,
+    qualityName: primary.quality,
+  });
+}
+
+export function playbackVariants(voice) {
+  return voice.qualities.map(quality => ({
+    url: quality.streamUrl,
+    quality: quality.name || quality.id,
+  }));
+}
+
+export function createPlaybackSettings({
+  players,
+  selection,
+  switchCurrentItemSource,
+  translate,
+}) {
+  if (!selection || typeof switchCurrentItemSource !== 'function') return [];
+
+  const switchTo = (next, context) => {
+    if (!next) return;
+    switchCurrentItemSource({
+      playlistIndex: context.playlistIndex,
+      episodeId: context.episodeId,
+      startAt: context.positionSec,
+      streamUrl: next.quality.streamUrl,
+      streamType: next.quality.streamType,
+      voice: next.voice.name || next.voice.id,
+      quality: next.quality.name || next.quality.id,
+      variants: playbackVariants(next.voice),
+      settings: createPlaybackSettings({
+        players,
+        selection: next,
+        switchCurrentItemSource,
+        translate,
+      }),
+    });
+  };
+
+  const settings = [];
+  if (players.length > 1) {
+    settings.push({
+      id: 'online-source',
+      type: 'select',
+      label: translate('filters.source'),
+      selectedId: selection.player.id,
+      options: players.map(player => ({ id: player.id, label: player.name || player.id })),
+      onChange(playerId, context) {
+        const player = findByIdentity(players, playerId);
+        const voice = findByIdentity(
+          player?.voices || [],
+          selection.voice.id,
+          selection.voice.name,
+        );
+        const quality = findByIdentity(
+          voice?.qualities || [],
+          context.quality,
+          selection.quality.name,
+        );
+        switchTo(player && voice && quality ? { player, voice, quality } : null, context);
+      },
+    });
+  }
+
+  if (selection.player.voices.length > 1) {
+    settings.push({
+      id: 'online-voice',
+      type: 'select',
+      label: translate('filters.voice'),
+      selectedId: selection.voice.id,
+      options: selection.player.voices.map(voice => ({
+        id: voice.id,
+        label: voice.name || voice.id,
+      })),
+      onChange(voiceId, context) {
+        const voice = findByIdentity(selection.player.voices, voiceId);
+        const quality = findByIdentity(
+          voice?.qualities || [],
+          context.quality,
+          selection.quality.name,
+        );
+        switchTo(voice && quality ? { player: selection.player, voice, quality } : null, context);
+      },
+    });
+  }
+
+  return settings;
+}

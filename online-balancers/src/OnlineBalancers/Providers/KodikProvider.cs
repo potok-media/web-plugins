@@ -93,7 +93,11 @@ public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) :
             best.Url,
             $"{best.Height}p",
             selected.Translation?.Title ?? selection.Voice,
-            new Dictionary<string, string> { ["Referer"] = Referer });
+            new Dictionary<string, string> { ["Referer"] = Referer },
+            streams
+                .OrderByDescending(item => item.Height)
+                .Select(item => new PlaybackVariant(item.Url, $"{item.Height}p"))
+                .ToArray());
     }
 
     private Task<IReadOnlyList<KodikResult>> GetResultsAsync(MediaQuery query, CancellationToken cancellationToken)

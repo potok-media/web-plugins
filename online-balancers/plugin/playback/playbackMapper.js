@@ -1,4 +1,10 @@
 import { isPlayableUrl } from '../search/searchController.js';
+import {
+  createPlaybackSettings,
+  mergePlaybackPlayers,
+  playbackVariants,
+  selectionForResponses,
+} from './playbackOptions.js';
 
 export function withAudioIndex(url, index) {
   if (!url) return url;
@@ -25,6 +31,8 @@ export function createPlaybackPayload({
   activeEpisodeId,
   resolvedUrlMap,
   candidateUrls,
+  candidatePlaybacks,
+  switchCurrentItemSource,
 }) {
   const safeStr = (v) => v != null ? JSON.parse(JSON.stringify(v)) : undefined;
   console.log('[PlaybackMapper] createPlaybackPayload ENTER', {
@@ -65,12 +73,40 @@ export function createPlaybackPayload({
         url: resolvedAudioUrl(client, item.response, index),
       }));
 
+  const withPlaybackOptions = (item, responses) => {
+    const availableResponses = (responses || []).filter(response => response?.streamUrl);
+    if (
+      typeof switchCurrentItemSource !== 'function'
+      || !availableResponses.some(response => Array.isArray(response.players) && response.players.length > 0)
+    ) {
+      return item;
+    }
+    const players = mergePlaybackPlayers(availableResponses);
+    const selection = selectionForResponses(players, availableResponses);
+    if (!selection) return item;
+    return {
+      ...item,
+      streamUrl: selection.quality.streamUrl,
+      streamType: selection.quality.streamType,
+      voice: selection.voice.name || selection.voice.id,
+      quality: selection.quality.name || selection.quality.id,
+      variants: playbackVariants(selection.voice),
+      audios: undefined,
+      settings: createPlaybackSettings({
+        players,
+        selection,
+        switchCurrentItemSource,
+        translate,
+      }),
+    };
+  };
+
   const playlist = (episodes || []).map((ep) => {
     const resolved = urlMap.get(ep.id);
     const epAudios = ep?.audios || [];
     const resolvedAudios = resolved?.audios ?? null;
     const isActive = String(ep.id) === String(activeEpisodeId);
-    return {
+    const item = {
       id: ep.id,
       season: ep.season,
       episode: ep.episode,
@@ -107,6 +143,9 @@ export function createPlaybackPayload({
           })),
       voice: epAudios[0]?.voice || epAudios[0]?.name || undefined,
     };
+    const playbackResponses = resolved?.playbacks
+      || (isActive ? [...(candidatePlaybacks?.values() || [])] : []);
+    return withPlaybackOptions(item, playbackResponses);
   });
   const playlistIndex = playlist.length > 0
     ? playlist.findIndex((item) => String(item.id) === String(activeEpisodeId))
@@ -115,7 +154,7 @@ export function createPlaybackPayload({
   // Single-file / movie flow: no episode list at all → the playlist is exactly ONE item built
   // from the primary response (R3: a movie is a one-item playlist).
   if (playlist.length === 0) {
-    playlist.push({
+    playlist.push(withPlaybackOptions({
       id: selected?.id,
       season: selected?.season ?? context?.season,
       episode: selected?.episode ?? context?.episode,
@@ -130,7 +169,7 @@ export function createPlaybackPayload({
       voice: primary.target.voice || primary.response.voice || undefined,
       quality: primary.response.quality,
       variants: primary.response.variants || undefined,
-    });
+    }, [...(candidatePlaybacks?.values() || [primary.response])]));
   }
   const resolvedPlaylistIndex = playlistIndex !== -1 ? playlistIndex : 0;
 

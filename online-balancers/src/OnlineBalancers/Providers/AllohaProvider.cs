@@ -148,7 +148,13 @@ public sealed class AllohaProvider(HttpClient http, IMemoryCache? cache = null)
             return new ResolvedPlayback(
                 ProviderParsing.AbsoluteHttps(selected.Value),
                 selected.Key,
-                locator.Voice);
+                locator.Voice,
+                Variants: qualities
+                    .OrderByDescending(item => QualityNumber(item.Key))
+                    .Select(item => new PlaybackVariant(
+                        ProviderParsing.AbsoluteHttps(item.Value),
+                        item.Key))
+                    .ToArray());
         }
         catch (ProviderException)
         {

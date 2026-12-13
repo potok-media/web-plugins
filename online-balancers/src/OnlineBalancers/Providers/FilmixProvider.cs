@@ -187,7 +187,12 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null)
                 .Select(value => int.TryParse(value, out var parsed) ? parsed : 0)
                 .Where(quality => quality > 0)
                 .ToArray();
-        var quality = qualities.Length > 0 ? qualities.Max() : 0;
+        var orderedQualities = qualities
+            .Where(candidate => candidate > 0)
+            .Distinct()
+            .OrderByDescending(candidate => candidate)
+            .ToArray();
+        var quality = orderedQualities.FirstOrDefault();
         if (quality <= 0)
             throw new ProviderException("Filmix did not return a playable quality.");
         var url = locator.Link.Contains("_%s.mp4", StringComparison.Ordinal)
@@ -195,7 +200,20 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null)
             : System.Text.RegularExpressions.Regex.Replace(
                 locator.Link, @"_\[\[[0-9,]+\]\]\.mp4", $"_{quality}.mp4");
 
-        return new ResolvedPlayback(ToHls(url), $"{quality}p", locator.Translation);
+        return new ResolvedPlayback(
+            ToHls(url),
+            $"{quality}p",
+            locator.Translation,
+            Variants: orderedQualities
+                .Select(candidate =>
+                {
+                    var variantUrl = locator.Link.Contains("_%s.mp4", StringComparison.Ordinal)
+                        ? locator.Link.Replace("_%s.mp4", $"_{candidate}.mp4", StringComparison.Ordinal)
+                        : System.Text.RegularExpressions.Regex.Replace(
+                            locator.Link, @"_\[\[[0-9,]+\]\]\.mp4", $"_{candidate}.mp4");
+                    return new PlaybackVariant(ToHls(variantUrl), $"{candidate}p");
+                })
+                .ToArray());
     }
 
     private async Task<IReadOnlyList<FilmixSearchItem>?> SearchAppAsync(

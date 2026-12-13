@@ -245,7 +245,12 @@ static async Task AnimeGoCurrentContract()
         </div>
         """;
     const string videoHtml = """
+        <button data-player="//aniboom.one/embed/amber" data-provider-slug="aniboom" data-translation-id="10" data-translation-title="Amber"></button>
+        <button data-player="//aniboom.one/embed/jam-club" data-provider-slug="aniboom" data-translation-id="20" data-translation-title="JAM CLUB"></button>
+        <button data-player="//aniboom.one/embed/anilibria" data-provider-slug="aniboom" data-translation-id="30" data-translation-title="AniLibria"></button>
         <button data-player="//kodikplayer.com/video/current-link" data-provider-slug="kodik" data-translation-id="20" data-translation-title="Дубляж B"></button>
+        <button data-player="/cdn-iframe/123/1/1" data-provider-slug="cvh" data-translation-id="40" data-translation-title="CVH Voice"></button>
+        <button data-player="//unknown.test/embed/ignored" data-provider-slug="future-player" data-translation-id="50" data-translation-title="Future Voice"></button>
         """;
     const string iframe = """
         <script src="/assets/js/app.player_deadbeef.js"></script><script>advertDebug=false;domain="d";d_sign="ds";pd="p";pd_sign="ps";ref="r";ref_sign="rs";vInfo.type='anime';vInfo.hash='h';vInfo.id='i';preview-icons=true;</script>
@@ -256,9 +261,18 @@ static async Task AnimeGoCurrentContract()
         ("GET", "animego.me", "/search/anime") => searchHtml,
         ("GET", "animego.me", "/player/777") => System.Text.Json.JsonSerializer.Serialize(new { status = "success", data = new { content = playerHtml } }),
         ("GET", "animego.me", "/player/videos/5001") => System.Text.Json.JsonSerializer.Serialize(new { status = "success", data = new { content = videoHtml } }),
+        ("GET", "aniboom.one", "/embed/amber") => """<script>window.data={"hls":"{\"src\":\"//cdn.test/amber.m3u8\"}"};</script>""",
+        ("GET", "aniboom.one", "/embed/jam-club") => """<script>window.data={"hls":"{\"src\":\"//cdn.test/jam-club.m3u8\"}"};</script>""",
+        ("GET", "aniboom.one", "/embed/anilibria") => """<script>window.data={"hls":"{\"src\":\"//cdn.test/anilibria.m3u8\"}"};</script>""",
         ("GET", "kodikplayer.com", "/video/current-link") => iframe,
         ("GET", "kodikplayer.com", "/assets/js/app.player_deadbeef.js") => $"type:\"POST\",url:atob(\"{encodedEndpoint}\")",
-        ("POST", "kodikplayer.com", "/get-video") => "{\"720\":[{\"src\":\"https://cdn.test/current.m3u8\"}]}",
+        ("POST", "kodikplayer.com", "/get-video") => "{\"1080\":[{\"src\":\"https://cdn.test/current-1080.m3u8\"}],\"720\":[{\"src\":\"https://cdn.test/current-720.m3u8\"}]}",
+        ("GET", "plapi.cdnvideohub.com", "/api/v1/player/sv/playlist") => """
+            {"items":[{"vkId":"cvh-video","voiceStudio":"CVH Voice","voiceType":"Дубляж","season":1,"episode":1}]}
+            """,
+        ("GET", "plapi.cdnvideohub.com", "/api/v1/player/sv/video/cvh-video") => """
+            {"sources":{"mpegFullHdUrl":"https://cdn.test/cvh-1080.m3u8","mpegHighUrl":"https://cdn.test/cvh-720.m3u8"}}
+            """,
         _ => throw new InvalidOperationException(request.RequestUri.ToString()),
     });
     var provider = new AnimeGoProvider(http);
@@ -274,8 +288,40 @@ static async Task AnimeGoCurrentContract()
     Equal(1d, episode.Number);
 
     var playback = await provider.ResolveAsync(new PlaybackSelection("777", query, 1, 1, null, episode.Locator), default);
-    Equal("https://cdn.test/current.m3u8", playback.Url);
-    Equal("Дубляж B", playback.Voice);
+    Equal("https://cdn.test/amber.m3u8", playback.Url);
+    Equal("Amber", playback.Voice);
+    Equal("aniboom", playback.Player);
+    Equal(3, playback.Players!.Count);
+
+    var aniboom = playback.Players.Single(item => item.Id == "aniboom");
+    Equal("AniBoom", aniboom.Name);
+    Equal("Amber|JAM CLUB|AniLibria", string.Join('|', aniboom.Voices.Select(item => item.Name)));
+    Equal("https://cdn.test/amber.m3u8", aniboom.Voices[0].Qualities[0].Url);
+
+    var kodik = playback.Players.Single(item => item.Id == "kodik");
+    Equal("1080p|720p", string.Join('|', kodik.Voices[0].Qualities.Select(item => item.Quality)));
+    Equal("https://cdn.test/current-1080.m3u8", kodik.Voices[0].Qualities[0].Url);
+
+    var cvh = playback.Players.Single(item => item.Id == "cvh");
+    Equal("CVH", cvh.Name);
+    Equal("1080p|720p", string.Join('|', cvh.Voices[0].Qualities.Select(item => item.Quality)));
+    Equal("https://cdn.test/cvh-1080.m3u8", cvh.Voices[0].Qualities[0].Url);
+
+    using var streamCache = new MemoryCache(new MemoryCacheOptions());
+    var service = new PlaybackService(
+        new ProviderRegistry([provider]),
+        new StreamTicketService(streamCache));
+    var response = await service.ResolveAsync(
+        new PlaybackRequest("animego", "777", query, 1, 1, null, episode.Locator),
+        "https://plugin.test",
+        default);
+    Equal(3, response.Players!.Count);
+    Equal(true, response.Players
+        .SelectMany(player => player.Voices)
+        .SelectMany(voice => voice.Qualities)
+        .All(quality => quality.StreamUrl.StartsWith(
+            "https://plugin.test/stream/",
+            StringComparison.Ordinal)));
 }
 
 static async Task KodikCurrentPlayerContract()
@@ -1309,6 +1355,15 @@ static async Task ApplicationServicesContract()
     Equal(true, playback.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal));
     Equal("m3u8", playback.StreamType);
     Equal("Dub", playback.Voice);
+    Equal("kodik", playback.Player);
+    var player = Single(playback.Players!);
+    Equal("Kodik", player.Name);
+    Equal(2, player.Voices.Count);
+    Equal("Dub", player.Voices[0].Name);
+    Equal(2, player.Voices[0].Qualities.Count);
+    Equal(true, player.Voices
+        .SelectMany(voice => voice.Qualities)
+        .All(quality => quality.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal)));
 }
 
 static async Task PlaybackBatchCacheContract()
@@ -1338,6 +1393,12 @@ static async Task PlaybackBatchCacheContract()
     Equal(1, broken.ResolveCalls);
     Equal(2, first.Items.Count(item => item.Playback is not null));
     Equal(true, first.Items.Single(item => item.Id == "broken").Error!.Contains("failed", StringComparison.Ordinal));
+    var batchPlayback = first.Items.Single(item => item.Id == "good-1").Playback!;
+    var batchPlayer = Single(batchPlayback.Players!);
+    Equal("good", batchPlayer.Id);
+    Equal("1080p|720p", string.Join('|', batchPlayer.Voices[0].Qualities.Select(item => item.Name)));
+    Equal(true, batchPlayer.Voices[0].Qualities.All(quality =>
+        quality.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal)));
 
     var second = await service.ResolveBatchAsync(
         new PlaybackBatchRequest([sameSelection with { Id = "good-3" }]),
@@ -2125,7 +2186,30 @@ file sealed class PlaybackStubProvider : IOnlineProvider
     public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
     {
         ResolveCalls++;
-        return Task.FromResult(new ResolvedPlayback("https://cdn.test/master.m3u8", "1080p", "Dub"));
+        var dubQualities = new PlaybackVariant[]
+        {
+            new("https://cdn.test/master-1080.m3u8", "1080p"),
+            new("https://cdn.test/master-720.m3u8", "720p"),
+        };
+        return Task.FromResult(new ResolvedPlayback(
+            dubQualities[0].Url,
+            "1080p",
+            "Dub",
+            Variants: dubQualities,
+            Player: "kodik",
+            Players:
+            [
+                new ResolvedPlaybackPlayer(
+                    "kodik",
+                    "Kodik",
+                    [
+                        new ResolvedPlaybackVoice("dub", "Dub", dubQualities),
+                        new ResolvedPlaybackVoice(
+                            "original",
+                            "Original",
+                            [new PlaybackVariant("https://cdn.test/original-1080.m3u8", "1080p")]),
+                    ]),
+            ]));
     }
 }
 
@@ -2168,7 +2252,14 @@ file sealed class BatchPlaybackProvider(string id, bool shouldFail = false) : IO
         await Task.Delay(20, cancellationToken);
         if (shouldFail)
             throw new ProviderException($"{id} failed");
-        return new ResolvedPlayback($"https://cdn.test/{id}/{selection.SourceId}.m3u8");
+        return new ResolvedPlayback(
+            $"https://cdn.test/{id}/{selection.SourceId}-1080.m3u8",
+            "1080p",
+            Variants:
+            [
+                new PlaybackVariant($"https://cdn.test/{id}/{selection.SourceId}-1080.m3u8", "1080p"),
+                new PlaybackVariant($"https://cdn.test/{id}/{selection.SourceId}-720.m3u8", "720p"),
+            ]);
     }
 }
 

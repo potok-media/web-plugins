@@ -432,5 +432,5 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.deepEqual(mergedPlaybackCall.body.items.map(item => item.sourceId), ['43', '44']);
   // The first source has no declared dub, so neither its selected request nor the warm-up request
   // invents a provider-name voice. Real AniDUB and SHIZA candidates are resolved upfront.
-  assert.equal(groupedPlaybackCalls[0].body.items[0].voice, null);
+  assert.equal('voice' in groupedPlaybackCalls[0].body.items[0], false);
 });
