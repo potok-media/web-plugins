@@ -2,6 +2,7 @@ import { isPlayableUrl } from '../search/searchController.js';
 import {
   createPlaybackSettings,
   mergePlaybackPlayers,
+  playbackAudios,
   playbackVariants,
   selectionForResponses,
 } from './playbackOptions.js';
@@ -91,7 +92,10 @@ export function createPlaybackPayload({
       voice: selection.voice.name || selection.voice.id,
       quality: selection.quality.name || selection.quality.id,
       variants: playbackVariants(selection.voice),
-      audios: undefined,
+      audios: playbackAudios(
+        selection.player,
+        selection.quality.name || selection.quality.id,
+      ),
       settings: createPlaybackSettings({
         players,
         selection,

@@ -129,6 +129,24 @@ export function playbackVariants(voice) {
   }));
 }
 
+export function playbackAudios(player, preferredQuality) {
+  return player.voices.map((voice) => {
+    const quality = findByIdentity(
+      voice.qualities,
+      preferredQuality,
+      preferredQuality,
+    );
+    return {
+      id: voice.id,
+      name: voice.name || voice.id,
+      voice: voice.name || voice.id,
+      url: quality.streamUrl,
+      quality: quality.name || quality.id,
+      variants: playbackVariants(voice),
+    };
+  });
+}
+
 export function createPlaybackSettings({
   players,
   selection,
@@ -148,6 +166,7 @@ export function createPlaybackSettings({
       voice: next.voice.name || next.voice.id,
       quality: next.quality.name || next.quality.id,
       variants: playbackVariants(next.voice),
+      audios: playbackAudios(next.player, next.quality.name || next.quality.id),
       settings: createPlaybackSettings({
         players,
         selection: next,
@@ -185,28 +204,6 @@ export function createPlaybackSettings({
       switchTo(player && voice && quality ? { player, voice, quality } : null, context);
     },
   });
-
-  if (selection.player.voices.length > 1) {
-    settings.push({
-      id: 'online-voice',
-      type: 'select',
-      label: translate('filters.voice'),
-      selectedId: selection.voice.id,
-      options: selection.player.voices.map(voice => ({
-        id: voice.id,
-        label: voice.name || voice.id,
-      })),
-      onChange(voiceId, context) {
-        const voice = findByIdentity(selection.player.voices, voiceId);
-        const quality = findByIdentity(
-          voice?.qualities || [],
-          context.quality,
-          selection.quality.name,
-        );
-        switchTo(voice && quality ? { player: selection.player, voice, quality } : null, context);
-      },
-    });
-  }
 
   return settings;
 }
