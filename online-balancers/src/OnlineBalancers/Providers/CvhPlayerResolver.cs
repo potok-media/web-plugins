@@ -43,7 +43,7 @@ public sealed class CvhPlayerResolver(HttpClient http, IMemoryCache? cache = nul
         CancellationToken cancellationToken)
     {
         var url = $"{ApiBase}/playlist?pub=747&aggr=mali&id={Uri.EscapeDataString(titleId)}";
-        var json = await GetStringAsync(Get(url, $"{AnimeGoHost}/"), cancellationToken);
+        var json = await GetStringAsync(GetApiRequest(url), cancellationToken);
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
             throw new ProviderException("AnimeGo/CVH did not return a playlist.");
@@ -72,7 +72,7 @@ public sealed class CvhPlayerResolver(HttpClient http, IMemoryCache? cache = nul
         CancellationToken cancellationToken)
     {
         var json = await GetStringAsync(
-            Get($"{ApiBase}/video/{Uri.EscapeDataString(videoId)}", $"{AnimeGoHost}/"),
+            GetApiRequest($"{ApiBase}/video/{Uri.EscapeDataString(videoId)}"),
             cancellationToken);
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("sources", out var sources)
@@ -169,6 +169,16 @@ public sealed class CvhPlayerResolver(HttpClient http, IMemoryCache? cache = nul
 
     private static string NormalizeVoice(string? value) =>
         string.Concat((value ?? string.Empty).Where(char.IsLetterOrDigit)).ToUpperInvariant();
+
+    private static HttpRequestMessage GetApiRequest(string url)
+    {
+        var request = Get(url, $"{AnimeGoHost}/");
+        // The player runs inside an AnimeGo iframe. CVH accepts its playlist without Origin, but
+        // rejects /video/{id} with 403 unless this browser-origin header is present. Keep it scoped
+        // to the CVH API: forwarding Origin to the returned media URL makes the CDN reject MP4.
+        request.Headers.TryAddWithoutValidation("Origin", AnimeGoHost);
+        return request;
+    }
 
     private sealed record CvhLocator(string TitleId, int Season, int Episode);
     private sealed record CvhPlaylistItem(string VideoId, string Studio, string VoiceType, int Season, int Episode);
