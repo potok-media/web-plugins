@@ -61,10 +61,21 @@ function providerStatusSummary({ state, groups, registry }) {
     .items(detailItems)
     .style('online-source-details'));
 
-  return HStack()
+  const summary = HStack()
     .spacing(10)
     .style(`online-search-summary${complete ? ' online-search-summary-complete' : ''}`)
     .children(children);
+  if (state.searchWaitRemainingSeconds === null) return summary;
+  const remaining = `0:${String(state.searchWaitRemainingSeconds).padStart(2, '0')}`;
+  return VStack()
+    .spacing(4)
+    .style('online-search-summary-stack')
+    .children([
+      summary,
+      Text(t('search.longWait', {
+        remaining,
+      })).style('online-search-wait-message'),
+    ]);
 }
 
 function pageContent({ state, actions, registry }) {

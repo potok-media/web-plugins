@@ -1,6 +1,7 @@
 import { PotokSDK } from 'potok-sdk';
 
 export const ONLINE_SESSION_HEADER = 'X-Potok-Online-Session';
+export const ONLINE_REQUEST_TIMEOUT_MS = 60_000;
 
 export function createOnlineSessionId({ now = Date.now, random = Math.random } = {}) {
   const timestamp = Math.trunc(now()).toString(36);
@@ -29,7 +30,12 @@ export function createOnlineBalancersClient({
   });
 
   async function post(path, body) {
-    const response = await PotokSDK.http.post(`${base}${path}`, body, headers);
+    const response = await PotokSDK.http.post(
+      `${base}${path}`,
+      body,
+      headers,
+      ONLINE_REQUEST_TIMEOUT_MS,
+    );
     return response.data;
   }
 
@@ -66,6 +72,7 @@ export function createOnlineBalancersClient({
       method: 'POST',
       headers,
       body,
+      timeoutMs: ONLINE_REQUEST_TIMEOUT_MS,
     }, consumeChunk);
 
     consumeLine(buffer.trim());

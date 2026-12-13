@@ -16,9 +16,31 @@ export function createAppController({
 }) {
   let render = () => {};
   let searchRevision = 0;
+  let searchWaitTimer = null;
 
   function emit() {
     render();
+  }
+
+  function stopSearchWaitTimer(revision = null) {
+    if (!searchWaitTimer || (revision !== null && searchWaitTimer.revision !== revision)) return;
+    clearInterval(searchWaitTimer.id);
+    searchWaitTimer = null;
+  }
+
+  function startSearchWaitTimer(revision, startedAt) {
+    stopSearchWaitTimer();
+    const id = setInterval(() => {
+      if (revision !== searchRevision) {
+        stopSearchWaitTimer(revision);
+        return;
+      }
+      const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
+      if (elapsedSeconds < 10) return;
+      state.searchWaitRemainingSeconds = Math.max(0, 60 - elapsedSeconds);
+      emit();
+    }, 1000);
+    searchWaitTimer = { id, revision };
   }
 
   async function loadAccounts({ renderResult = true } = {}) {
@@ -134,10 +156,14 @@ export function createAppController({
     state.error = '';
     state.errors = {};
     state.items = [];
+    state.searchWaitRemainingSeconds = null;
     state.providerStatus = await initProviderStatus();
+    if (revision !== searchRevision) return;
     state.expandedTails = {};
     resetPageFilters(state);
     if (renderLoading) emit();
+    const startedAt = Date.now();
+    startSearchWaitTimer(revision, startedAt);
     try {
       const result = await searchService.search(state.context, progress => {
         if (revision !== searchRevision) return;
@@ -156,7 +182,17 @@ export function createAppController({
     } catch (error) {
       if (revision !== searchRevision) return;
       state.status = 'error';
-      state.error = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const timedOut = /timeout|timed out|время ожидания/i.test(message)
+        || Date.now() - startedAt >= 59_000;
+      state.error = timedOut ? translate('search.timeoutMessage') : message;
+      if (timedOut) {
+        void Promise.resolve(ui.showHUD?.('error', translate('search.timeoutNotification')))
+          .catch(() => {});
+      }
+    } finally {
+      stopSearchWaitTimer(revision);
+      if (revision === searchRevision) state.searchWaitRemainingSeconds = null;
     }
     emit();
   }
@@ -198,6 +234,7 @@ export function createAppController({
     state.items = [];
     state.errors = {};
     state.error = '';
+    state.searchWaitRemainingSeconds = null;
     state.providerStatus = {};
     state.expandedTails = {};
     resetPageFilters(state);
