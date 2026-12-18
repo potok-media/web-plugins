@@ -1,7 +1,6 @@
 import { mediaQuery } from '../routing/mediaContext.js';
 import { providerAccountEnvelope } from '../accounts/accountVault.js';
-import { castSourcesToArmEntries } from './armCasting.js';
-import { groupSources } from './grouping.js';
+import { identifySource, sdkMedia } from './mediaParts.js';
 
 export function sourceId(stream) {
   if (stream?.sourceId) return String(stream.sourceId);
@@ -56,34 +55,12 @@ export function mapSource(item, query) {
   };
 }
 
-export function createSearchService({ client, registry, accountVault = null, arm = null, getLocale = null }) {
-  const cast = async (sources, query) => {
-    const normalizedQuery = mediaQuery(query);
-    return castSourcesToArmEntries({
-      arm,
-      context: normalizedQuery,
-      sources,
-      locale: getLocale?.() || null,
-    });
-  };
-
+export function createSearchService({ client, registry, accountVault = null }) {
   return Object.freeze({
-    // Partial search cards are deliberately rendered before the final ARM cast. Re-cast only
-    // the clicked card so episode loading always receives either one concrete entry or an
-    // explicitly unresolved provider-native group.
-    async castGroup(group, query) {
-      if (group.entryId || !Array.isArray(group.variants) || !group.variants.length) return group;
-      const result = await cast(group.variants, query);
-      const groups = groupSources([...result.items, ...result.unresolvedItems]);
-      return groups.length === 1 ? { ...groups[0], id: group.id } : group;
-    },
-
-    // Streaming search: ONE request to the backend; every provider result/error arrives
-    // as an NDJSON chunk and is forwarded to onProgress immediately (cards and chips
-    // render as providers finish). The final return value is unchanged (all items,
-    // ARM-cast, plus errors).
     async search(query, onProgress = null) {
       const normalizedQuery = mediaQuery(query);
+      const media = sdkMedia(query);
+      const map = item => identifySource(mapSource(item, normalizedQuery), media);
       const providerIds = registry.free.map(source => source.id);
       const accounts = {};
       if (accountVault) {
@@ -99,7 +76,7 @@ export function createSearchService({ client, registry, accountVault = null, arm
       const handleChunk = (chunk) => {
         if (!onProgress) return;
         if (chunk.type === 'provider' && Array.isArray(chunk.items)) {
-          combined.items.push(...chunk.items.map(item => mapSource(item, normalizedQuery)));
+          combined.items.push(...chunk.items.map(map));
         } else if (chunk.type === 'provider-error' && chunk.provider) {
           combined.errors[chunk.provider] = chunk.error || 'error';
         } else {
@@ -122,11 +99,10 @@ export function createSearchService({ client, registry, accountVault = null, arm
         Object.keys(accounts).length ? accounts : null,
       );
 
-      const mappedItems = (finalResponse.items || []).map(item => mapSource(item, normalizedQuery));
-      const castResult = await cast(mappedItems, normalizedQuery);
+      const mappedItems = (finalResponse.items || []).map(map);
       return {
-        items: castResult.items,
-        unresolvedItems: castResult.unresolvedItems,
+        items: mappedItems.filter(item => item.mediaId),
+        unresolvedItems: mappedItems.filter(item => !item.mediaId),
         errors: finalResponse.errors || {},
       };
     },
@@ -154,7 +130,7 @@ export function createSearchService({ client, registry, accountVault = null, arm
           account ? { [providerId]: account } : null,
         );
         return {
-          items: (value.items || []).map(item => mapSource(item, normalizedQuery)),
+          items: (value.items || []).map(item => identifySource(mapSource(item, normalizedQuery), sdkMedia(query))),
           error: null,
           errors: value.errors || {},
         };

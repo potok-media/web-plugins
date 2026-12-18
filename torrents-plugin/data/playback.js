@@ -4,7 +4,7 @@ import { get, parseJson } from '../utils/http.js';
 import { cleanHash, parseHashFromUrl } from '../utils/hash.js';
 import { resolveTorrUrl } from '../utils/config.js';
 import { logger } from '../utils/logger.js';
-import { positiveId } from '../utils/armMetadata.js';
+import { positiveId } from '../utils/media.js';
 
 // --- subtitle labels --------------------------------------------------------
 // Human language name from an ISO code via Intl.DisplayNames (dynamic locale).
@@ -145,6 +145,16 @@ export async function getPlaybackInfo({ stream, episode, context }) {
 
   const base = {
     streamUrl: hlsUrl,
+    videoId: episode?.videoId,
+    mediaId: episode?.mediaId,
+    episodeKind: episode?.episodeKind,
+    isFiller: episode?.isFiller,
+    isMixedFiller: episode?.isMixedFiller,
+    isRecap: episode?.isRecap,
+    filler: episode?.filler,
+    fillerSources: episode?.fillerSources,
+    fillerConflict: episode?.fillerConflict,
+    segments: episode?.segments,
     streamType: "m3u8",
     mediaType: context?.type || "tv",
     id: context ? positiveId(context.tmdbId) : undefined,

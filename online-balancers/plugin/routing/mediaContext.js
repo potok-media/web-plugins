@@ -1,4 +1,5 @@
 import { PAGE_PATH } from '../constants.js';
+import { partById, providerType, sdkMedia } from '../search/mediaParts.js';
 
 export function numericRouteValue(value) {
   if (value == null || value === '') return null;
@@ -39,11 +40,19 @@ function mediaIdentifiers(value) {
 }
 
 export function mediaQuery(value = {}) {
-  const workId = value.workId || value.arm?.workId || null;
-  const entryId = value.entryId || value.arm?.entryId || null;
-  const episodeId = value.episodeId || value.arm?.episodeId || null;
+  const media = sdkMedia(value);
+  const part = partById(media, media?.mediaId);
+  if (part) {
+    const ids = part.externalIds ?? {};
+    value = {
+      type: part.mediaType, title: part.title, year: part.year,
+      originalTitle: part.info?.originalTitle || part.info?.anime?.romaji || part.info?.anime?.english,
+      tmdbId: ids.tmdb, imdbId: ids.imdb, kinopoiskId: ids.kinopoisk ?? ids.kp,
+      identifiers: Object.entries(ids).map(([type, value]) => ({ type, value })),
+    };
+  }
   return {
-    type: value.type || value.mediaType || null,
+    type: providerType(value.type || value.mediaType) || null,
     title: value.title || null,
     originalTitle: value.originalTitle || value.englishTitle || null,
     imdbId: value.imdbId || null,
@@ -51,9 +60,6 @@ export function mediaQuery(value = {}) {
     tmdbId: numericRouteValue(value.tmdbId),
     kinopoiskId: numericRouteValue(value.kinopoiskId),
     identifiers: mediaIdentifiers(value),
-    ...(workId ? { workId } : {}),
-    ...(entryId ? { entryId } : {}),
-    ...(episodeId ? { episodeId } : {}),
   };
 }
 
@@ -66,9 +72,6 @@ export function pageContextFromRoute(query = {}) {
     year: numericRouteValue(query.year),
     tmdbId: numericRouteValue(query.tmdbId),
     kinopoiskId: numericRouteValue(query.kinopoiskId),
-    workId: query.workId || null,
-    entryId: query.entryId || null,
-    episodeId: query.episodeId || null,
   });
 }
 
@@ -81,8 +84,10 @@ export function pageUrl(query, context = {}) {
   if (context.year) params.set('year', String(context.year));
   if (context.tmdbId) params.set('tmdbId', String(context.tmdbId));
   if (context.kinopoiskId) params.set('kinopoiskId', String(context.kinopoiskId));
-  if (context.workId) params.set('workId', context.workId);
-  if (context.entryId) params.set('entryId', context.entryId);
-  if (context.episodeId) params.set('episodeId', context.episodeId);
+  if (context.media) {
+    params.set('titleId', context.media.titleId);
+    params.set('mediaId', context.media.mediaId);
+    if (context.media.videoId) params.set('videoId', context.media.videoId);
+  }
   return `${PAGE_PATH}?${params.toString()}`;
 }

@@ -7,6 +7,7 @@ PotokSDK.i18n.registerTranslations({
       manifest: { name: 'Online', sourceName: 'Online sources' },
       filters: { source: 'Source', quality: 'Quality', voice: 'Voice', all: 'All', connectAccount: 'Connect account' },
       search: {
+        timeoutMarker: 'timed out',
         heading: 'Results',
         loading: 'Searching for “{{query}}”',
         matches_one: '{{count}} match for “{{query}}”',
@@ -136,6 +137,7 @@ PotokSDK.i18n.registerTranslations({
         checkingSummary: 'Проверяем источники · {{done}} из {{total}}',
         completeSummary: '{{total}} источников проверено · найдено {{count}} карточек',
         longWait: 'Запрос выполняется дольше обычного. Отмена через {{remaining}}.',
+        timeoutMarker: 'время ожидания',
         timeoutMessage: 'Не удалось получить ответ за 60 секунд. Попробуйте ещё раз.',
         timeoutNotification: 'Запрос отменён: ответ не был получен за 60 секунд.',
         details: 'Подробнее',

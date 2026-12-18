@@ -33,10 +33,11 @@ test('plugin page URL and route parser keep media identity fields', () => {
     year: 2024,
     tmdbId: 10,
     kinopoiskId: 20,
-    workId: 'work-10',
-    entryId: 'entry-1',
-    episodeId: 'episode-3',
+    media: {titleId:'mal:10',mediaId:'mal:20',videoId:'opaque:3'},
   }), 'https://potok.test');
+  assert.equal(url.searchParams.get('titleId'),'mal:10');
+  assert.equal(url.searchParams.get('mediaId'),'mal:20');
+  assert.equal(url.searchParams.get('videoId'),'opaque:3');
 
   assert.deepEqual(pageContextFromRoute(Object.fromEntries(url.searchParams)), {
     type: 'tv',
@@ -51,9 +52,6 @@ test('plugin page URL and route parser keep media identity fields', () => {
       { type: 'imdb', value: 'tt42' },
       { type: 'kinopoisk', value: '20' },
     ],
-    workId: 'work-10',
-    entryId: 'entry-1',
-    episodeId: 'episode-3',
   });
 });
 

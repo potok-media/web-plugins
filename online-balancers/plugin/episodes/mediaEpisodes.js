@@ -1,0 +1,50 @@
+import { matchPart, sdkMedia } from '../search/mediaParts.js';
+
+function attachVideo(row, part, video) {
+  const status = video.isRecap ? 'recap' : video.isMixedFiller ? 'mixed' : video.isFiller ? 'filler' : null;
+  return {
+    ...row, mediaId: part.id, videoId: video.id,
+    title: video.title || row.title, groupTitle: part.title,
+    overview: video.overview, stillPath: video.thumbnail, airDate: video.released?.slice(0, 10),
+    tmdbSeason: video.tmdbSeason, tmdbEpisode: video.tmdbEpisode,
+    episodeKind: video.episodeKind, isFiller: video.isFiller, isMixedFiller: video.isMixedFiller,
+    isRecap: video.isRecap, segments: video.segments,
+    fillerSources: video.fillerSources, fillerConflict: video.fillerConflict,
+    filler: status ? { status, disputed: video.fillerConflict === true, confidence: null } : null,
+  };
+}
+
+export function identifyEpisodes(rows, stream, context) {
+  const media = sdkMedia(context);
+  const part = matchPart(stream, media);
+  if (!part) return rows;
+  const videos = (part.videos || []).filter(video => typeof video?.id === 'string' && video.id);
+  if (part.mediaType === 'movie') {
+    if (rows.length !== 1) return rows;
+    const video = videos.length === 1 ? videos[0]
+      : videos.find(v => part.id === media.mediaId && v.id === media.videoId);
+    return [video ? attachVideo(rows[0], part, video) : { ...rows[0], mediaId: part.id }];
+  }
+
+  // Both numbering systems are evidence, not precedence. Conflicts stay provider-native.
+  const coordinates = new Map();
+  function add(season, number, video) {
+    if (!Number.isInteger(season) || !Number.isFinite(number)) return;
+    const key = `${season}:${number}`;
+    if (!coordinates.has(key)) coordinates.set(key, video);
+    else if (coordinates.get(key) !== video) coordinates.set(key, null);
+  }
+  // Apply the Core alias per source, before merging voices across providers.
+  const alias = part.providerSeason;
+  const useAlias = Number.isInteger(alias) && alias > 1
+    && rows.every(row => row.season === alias || row.season === 0);
+  for (const video of videos) {
+    add(video.season, video.episode, video);
+    add(video.tmdbSeason, video.tmdbEpisode, video);
+    if (useAlias && video.season === 1) add(alias, video.episode, video);
+  }
+  return rows.map(row => {
+    const video = coordinates.get(`${row.season}:${row.episode}`);
+    return video ? attachVideo(row, part, video) : row;
+  });
+}

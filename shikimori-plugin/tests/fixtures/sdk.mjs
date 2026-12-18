@@ -15,5 +15,4 @@ export const PotokSDK = {
     navigateTo: () => {},
   },
   createState: (initial) => ({ ...initial }),
-  arm: {},
 };

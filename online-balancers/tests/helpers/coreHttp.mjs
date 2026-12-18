@@ -6,6 +6,9 @@ export function createCoreHttp(fetchImpl = (...args) => globalThis.fetch(...args
   });
 
   return {
+    post(url, body, headers, timeoutMs) {
+      return this.request({url, method:'POST', body, headers, timeoutMs});
+    },
     async request(request) {
       const response = await send(request);
       return {
@@ -16,6 +19,7 @@ export function createCoreHttp(fetchImpl = (...args) => globalThis.fetch(...args
     },
     async stream(request, onChunk) {
       const response = await send(request);
+      if (response.ok === false) throw new Error((await response.json()).detail);
       const reader = response.body?.getReader?.();
       if (!reader) {
         const data = await response.json();

@@ -4,7 +4,7 @@ import { parseJson, post, streamPost } from '../utils/http.js';
 import { resolveSearchEngineUrl, resolveSearchSource } from '../utils/config.js';
 import { search as searchJacred } from './search-jacred.js';
 import { buildTorrentSearchRequest } from '../utils/searchRequest.js';
-import { armSearchContext } from '../utils/armMetadata.js';
+import { mediaSearch } from '../utils/media.js';
 
 // --- relevance filter -------------------------------------------------------
 // SearchEngine returns fuzzy matches — searching KonoSuba ("Да благословят боги сей расчудесный мир!") also
@@ -112,7 +112,7 @@ function mapEngineResults(results, query) {
   const originalTitle = alternateTitle(query);
   const relevant = filterRelevantResults(results || [], query.title, originalTitle, ...(query.searchAliases || []));
   let mapped = relevant.map(t => enrichFromTitle(baseTorrent(t), t.title));
-  if (!query.workId && query.season !== undefined && query.season !== null) {
+  if (!query.media?.parts?.length && !query.workId && query.season !== undefined && query.season !== null) {
     mapped = applySeasonFilter(mapped, query.season);
   }
   return mapped;
@@ -148,7 +148,7 @@ async function searchBuffered(searchEngineUrl, query) {
 }
 
 export async function search(query, onProgress) {
-  query = armSearchContext(query, query.armWork);
+  query = mediaSearch(query);
 
   // Delegate to the configured backend (Potok SearchEngine or JacRed)
   const source = await resolveSearchSource();

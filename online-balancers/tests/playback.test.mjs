@@ -32,9 +32,8 @@ test('playback mapper keeps media tracking fields and exposes every resolved aud
     selected: {
       season: 2,
       episode: 3,
-      workId: 'work-42',
-      entryId: 'entry-2',
-      episodeId: 'episode-3',
+      mediaId: 'entry-2',
+      videoId: 'episode-3',
     },
     context: { title: 'Anime', type: 'tv', tmdbId: 42 },
     pluginId: 'plugin',
@@ -50,10 +49,8 @@ test('playback mapper keeps media tracking fields and exposes every resolved aud
   assert.equal('headers' in payload, false);
   assert.equal('session' in payload, false);
   assert.equal(payload.title, 'Anime');
-  assert.equal(payload.id, 42);
-  assert.equal(payload.workId, 'work-42');
-  assert.equal(payload.entryId, 'entry-2');
-  assert.equal(payload.episodeId, 'episode-3');
+  assert.equal(payload.mediaId, 'entry-2');
+  assert.equal(payload.videoId, 'episode-3');
 
   const item = payload.playlist[payload.playlistIndex];
   // The streamUrl is the resolved URL verbatim — no `?audio=N` suffix (the backend bakes the

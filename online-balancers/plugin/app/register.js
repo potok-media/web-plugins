@@ -1,34 +1,37 @@
 import { PLUGIN_ID, PAGE_ID } from '../constants.js';
 import { mediaQuery, pageUrl, sanitizeTitle } from '../routing/mediaContext.js';
 import { Button, PotokSDK, t } from '../ui/sdk.js';
+import { sdkMedia } from '../search/mediaParts.js';
 
 export function registerPlugin({ controller, renderLayout, searchService, episodeService, playbackService }) {
+  // Keep the layout out of URLs and provider requests. Only reuse it for the same route.
+  let pageMedia = null;
+  const withMedia = (value, context) => {
+    const media = sdkMedia(context) || sdkMedia(value) || sdkMedia(PotokSDK.runtime?.context);
+    return media ? { ...value, media } : value;
+  };
   PotokSDK.streams.registerStreamSource({
     id: PLUGIN_ID,
     name: t('manifest.sourceName'),
     supportedTypes: ['movie', 'tv'],
 
-    async search(query) {
-      const response = await searchService.search(query);
+    async search(query, context) {
+      const response = await searchService.search(withMedia(query, context));
       if (Object.keys(response.errors).length > 0) {
         PotokSDK.logging.warn('[OnlineBalancers] Some providers failed', response.errors);
       }
-      // Casting only annotates: ARM-bound sources carry workId/entryId, everything the providers
-      // returned stays in the output — bound first, uncast appended after.
       return [...response.items, ...(response.unresolvedItems || [])];
     },
 
     getEpisodes(stream, context) {
-      // The host calls this for episode panels and for continue-watching resume — both need
-      // the ARM identity on items so progress/resume keys converge on one identity space.
-      return episodeService.fetchEpisodes(stream, context, { withArmIdentity: true });
+      return episodeService.fetchEpisodes(stream, withMedia(context));
     },
 
     getPlaybackInfo(payload) {
       return playbackService.resolvePlayback(
         payload.stream,
         payload.episode,
-        payload.context,
+        withMedia(payload.context, payload),
         payload.episodes,
         payload.activeEpisodeId,
       );
@@ -43,7 +46,11 @@ export function registerPlugin({ controller, renderLayout, searchService, episod
     id: PAGE_ID,
     slotName: 'extension-page',
     render(props) {
-      controller.applyRoute(props);
+      const query = props?.query;
+      const media = sdkMedia(props) || sdkMedia(PotokSDK.runtime?.context) || pageMedia;
+      const matches = media && media.titleId === query?.titleId && media.mediaId === query?.mediaId
+        && (media.videoId || '') === (query?.videoId || '');
+      controller.applyRoute({ ...props, media: matches ? media : sdkMedia(props) });
       return { label: t('manifest.name'), layout: renderLayout() };
     },
   });
@@ -59,13 +66,15 @@ export function registerPlugin({ controller, renderLayout, searchService, episod
           .variant('watch-online')
           .icon('play')
           .onClick(() => {
-            const context = mediaQuery({ ...(props?.media || {}), ...(props || {}) });
+            const input = withMedia({ ...props?.media, ...props }, props?.context);
+            const context = mediaQuery(input);
             const title = sanitizeTitle(context.title || context.originalTitle);
             if (!title) {
               PotokSDK.ui.showHUD('warning', t('action.missingTitle'));
               return;
             }
-            PotokSDK.ui.navigateTo(pageUrl(title, context));
+            pageMedia = sdkMedia(input);
+            PotokSDK.ui.navigateTo(pageUrl(title, { ...context, media: pageMedia }));
           }),
       };
     },

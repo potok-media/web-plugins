@@ -3,6 +3,8 @@ import { createPlaybackPayload } from './playbackMapper.js';
 import { providerAccountEnvelope } from '../accounts/accountVault.js';
 import { PLUGIN_ID } from '../constants.js';
 import { PotokSDK } from 'potok-sdk';
+import { identifyEpisodes } from '../episodes/mediaEpisodes.js';
+import { sdkMedia } from '../search/mediaParts.js';
 
 // Providers whose resolve REQUIRES a playback locator captured with the episode/audio metadata.
 // Descriptors restored from a saved lastSource may not carry that locator, so resolving them is a
@@ -33,6 +35,8 @@ export function selectAudio(episode, audioId) {
   return {
     ...episode,
     selectedAudioId: audio.id,
+    season: audio.season ?? episode.season,
+    episode: audio.episode ?? episode.episode,
     // `name` is a display label and may contain quality/provider metadata. Keep the
     // semantic voice field clean so cache keys and upstream requests never use that label.
     voice: audio.voice || episode.voice || '',
@@ -56,16 +60,8 @@ export function createPlaybackService({
   switchCurrentItemSource = null,
   accountVault = null,
 }) {
-  const safeStr = (v) => v != null ? JSON.parse(JSON.stringify(v)) : undefined;
 
   async function resolvePlayback(stream, episode, context, episodes, activeEpisodeId) {
-    PotokSDK.logging.log('[Playback] resolvePlayback ENTER', {
-      stream: safeStr(stream),
-      episode: safeStr(episode),
-      context: safeStr(context),
-      episodes: episodes ? episodes.map(ep => ({ id: ep.id, season: ep.season, episode: ep.episode, url: ep.url })) : undefined,
-      activeEpisodeId,
-    });
     let selected = episode || stream;
     // Host-side refs may carry the OWNING PLUGIN id in providerId (web uses that field to
     // address the sandbox). It is NOT a balancer slug — resolving with it makes the backend
@@ -76,7 +72,11 @@ export function createPlaybackService({
     }
     if (!episode && selected?.episode == null && stream?.mediaType !== 'movie') {
       const episodeResponse = await episodeService.fetchEpisodes(stream, context);
-      if (episodeResponse.episodes[0]) selected = episodeResponse.episodes[0];
+      const videoId = sdkMedia(context)?.videoId;
+      const match = videoId && episodeResponse.episodes.find(row => row.videoId === videoId);
+      if (match || episodeResponse.episodes[0]) selected = match || episodeResponse.episodes[0];
+    } else if (!selected?.videoId && sdkMedia(context)) {
+      [selected] = identifyEpisodes([selected], stream, context);
     }
 
     const candidates = selected?.audios?.length ? selected.audios : [selected];
@@ -331,8 +331,8 @@ export function createPlaybackService({
             query: candidateList.length > 0
               ? (candidate?.query || sourceQuery(ep, context))
               : sourceQuery(ep, context),
-            season: epSeason,
-            episode: epNumber,
+            season: candidate.season ?? epSeason,
+            episode: candidate.episode ?? epNumber,
             locator: candidate?.locator || ep?.locator || null,
           });
         }
@@ -497,8 +497,8 @@ export function createPlaybackService({
           provider: candidate?.providerId || providerId(stream),
           source: candidate?.sourceId || sourceId(stream),
           query: sourceQuery({ ...selected, ...candidate }, context),
-          season: primarySeason,
-          episode: primaryEpisode,
+          season: candidate.season ?? primarySeason,
+          episode: candidate.episode ?? primaryEpisode,
           locator: candidate?.locator || null,
         });
         if (response?.streamUrl) {
@@ -568,8 +568,8 @@ export function createPlaybackService({
             provider: candidate?.providerId || ep.providerId || primary.providerId,
             source: candidate?.sourceId || ep.sourceId || primarySourceId,
             query: candidate?.query || sourceQuery(ep, context),
-            season: epSeason,
-            episode: epNumber,
+            season: candidate.season ?? epSeason,
+            episode: candidate.episode ?? epNumber,
             locator: candidate?.locator || ep?.locator || null,
           });
           if (response?.streamUrl) {
@@ -692,25 +692,15 @@ export function createPlaybackService({
   }
 
   async function play(stream, episode, context, episodes, activeEpisodeId) {
-    PotokSDK.logging.log('[Playback] play ENTER', {
-      stream: safeStr(stream),
-      episode: safeStr(episode),
-      context: safeStr(context),
-      episodes: episodes ? episodes.map(ep => ({ id: ep.id, season: ep.season, episode: ep.episode, url: ep.url })) : undefined,
-      activeEpisodeId,
-    });
     const payload = await resolvePlayback(stream, episode, context, episodes, activeEpisodeId);
     PotokSDK.logging.log('[Playback] play — payload built', {
-      streamUrl: payload.streamUrl,
       streamType: payload.streamType,
       title: payload.title,
       season: payload.season,
       episode: payload.episode,
       playlistLength: payload.playlist?.length,
       playlistIndex: payload.playlistIndex,
-      playlistUrls: payload.playlist?.map(ep => ({ id: ep.id, streamUrl: ep.streamUrl })),
       hasSourceStream: !!payload.sourceStream,
-      sourceStream: payload.sourceStream,
       providerId: payload.providerId,
       onlineProviderId: payload.onlineProviderId,
     });

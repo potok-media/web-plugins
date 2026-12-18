@@ -1,5 +1,6 @@
 import { isPlayableUrl } from '../search/searchController.js';
 import { PotokSDK } from 'potok-sdk';
+import { episodeSource, sdkMedia } from '../search/mediaParts.js';
 import {
   createPlaybackSettings,
   mergePlaybackPlayers,
@@ -7,6 +8,13 @@ import {
   playbackVariants,
   selectionForResponses,
 } from './playbackOptions.js';
+
+function episodeMetadata(ep) {
+  if (!ep) return {};
+  const { segments, episodeKind, isFiller, isMixedFiller, isRecap, fillerSources, fillerConflict } = ep;
+  return { segments, episodeKind, isFiller, isMixedFiller, isRecap, fillerSources, fillerConflict, filler: ep.filler ?? null,
+    stillPath: ep.stillPath, overview: ep.overview, airDate: ep.airDate };
+}
 
 export function withAudioIndex(url, index) {
   if (!url) return url;
@@ -36,16 +44,6 @@ export function createPlaybackPayload({
   candidatePlaybacks,
   switchCurrentItemSource,
 }) {
-  const safeStr = (v) => v != null ? JSON.parse(JSON.stringify(v)) : undefined;
-  PotokSDK.logging.log('[PlaybackMapper] createPlaybackPayload ENTER', {
-    primaryStreamUrl: primary?.response?.streamUrl,
-    selected: safeStr(selected),
-    context: safeStr(context),
-    stream: safeStr(stream),
-    playlistLength: (episodes || []).length,
-    activeEpisodeId,
-    resolvedUrlMapSize: resolvedUrlMap?.size ?? 0,
-  });
   const title = context?.title || stream?.sourceTitle || stream?.title
     || translate('playback.fallbackMediaTitle');
   const urlMap = resolvedUrlMap ?? new Map();
@@ -116,12 +114,9 @@ export function createPlaybackPayload({
       season: ep.season,
       episode: ep.episode,
       title: ep.title,
-      workId: ep.workId,
-      episodeId: ep.episodeId,
-      entryId: ep.entryId,
-      episodeIds: ep.episodeIds,
-      targets: ep.targets,
-      filler: ep.filler ?? null,
+      mediaId: ep.mediaId,
+      videoId: ep.videoId,
+      ...episodeMetadata(ep),
       // R3: every item carries its OWN ready content — the host plays items verbatim and never
       // resolves. The streamUrl is used verbatim: the backend bakes the voice into it (libria even
       // carries its own native `audio` param). Appending the plugin's `?audio=N` convention here
@@ -164,9 +159,9 @@ export function createPlaybackPayload({
       season: selected?.season ?? context?.season,
       episode: selected?.episode ?? context?.episode,
       title: selected?.title,
-      workId: selected?.workId || context?.workId || null,
-      episodeId: selected?.episodeId || context?.episodeId || null,
-      entryId: selected?.entryId || context?.entryId || null,
+      mediaId: selected?.mediaId,
+      videoId: selected?.videoId,
+      ...episodeMetadata(selected),
       streamUrl: primary.response.streamUrl,
       streamType: primary.response.streamType || 'm3u8',
       headers: primary.response.headers ?? undefined,
@@ -177,15 +172,18 @@ export function createPlaybackPayload({
     }, [...(candidatePlaybacks?.values() || [primary.response])]));
   }
   const resolvedPlaylistIndex = playlistIndex !== -1 ? playlistIndex : 0;
+  const active = playlist[resolvedPlaylistIndex];
+  const titleId = active.mediaId && (sdkMedia(context)?.titleId || stream.titleId);
 
   // R3: NO top-level streamUrl/streamType/headers/audios — playlist[] is the only content carrier.
   const payload = {
+    ...(stream?.mediaType === 'tv' ? { episodeSource: episodeSource(stream, context) } : {}),
     title,
-    mediaType: context?.type || stream?.mediaType,
-    id: Number(context?.tmdbId) || 0,
-    workId: selected?.workId || context?.workId || null,
-    entryId: selected?.entryId || context?.entryId || null,
-    episodeId: selected?.episodeId || context?.episodeId || null,
+    mediaType: stream?.mediaType || context?.type,
+    id: context?.tmdbId || 0,
+    titleId,
+    mediaId: active.mediaId,
+    videoId: active.videoId,
     providerId: pluginId,
     onlineProviderId: primary.providerId,
     voice: primary.target.voice || primary.response.voice || stream?.voice
@@ -196,8 +194,11 @@ export function createPlaybackPayload({
     playlistIndex: resolvedPlaylistIndex,
     sourceStream: {
       id: stream.id,
+      mediaId: stream.mediaId,
+      titleId: stream.titleId,
       title: stream.title,
       originalTitle: stream.originalTitle,
+      year: stream.year,
       mediaType: stream.mediaType,
       providerId: primary.providerId,
       sourceId: primary.target?.sourceId,
@@ -211,7 +212,6 @@ export function createPlaybackPayload({
     playlistLength: payload.playlist?.length,
     playlistIndex: payload.playlistIndex,
     hasSourceStream: !!payload.sourceStream,
-    sourceStream: payload.sourceStream,
     providerId: payload.providerId,
     onlineProviderId: payload.onlineProviderId,
     voice: payload.voice,

@@ -12,6 +12,7 @@ PotokSDK.streams.registerStreamSource({
   id: "potok-torrents",
   name: PotokSDK.i18n.t("potok-torrents:manifest.name"),
   supportedTypes: ["movie", "tv"],
+  capabilities: { fileOverride: true },
   search,
   getEpisodes,
   getSeasonsMetadata,
@@ -38,7 +39,15 @@ PotokSDK.registerSlotContribution({
       layout: PotokSDK.ui.components.Button(watchText)
         .variant("watch-primary")
         .onClick(() => {
-          PotokSDK.ui.navigateTo(`/media/${props.mediaType}/${props.mediaId}/watch/potok-torrents`);
+          const media = props.context?.media;
+          const params = new URLSearchParams();
+          if (media) {
+            params.set('titleId', media.titleId);
+            params.set('mediaId', media.mediaId);
+            if (media.videoId) params.set('videoId', media.videoId);
+          }
+          const suffix = params.toString();
+          PotokSDK.ui.navigateTo(`/media/${props.mediaType}/${props.mediaId}/watch/potok-torrents${suffix ? `?${suffix}` : ''}`);
         })
     };
   }

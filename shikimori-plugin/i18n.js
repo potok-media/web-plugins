@@ -16,7 +16,7 @@ PotokSDK.i18n.registerTranslations({
       settings: {
         title: 'Shikimori',
         subtitle: 'Plugin cache',
-        cacheDesc: 'Shelves, genres and title→TMDB mappings are cached locally. Clear it if a title opens the wrong page or the feed looks stale.',
+        cacheDesc: 'Shelves and genres are cached locally. Clear the cache to refresh them.',
         clearCache: 'Clear cache',
         cacheCleared: 'Shikimori cache cleared',
       },
@@ -24,12 +24,6 @@ PotokSDK.i18n.registerTranslations({
       empty: 'Nothing found',
       emptyHint: 'Try another query or genre.',
       notFound: 'No match found for this title',
-      resolving: 'Looking for a match, please wait…',
-      picker: {
-        title: 'Choose a match',
-        hintTv: 'Several TV series found — pick the one that fits this title.',
-        hintMovie: 'Several movies found — pick the one that fits this title.',
-      },
       filters: { anyGenre: 'All' },
       order: { popularity: 'Popular', ranked: 'Rating', aired: 'Newest' },
     },
@@ -49,7 +43,7 @@ PotokSDK.i18n.registerTranslations({
       settings: {
         title: 'Shikimori',
         subtitle: 'Кэш плагина',
-        cacheDesc: 'Полки, жанры и сопоставления тайтл→TMDB кэшируются локально. Сбрось, если тайтл открывает не ту страницу или лента выглядит устаревшей.',
+        cacheDesc: 'Подборки и жанры хранятся на устройстве. Очистите кэш, чтобы обновить их.',
         clearCache: 'Сбросить кэш',
         cacheCleared: 'Кэш Shikimori очищен',
       },
@@ -57,12 +51,6 @@ PotokSDK.i18n.registerTranslations({
       empty: 'Ничего не найдено',
       emptyHint: 'Попробуйте другой запрос или жанр.',
       notFound: 'Не нашли совпадение для этого тайтла',
-      resolving: 'Ищем совпадение, подождите…',
-      picker: {
-        title: 'Выберите совпадение',
-        hintTv: 'Найдено несколько сериалов — выберите подходящий к этому тайтлу.',
-        hintMovie: 'Найдено несколько фильмов — выберите подходящий к этому тайтлу.',
-      },
       filters: { anyGenre: 'Все' },
       order: { popularity: 'Популярное', ranked: 'Рейтинг', aired: 'Новинки' },
     },

@@ -1,4 +1,5 @@
 import { pageContextFromRoute } from '../routing/mediaContext.js';
+import { episodeSource } from '../search/mediaParts.js';
 import { selectAudio } from '../playback/playbackController.js';
 import { sourceSubtitle } from '../media/sourceMeta.js';
 import { resetPageFilters, resetPageSelection } from './state.js';
@@ -157,8 +158,9 @@ export function createAppController({
     state.errors = {};
     state.items = [];
     state.searchWaitRemainingSeconds = null;
-    state.providerStatus = await initProviderStatus();
+    const status = await initProviderStatus();
     if (revision !== searchRevision) return;
+    state.providerStatus = status;
     state.expandedTails = {};
     resetPageFilters(state);
     if (renderLoading) emit();
@@ -167,14 +169,11 @@ export function createAppController({
     try {
       const result = await searchService.search(state.context, progress => {
         if (revision !== searchRevision) return;
-        // Partial emission: items so far (uncast — the ARM cast lands with the final
-        // result), cards appear immediately and provider chips settle as they respond.
         state.items = progress.items;
         applyProgress(progress);
         emit();
       });
       if (revision !== searchRevision) return;
-      // Casting only annotates sources with ARM entryId — bound and uncast items display together.
       state.items = [...result.items, ...(result.unresolvedItems || [])];
       state.errors = result.errors;
       finalizeProviderStatus();
@@ -183,7 +182,9 @@ export function createAppController({
       if (revision !== searchRevision) return;
       state.status = 'error';
       const message = error instanceof Error ? error.message : String(error);
-      const timedOut = /timeout|timed out|время ожидания/i.test(message)
+      const marker = translate('search.timeoutMarker');
+      const timedOut = /timeout|timed out/i.test(message)
+        || (marker && message.toLowerCase().includes(marker))
         || Date.now() - startedAt >= 59_000;
       state.error = timedOut ? translate('search.timeoutMessage') : message;
       if (timedOut) {
@@ -223,6 +224,7 @@ export function createAppController({
 
   function applyRoute(props) {
     const context = pageContextFromRoute(props?.query || {});
+    if (props?.media) context.media = props.media;
     const routeKey = JSON.stringify(context);
     if (routeKey === state.routeKey) return;
 
@@ -252,6 +254,7 @@ export function createAppController({
       return;
     }
     ui.presentEpisodes?.({
+      episodeSource: episodeSource(state.selectedStream.variants[0], state.context),
       title: state.selectedStream.title || state.context.title || '',
       subtitle: sourceSubtitle(state.selectedStream, translate),
       episodes: state.selectedEpisodes,
@@ -306,19 +309,7 @@ export function createAppController({
     ui.dismissEpisodes?.();
     emit();
     try {
-      let selectedGroup = group;
-      if (!group.entryId && searchService.castGroup) {
-        try {
-          selectedGroup = await searchService.castGroup(group, state.context);
-        } catch {
-          // ARM lookup is additive: an unavailable cast must not make a provider source unusable.
-          selectedGroup = group;
-        }
-        if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
-        state.selectedStream = selectedGroup;
-        emit();
-      }
-      const result = await episodeService.fetchGroupedEpisodes(selectedGroup, state.context);
+      const result = await episodeService.fetchGroupedEpisodes(group, state.context);
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       if (!result.episodes.length) throw new Error(translate('episodes.empty'));
       state.episodeStatus = 'ready';
@@ -329,7 +320,7 @@ export function createAppController({
       if (shouldAutoplay) state.activeEpisodeId = String(first.id || '');
       presentSelectedEpisodes();
       emit();
-      if (shouldAutoplay) await playEpisode(selectedGroup, first);
+      if (shouldAutoplay) await playEpisode(group, first);
     } catch (error) {
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       state.episodeStatus = 'error';

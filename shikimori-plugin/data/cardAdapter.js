@@ -3,12 +3,22 @@ import { rememberCard } from './cardMeta.js';
 
 export function cardToItem(card) {
   return {
-    id: card.shikiId,
+    id: Number(card.shikiId),
     mediaType: card.mediaType,
     title: card.title,
-    subtitle: card.subtitle,
-    image: card.posterSrc,
-    rating: card.rating,
+    ...(card.subtitle != null ? { subtitle: card.subtitle } : {}),
+    ...(card.posterSrc != null ? { image: card.posterSrc } : {}),
+    ...(Number.isFinite(card.rating) ? { rating: card.rating } : {}),
+  };
+}
+
+export function toMediaCard({ image, rating, ...item }) {
+  return {
+    ...item,
+    id: String(item.id),
+    mediaType: item.mediaType === 'movie' ? 'movie' : 'series',
+    ...(image != null ? { posterSrc: image } : {}),
+    ...(rating != null ? { tmdbRating: rating } : {}),
   };
 }
 

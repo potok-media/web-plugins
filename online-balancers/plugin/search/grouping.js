@@ -1,5 +1,7 @@
 export function normalizeGroupTitle(value) {
-  const parts = String(value || '').normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu);
+  const parts = String(value || '').normalize('NFKC').toLocaleLowerCase()
+    .replace(/\s*\[\d+\s*[-–]\s*\d+\s+\p{L}+\]\s*$/u, '')
+    .match(/[\p{L}\p{N}]+/gu);
   return parts ? parts.join(' ') : '';
 }
 
@@ -21,19 +23,15 @@ export function variantVoice(stream, fallback = '') {
   return fallback || stream?.voice || '';
 }
 
-function resolvedMediaType(item) {
-  if (!item.entryId) return item.mediaType || 'tv';
-  return item.armKind === 'movie' ? 'movie' : 'tv';
-}
-
 export function groupSources(items) {
   const groups = [];
   for (const item of items) {
     const aliases = titleAliases(item);
-    const mediaType = resolvedMediaType(item);
-    let group = item.entryId
-      ? groups.find(candidate => candidate.entryId === item.entryId)
+    const mediaType = item.mediaType || 'tv';
+    let group = item.mediaId
+      ? groups.find(candidate => candidate.mediaId === item.mediaId)
       : groups.find(candidate => {
+        if (candidate.mediaId) return false;
         const sameType = candidate.mediaType === mediaType;
         const compatibleYear = !candidate.year || !item.year
           || candidate.year === item.year
@@ -44,18 +42,15 @@ export function groupSources(items) {
     if (!group) {
       const identity = `${mediaType}:${item.year || 'unknown'}:${aliases[0] || item.id}`;
       group = {
-        id: item.entryId ? `arm:${item.entryId}` : `group:${identity}`,
-        title: item.armTitle || item.title,
-        originalTitle: item.armOriginalTitle || item.originalTitle,
+        id: item.mediaId ? `media:${item.mediaId}` : `group:${identity}`,
+        title: item.partTitle || item.title,
+        originalTitle: item.partOriginalTitle || item.originalTitle,
         year: item.year,
         poster: item.poster,
         mediaType,
-        workId: item.workId || null,
-        entryId: item.entryId || null,
-        armKind: item.armKind || null,
-        armNumber: item.armNumber ?? null,
-        armSortPosition: item.armSortPosition ?? null,
-        armTmdb: item.armTmdb || null,
+        mediaId: item.mediaId,
+        titleId: item.titleId,
+        partIndex: item.partIndex,
         aliases: new Set(aliases),
         variants: [],
       };
@@ -76,16 +71,7 @@ export function groupSources(items) {
     const voices = [...new Set(group.variants.map(item => variantVoice(item)).filter(Boolean))]
       .sort((left, right) => String(left).localeCompare(String(right)));
     return { ...group, providers, qualities, voices };
-  }).sort((left, right) => {
-    const leftArm = left.entryId != null;
-    const rightArm = right.entryId != null;
-    if (leftArm && rightArm) {
-      return (left.armSortPosition ?? Number.MAX_SAFE_INTEGER)
-        - (right.armSortPosition ?? Number.MAX_SAFE_INTEGER);
-    }
-    if (leftArm !== rightArm) return leftArm ? -1 : 1;
-    return 0;
-  });
+  }).sort((left, right) => (left.partIndex ?? Infinity) - (right.partIndex ?? Infinity));
 }
 
 export function visibleGroups(groups, filters) {

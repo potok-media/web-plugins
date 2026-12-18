@@ -3,17 +3,14 @@ import { TorrentParser } from '../utils/parser.js';
 import { get, parseJson, post } from '../utils/http.js';
 import { cleanHash, streamHash } from '../utils/hash.js';
 import { resolveTorrUrl, resolveSearchEngineUrl } from '../utils/config.js';
-import { applyArmMetadata, positiveId } from '../utils/armMetadata.js';
+import { bindFiles, mediaLayout, positiveId } from '../utils/media.js';
 import { applyCanonicalOverrides } from '../utils/armOverrides.js';
-import { overlayTmdbEpisodeMetadata } from '../utils/tmdbSeasonOverlay.js';
-import { resolveEntryHint } from '../utils/entryHint.js';
-import { loadArmLayout } from './arm.js';
-import { applyEpisodeBindings, buildReleaseManifest, rawCompatibilityProjection } from '../utils/releaseManifest.js';
+import { rawCompatibilityProjection } from '../utils/releaseManifest.js';
 import { attachExternalTracks } from './externalTracks.js';
 
 const SENTINEL = "_"; // group key for files with no parseable season
 
-// Fetch transport files and saved overrides. ARM supplies episodic structure and metadata.
+// Only transport files and saved overrides require network requests.
 async function fetchTorrentData(stream, context, cleanTorrUrl, hash) {
   const requestBody = {
     title: stream.title,
@@ -51,19 +48,6 @@ async function fetchTorrentData(stream, context, cleanTorrUrl, hash) {
   return { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap };
 }
 
-async function resolveReleaseManifest(manifest) {
-  try {
-    const response = await post('/api/arm/v1/releases/resolve', manifest, undefined, 30_000);
-    const resolution = response?.status === 200 ? parseJson(response) : null;
-    if (!resolution || resolution.releaseId !== manifest.releaseId
-      || (manifest.workId && resolution.workId && resolution.workId !== manifest.workId)) return null;
-    return resolution;
-  } catch {
-    // A transport outage must not prevent playing the original torrent files.
-    return null;
-  }
-}
-
 // Remap files to (season, episode). Priority per file, walked in TORRENT ORDER so anchor runs can carry state:
 //   1. file_map PIN     — this one file is fixed at (season, episode); does NOT advance the anchor run (specials).
 //   2. file_map ANCHOR  — «from this file: SxEy»; starts a run, each following non-overridden file increments.
@@ -84,8 +68,7 @@ function remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason) 
     const idxInGroup = (groupCounts[key] = (groupCounts[key] ?? 0));
     groupCounts[key] = idxInGroup + 1;
 
-    // Canonical overrides are applied only by the Gateway; an unavailable/stale ARM
-    // response must not fabricate an Episode ID or revive an older numeric assignment.
+    // Validate saved targets against the snapshot before using them.
     const saved = fileMap[String(file.id)];
     const fileOv = saved && !saved.armTarget && Number.isInteger(saved.season)
       && Number.isFinite(saved.episode) ? saved : null;
@@ -123,7 +106,7 @@ function remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason) 
       rawSeason: parsed.season,
       rawEpisode: parsed.episode,
       rawEvidence: { kind: parsed.kind, season: parsed.season, episode: parsed.episode, episodeEnd: parsed.episodeEnd, ovaNumber: parsed.ovaNumber },
-      // Preserve the file name separately from the ARM episode title.
+      // Preserve the file name separately from the catalog episode title.
       fileName: file.title || (file.path ? file.path.split(/[\\/]/).pop() : undefined),
       isSerial: parsed.isSerial
     };
@@ -176,13 +159,6 @@ export async function getEpisodes(stream, context) {
     throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noTorrUrl"));
   }
   const hash = streamHash(stream);
-  const workId = context.workId || context.armWorkId || null;
-  // Resolve the franchise entry from the release title BEFORE the backend resolve: the pin
-  // travels inside the manifest and decides franchise-wide episode ties (multi-season arcs).
-  const earlyLayout = workId ? await loadArmLayout({ workId }) : null;
-  const pinnedEntryId = earlyLayout
-    ? resolveEntryHint(stream.title || "", earlyLayout, positiveId(context.tmdbId))
-    : null;
   const { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap } = await fetchTorrentData(stream, context, cleanTorrUrl, hash);
   if (rawFiles.length === 0) {
     return {
@@ -190,26 +166,9 @@ export async function getEpisodes(stream, context) {
       seasonMap,
       fileMap,
       parsingSuspect: false,
-      arm: null,
       emptyMessage: PotokSDK.i18n.t("potok-torrents:errors.noMediaFiles"),
     };
   }
-  const manifest = buildReleaseManifest({
-    releaseId: authHash || hash,
-    releaseTitle: stream.title || '',
-    workId,
-    entryId: pinnedEntryId,
-    providerReference: positiveId(context.tmdbId) == null ? null : {
-      provider: 'tmdb',
-      entityKind: context.type === 'tv' ? 'tv' : 'movie',
-      value: String(context.tmdbId),
-    },
-    mediaType: context.type,
-    files: rawFiles,
-    // Overrides are the SearchEngine's contract, applied below over the layout — the
-    // Gateway's manifest resolution stays structure-only and never sees them.
-  });
-  const releaseResolutionPromise = resolveReleaseManifest(manifest);
   const titleSeason = context.type === "tv"
     ? TorrentParser.extractSeasonEpisode(stream.title || "").season
     : undefined;
@@ -220,39 +179,15 @@ export async function getEpisodes(stream, context) {
     ? attachExternalTracks(cleanedFiles, audioFiles, subtitleFiles, context, stream)
     : cleanedFiles;
 
-  let episodes = mapEpisodes(filesWithExternal, cleanTorrUrl, authHash);
-  const releaseResolution = await releaseResolutionPromise;
-  const layout = earlyLayout && (!releaseResolution?.workId || earlyLayout.work?.id === releaseResolution.workId)
-    ? earlyLayout
-    : releaseResolution?.workId ? await loadArmLayout(releaseResolution) : null;
-  // Canonical overrides (SearchEngine file_map) win over the Gateway's evidence resolution;
-  // a stale/foreign target keeps the resolution's answer.
-  const effectiveWorkId = releaseResolution?.workId || layout?.work?.id || null;
-  const bindings = layout
-    ? applyCanonicalOverrides(releaseResolution?.bindings, refinedFiles, fileMap, layout, effectiveWorkId)
-    : (releaseResolution?.bindings || []);
-  const effectiveResolution = releaseResolution
-    ? { ...releaseResolution, bindings }
-    : (bindings.length > 0
-      ? { releaseId: manifest.releaseId, state: "partial", workId: effectiveWorkId, graphVersion: layout?.graphVersion || null, bindings }
-      : null);
-  episodes = applyEpisodeBindings(episodes, effectiveResolution);
-  if (effectiveResolution?.bindings?.some((binding) => binding.state === "resolved")) {
-    const metadataLayout = layout || await loadArmLayout(effectiveResolution);
-    episodes = applyArmMetadata(episodes, effectiveResolution, metadataLayout, positiveId(context.tmdbId));
-    // Localized TMDB episode titles/stills/dates + season names over the bound files.
-    episodes = await overlayTmdbEpisodeMetadata(episodes);
-  }
+  const layout = mediaLayout(context.media);
+  const overrides = applyCanonicalOverrides([], refinedFiles, fileMap, layout, context.media?.titleId);
+  const episodes = bindFiles(mapEpisodes(filesWithExternal, cleanTorrUrl, authHash),
+    context, layout, stream.title || '', fileMap, overrides);
 
   return {
     episodes,
     seasonMap,
     fileMap,
     parsingSuspect: context.type === "tv" && episodes.some((episode) => episode.resolutionState !== "resolved"),
-    arm: releaseResolution ? {
-      state: String(releaseResolution.state || 'unresolved').toLowerCase(),
-      workId: releaseResolution.workId || null,
-      graphVersion: releaseResolution.graphVersion || null,
-    } : null,
   };
 }

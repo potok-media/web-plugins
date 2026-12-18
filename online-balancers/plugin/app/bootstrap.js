@@ -26,10 +26,8 @@ export function bootstrap({ client = createOnlineBalancersClient(), registry = s
     client,
     registry,
     accountVault,
-    arm: PotokSDK.arm,
-    getLocale: () => PotokSDK.i18n.language,
   });
-  const episodeService = createEpisodeService({ client, translate: t, accountVault, arm: PotokSDK.arm });
+  const episodeService = createEpisodeService({ client, translate: t, accountVault });
   const sessionStore = createSessionStore();
   const state = createPageState();
   const playbackService = createPlaybackService({

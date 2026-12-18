@@ -26,6 +26,7 @@ export function audioCandidate(stream, episode, audio, index) {
     providerId: streamProviderId,
     sourceId: audio?.sourceId || episode?.sourceId || sourceId(stream),
     query: audio?.query || episode?.query || stream.query,
+    ...(episode?.videoId ? { season: episode.season, episode: episode.episode } : {}),
   };
 }
 
@@ -33,29 +34,21 @@ export function mergeEpisodeVariants(results) {
   const episodes = new Map();
   for (const { stream, result } of results) {
     for (const episode of result.episodes) {
-      const key = `${episode.season ?? 1}:${episode.episode ?? episode.id}`;
+      const key = episode.videoId ? JSON.stringify([episode.mediaId, episode.videoId])
+        : `${episode.season ?? 1}:${episode.episode ?? episode.id}`;
       let merged = episodes.get(key);
       if (!merged) {
         merged = {
+          ...episode,
           id: key,
           season: episode.season ?? 1,
           episode: episode.episode,
           title: episode.title,
           url: episode.url,
           locator: episode.locator,
-          workId: episode.workId || undefined,
-          entryId: episode.entryId || undefined,
-          episodeId: episode.episodeId || undefined,
           rawSeason: episode.rawSeason ?? episode.season,
           rawEpisode: episode.rawEpisode ?? episode.episode,
           groupTitle: episode.groupTitle || null,
-          groupDisplayNumber: episode.groupDisplayNumber ?? (episode.entryId ? episode.season : undefined),
-          groupKind: episode.groupKind || null,
-          displayOrdinal: episode.displayOrdinal ?? (episode.entryId ? episode.episode : undefined),
-          resolutionState: episode.resolutionState || undefined,
-          confidence: episode.confidence ?? null,
-          bindingMethod: episode.bindingMethod || null,
-          rawEvidence: episode.rawEvidence || null,
           overview: episode.overview || null,
           stillPath: episode.stillPath || null,
           airDate: episode.airDate || null,
@@ -99,12 +92,8 @@ export function movieEpisode(group) {
     season: 1,
     episode: 1,
     title: group.title,
-    workId: group.workId || null,
-    entryId: group.entryId || null,
+    mediaId: group.mediaId,
     groupTitle: group.title,
-    groupDisplayNumber: group.armNumber ?? 1,
-    groupKind: group.armKind || 'movie',
-    resolutionState: group.entryId ? 'resolved' : null,
     url: audios[0]?.url,
     locator: audios[0]?.locator,
     voice: '',
