@@ -36,6 +36,7 @@ export function identifyEpisodes(rows, stream, context) {
   }
   // Apply the Core alias per source, before merging voices across providers.
   const alias = part.providerSeason;
+  const multi = alias > 1 && rows.some(row => row.season === 1) && rows.some(row => row.season === alias);
   const useAlias = Number.isInteger(alias) && alias > 1
     && rows.every(row => row.season === alias || row.season === 0);
   for (const video of videos) {
@@ -44,6 +45,7 @@ export function identifyEpisodes(rows, stream, context) {
     if (useAlias && video.season === 1) add(alias, video.episode, video);
   }
   return rows.map(row => {
+    if (multi && row.season !== 0) return row;
     const video = coordinates.get(`${row.season}:${row.episode}`);
     return video ? attachVideo(row, part, video) : row;
   });
