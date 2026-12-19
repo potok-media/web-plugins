@@ -1,4 +1,5 @@
 /.idea/
+/dist/
 .DS_Store
 
 # Agent/tooling state — local only, never commit

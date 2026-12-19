@@ -1,7 +1,13 @@
+FROM node:26-alpine AS plugin-build
+WORKDIR /source
+COPY bundle-plugin.sh ./
+COPY plugin/ plugin/
+RUN sh bundle-plugin.sh plugin /bundle
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /source
 
-COPY plugin/ plugin/
+COPY --from=plugin-build /bundle/ plugin/
 COPY cfg.yaml cfg.yaml
 COPY src/OnlineBalancers/OnlineBalancers.csproj src/OnlineBalancers/
 RUN dotnet restore src/OnlineBalancers/OnlineBalancers.csproj
