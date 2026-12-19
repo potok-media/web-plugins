@@ -54,10 +54,11 @@ public sealed partial class StreamRelayService(
         var manifest = await response.Content.ReadAsStringAsync(cancellationToken);
         var rewritten = RewriteManifest(
             manifest,
-            ticket.Target,
+            response.RequestMessage?.RequestUri ?? ticket.Target,
             ticket.Headers,
             PublicUrl.Origin(incoming),
-            ticket.Proxy);
+            ticket.Proxy,
+            ticket.DirectRutubeVariants);
         outgoing.ContentType = "application/vnd.apple.mpegurl";
         var bytes = Encoding.UTF8.GetBytes(rewritten);
         outgoing.ContentLength = bytes.Length;
@@ -69,7 +70,8 @@ public sealed partial class StreamRelayService(
         Uri manifestUrl,
         IReadOnlyDictionary<string, string> headers,
         string publicOrigin,
-        ProxyEndpoint? proxy = null)
+        ProxyEndpoint? proxy = null,
+        bool directRutubeVariants = false)
     {
         var lines = manifest.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         for (var index = 0; index < lines.Length; index++)
@@ -80,6 +82,18 @@ public sealed partial class StreamRelayService(
 
             if (!line.StartsWith('#'))
             {
+                // Only variant playlists following EXT-X-STREAM-INF are public.
+                // Keys, URI attributes and unknown hosts keep their relay tickets.
+                if (directRutubeVariants && index > 0 &&
+                    lines[index - 1].StartsWith("#EXT-X-STREAM-INF:", StringComparison.Ordinal) &&
+                    Uri.TryCreate(manifestUrl, line.Trim(), out var variant) &&
+                    variant.Scheme == "https" && variant.UserInfo.Length == 0 &&
+                    (variant.Host.EndsWith(".rtbcdn.ru", StringComparison.OrdinalIgnoreCase) ||
+                     variant.Host.EndsWith(".rutube.ru", StringComparison.OrdinalIgnoreCase)))
+                {
+                    lines[index] = variant.AbsoluteUri;
+                    continue;
+                }
                 lines[index] = RelayUrl(line.Trim(), manifestUrl, headers, publicOrigin, proxy);
                 continue;
             }
