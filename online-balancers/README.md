@@ -45,6 +45,18 @@
 curl -fsSL https://raw.githubusercontent.com/potok-media/web-plugins/main/online-balancers/install.sh | bash
 ```
 
+По умолчанию устанавливается `main`. Для установки и обновления из другой
+ветки укажите её один раз в `branch`. Bash получает через канал только текст
+скрипта, поэтому имя ветки передаётся ему через `--branch`:
+
+```bash
+branch=potok-core
+curl -fsSL "https://raw.githubusercontent.com/potok-media/web-plugins/${branch}/online-balancers/install.sh" | bash -s -- --branch "$branch"
+```
+
+Из клонированного репозитория: `./online-balancers/install.sh --branch potok-core`.
+В конце установки скрипт выводит выбранную ветку и короткий хеш коммита.
+
 Скрипт создаёт папку `$HOME/online-balancers`, скачивает только
 файлы этого плагина, собирает образ и выполняет `docker compose up -d`.
 Полный репозиторий и постоянный Git checkout не создаются.

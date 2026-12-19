@@ -25,15 +25,20 @@ cat > "${FAKE_BIN}/git" <<'EOF'
 set -euo pipefail
 
 if [ "${1:-}" = "clone" ]; then
+  while [ "$1" != "--branch" ]; do shift; done
+  branch="$2"
+  if [ "$branch" = "missing" ]; then exit 128; fi
   for argument in "$@"; do
     destination="${argument}"
   done
   mkdir -p -- "${destination}/online-balancers"
   cp -R -- "${FAKE_PLUGIN_SOURCE}/." "${destination}/online-balancers/"
+  printf '%s\n' "$branch" > "${destination}/online-balancers/branch.txt"
   exit 0
 fi
 
 if [ "${1:-}" = "-C" ]; then
+  if [ "$3" = "rev-parse" ]; then echo abc1234; fi
   exit 0
 fi
 
@@ -60,7 +65,7 @@ run_installer() {
       HOME="${TEST_HOME}" \
       FAKE_PLUGIN_SOURCE="${SOURCE_DIR}" \
       FAKE_DOCKER_LOG="${DOCKER_LOG}" \
-      bash "${PLUGIN_ROOT}/install.sh"
+      bash -s -- "${@:2}" < "${PLUGIN_ROOT}/install.sh"
   )
 }
 
@@ -81,13 +86,17 @@ cmp "${TEST_ROOT}/legacy-cfg.yaml" "${INSTALLED_DIR}/cfg.yaml"
 test "$(file_mode "${INSTALLED_DIR}/cfg.yaml")" = "644"
 test ! -e "${INSTALLED_DIR}/.git"
 test "$(cat "${INSTALLED_DIR}/version.txt")" = "version-one"
+test "$(cat "${INSTALLED_DIR}/branch.txt")" = "main"
 
 printf 'balancers:\n  kodik:\n    proxy:\n      enabled: true\n' > "${INSTALLED_DIR}/cfg.yaml"
 cp -- "${INSTALLED_DIR}/cfg.yaml" "${TEST_ROOT}/expected-cfg.yaml"
 printf 'stale\n' > "${INSTALLED_DIR}/removed-in-update.txt"
 printf 'version-two\n' > "${SOURCE_DIR}/version.txt"
 
-run_installer "${INSTALLED_DIR}"
+run_installer "${INSTALLED_DIR}" --branch potok-core
+test "$(cat "${INSTALLED_DIR}/branch.txt")" = "potok-core"
+if run_installer "${WORK_DIR}" --branch missing; then exit 1; fi
+test "$(cat "${INSTALLED_DIR}/branch.txt")" = "potok-core"
 
 cmp "${TEST_ROOT}/expected-cfg.yaml" "${INSTALLED_DIR}/cfg.yaml"
 test "$(file_mode "${INSTALLED_DIR}/cfg.yaml")" = "644"

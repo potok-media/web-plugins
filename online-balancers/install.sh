@@ -4,6 +4,15 @@ set -euo pipefail
 readonly REPOSITORY_URL="https://github.com/potok-media/web-plugins.git"
 readonly PLUGIN_DIRECTORY="online-balancers"
 
+if [ "$#" -eq 0 ]; then
+  readonly BRANCH=main
+elif [ "$#" -eq 2 ] && [ "$1" = "--branch" ] && [ -n "$2" ]; then
+  readonly BRANCH="$2"
+else
+  echo "Использование: install.sh [--branch <ветка>]" >&2
+  exit 2
+fi
+
 log() {
   printf '[online-balancers] %s\n' "$1"
 }
@@ -80,8 +89,9 @@ download_plugin() {
   DOWNLOAD_ROOT="$(mktemp -d)"
   trap 'rm -rf -- "${DOWNLOAD_ROOT}"' EXIT
 
-  log "Скачиваю online-balancers."
-  git clone --quiet --depth 1 --filter=blob:none --sparse --branch main "${REPOSITORY_URL}" "${DOWNLOAD_ROOT}/repository"
+  log "Скачиваю online-balancers из ветки ${BRANCH}."
+  git clone --quiet --depth 1 --filter=blob:none --sparse --branch "${BRANCH}" "${REPOSITORY_URL}" "${DOWNLOAD_ROOT}/repository"
+  REVISION="$(git -C "${DOWNLOAD_ROOT}/repository" rev-parse --short HEAD)"
   git -C "${DOWNLOAD_ROOT}/repository" sparse-checkout set "${PLUGIN_DIRECTORY}"
   DOWNLOADED_PLUGIN_DIR="${DOWNLOAD_ROOT}/repository/${PLUGIN_DIRECTORY}"
 
@@ -146,7 +156,7 @@ start_service() {
   log "Собираю и запускаю сервис из ${PROJECT_DIR}."
   docker compose --file "${PROJECT_DIR}/docker-compose.yaml" build --pull
   docker compose --file "${PROJECT_DIR}/docker-compose.yaml" up --detach --remove-orphans
-  log "Готово. Конфиг: ${PROJECT_DIR}/cfg.yaml"
+  log "Готово: ${BRANCH} (${REVISION}). Конфиг: ${PROJECT_DIR}/cfg.yaml"
   log "URL плагина: http://localhost:8090/plugin"
 }
 
