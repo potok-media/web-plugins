@@ -79,7 +79,7 @@ function providerStatusSummary({ state, groups, registry }) {
 }
 
 function pageContent({ state, actions, registry }) {
-  const groups = groupSources(state.items);
+  const groups = groupSources(state.items, state.context?.media);
   // Reference header (see /tmp/online-mock.html): brand + query pill on one row,
   // filter row beneath. No separate "results" heading — the pill carries the query.
   const brand = HStack().spacing(0).style('online-brand').children([

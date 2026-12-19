@@ -55,7 +55,9 @@ test('one MAL release with local and franchise numbering keeps ten frames and bo
   });
   const mixed = service([{id:'first',season:1,number:1},{id:'second',season:2,number:1}]);
   const result = await mixed.fetchEpisodes({...stream,mediaId:part.id}, {media:{...media,parts:[media.parts[0],release]}});
-  assert.deepEqual(result.episodes.map(row=>row.videoId),[undefined,undefined]);
+  assert.deepEqual(result.episodes.map(row=>[row.id,row.season,row.videoId]),[['second',2,'v0']]);
+  const unscoped = await mixed.fetchEpisodes(stream, {});
+  assert.deepEqual(unscoped.episodes.map(row=>row.id),['first','second']);
 });
 
 test('active part supplies provider query, with string identifiers and no private layout', () => {

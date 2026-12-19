@@ -1,7 +1,8 @@
 import { providerId, sourceId, sourceQuery } from '../search/searchController.js';
 import { mergeEpisodeVariants, movieEpisode } from './mergeVariants.js';
 import { providerAccountEnvelope } from '../accounts/accountVault.js';
-import { identifyEpisodes } from './mediaEpisodes.js';
+import { identifyEpisodes, releaseRows } from './mediaEpisodes.js';
+import { episodeSource, groupEpisodeSource } from '../search/mediaParts.js';
 
 /**
  * Episodes are presented to the host UNRESOLVED: items keep their provider-returned URL (when
@@ -59,8 +60,8 @@ export function createEpisodeService({ client, translate, accountVault = null, c
     });
 
     return {
-      episodes: identifyEpisodes(episodes, stream, context),
-      episodeSource: { mediaId: stream.mediaId, title: stream.title, year: stream.year },
+      episodes: identifyEpisodes(releaseRows(episodes, stream, context), stream, context),
+      episodeSource: episodeSource(stream, context),
       tmdbSeasonsCount: response.seasonsCount || 1,
     };
   }
@@ -70,16 +71,34 @@ export function createEpisodeService({ client, translate, accountVault = null, c
       return { episodes: identifyEpisodes([movieEpisode(group)], group, context) };
     }
 
-    const successful = new Array();
-    for (let offset = 0; offset < group.variants.length; offset += concurrency) {
-      const chunk = group.variants.slice(offset, offset + concurrency);
-      const settled = await Promise.allSettled(chunk.map(stream =>
-        fetchEpisodes(group.mediaId ? { ...stream, mediaId: group.mediaId } : stream, context)));
+    const successful = [];
+    const source = groupEpisodeSource(group, context);
+    const shared = (group.sharedCandidates || []).map(stream => ({
+      ...stream, sharedSeasons: true, title: group.title, sourceTitle: group.title,
+      originalTitle: group.originalTitle, year: group.year,
+    }));
+    const variants = [...group.variants, ...shared].map(stream => ({
+      ...stream,
+      mediaId: group.mediaId || stream.mediaId,
+      episodeSource: source,
+      releaseSeason: group.releaseSeason,
+    }));
+    for (let offset = 0; offset < variants.length; offset += concurrency) {
+      const chunk = variants.slice(offset, offset + concurrency);
+      const settled = await Promise.allSettled(chunk.map(stream => fetchEpisodes(stream, context)));
       settled.forEach((result, index) => {
-        if (result.status === 'fulfilled') successful.push({ stream: chunk[index], result: result.value });
+        if (result.status === 'fulfilled' && result.value.episodes.length) {
+          successful.push({ stream: chunk[index], result: result.value });
+        }
       });
     }
-    return { episodes: mergeEpisodeVariants(successful) };
+    const episodes = mergeEpisodeVariants(successful);
+    for (const row of episodes) {
+      if (!row.videoId && row.season > 0 && row.episode > 0) {
+        row.title = translate('episodes.fallbackTitle', { number: row.episode });
+      }
+    }
+    return { episodes, episodeSource: source, variants: successful.map(entry => entry.stream) };
   }
 
   return Object.freeze({ fetchEpisodes, fetchGroupedEpisodes });

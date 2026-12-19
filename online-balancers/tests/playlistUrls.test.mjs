@@ -790,13 +790,19 @@ test('cross-provider player trees merge into one local source control', async ()
   const callsBeforeSwitch = calls.length;
   sourceSetting.onChange('kodik', {
     playlistIndex: first.playlistIndex,
-    episodeId: '1:1',
+    episodeId: null,
     positionSec: 75,
     quality: '1080p',
   });
   assert.equal(calls.length, callsBeforeSwitch);
   assert.equal(switches[0].streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
   assert.equal(switches[0].startAt, 75);
+  assert.equal(switches[0].episodeId, currentItem(first).id);
+  switches[0].settings[0].onChange('aniliberty', {
+    playlistIndex: first.playlistIndex, episodeId: null, positionSec: 301, quality: '720p',
+  });
+  assert.equal(switches[1].episodeId, currentItem(first).id);
+  assert.equal(switches[1].startAt, 301);
 });
 
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {

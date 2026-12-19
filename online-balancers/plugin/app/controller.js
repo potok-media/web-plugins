@@ -254,7 +254,7 @@ export function createAppController({
       return;
     }
     ui.presentEpisodes?.({
-      episodeSource: episodeSource(state.selectedStream.variants[0], state.context),
+      episodeSource: state.selectedStream.episodeSource || episodeSource(state.selectedStream.variants[0], state.context),
       title: state.selectedStream.title || state.context.title || '',
       subtitle: sourceSubtitle(state.selectedStream, translate),
       episodes: state.selectedEpisodes,
@@ -268,7 +268,7 @@ export function createAppController({
 
   async function playEpisode(group, episode, audioId = null) {
     try {
-      ui.showHUD('info', translate('playback.opening'));
+      ui.showHUD('info', translate('playback.opening'), 1200);
       state.playbackPending = true;
       emit();
       const selected = selectAudio(episode, audioId);
@@ -312,6 +312,10 @@ export function createAppController({
       const result = await episodeService.fetchGroupedEpisodes(group, state.context);
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       if (!result.episodes.length) throw new Error(translate('episodes.empty'));
+      if (result.variants?.length) state.selectedStream = {
+        ...group, variants: result.variants, episodeSource: result.episodeSource,
+        title: result.episodeSource?.title || group.title,
+      };
       state.episodeStatus = 'ready';
       state.selectedEpisodes = result.episodes;
       state.episodeSelectorOpen = true;
@@ -320,7 +324,7 @@ export function createAppController({
       if (shouldAutoplay) state.activeEpisodeId = String(first.id || '');
       presentSelectedEpisodes();
       emit();
-      if (shouldAutoplay) await playEpisode(group, first);
+      if (shouldAutoplay) await playEpisode(state.selectedStream, first);
     } catch (error) {
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       state.episodeStatus = 'error';

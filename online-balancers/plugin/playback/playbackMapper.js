@@ -98,6 +98,7 @@ export function createPlaybackPayload({
       settings: createPlaybackSettings({
         players,
         selection,
+        itemId: item.id,
         switchCurrentItemSource,
         translate,
       }),
@@ -195,6 +196,9 @@ export function createPlaybackPayload({
     sourceStream: {
       id: stream.id,
       mediaId: stream.mediaId,
+      ...(stream.releaseSeason ? {releaseSeason:stream.releaseSeason} : {}),
+      ...(stream.sharedSeasons ? {sharedSeasons:true} : {}),
+      ...(stream.episodeSource ? {episodeSource:stream.episodeSource} : {}),
       titleId: stream.titleId,
       title: stream.title,
       originalTitle: stream.originalTitle,

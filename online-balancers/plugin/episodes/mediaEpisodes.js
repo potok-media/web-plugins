@@ -14,6 +14,22 @@ function attachVideo(row, part, video) {
   };
 }
 
+export function releaseRows(rows, stream, context) {
+  const media = sdkMedia(context);
+  const part = matchPart(stream, media);
+  let season = stream.releaseSeason;
+  if (part?.id.startsWith('mal:')) {
+    if (part.providerSeason) season = part.providerSeason;
+    else if (part.id === media.titleId && media.parts.some(p => p.providerSeason > 1)) season = 1;
+  }
+  if (!Number.isInteger(season) || season < 1) return rows;
+  const seasons = new Set(rows.map(row => row.season).filter(n => n > 0));
+  if (stream.sharedSeasons && (!seasons.has(1) || !seasons.has(season))) return [];
+  // A standalone sequel often restarts its native numbering at S01.
+  if (seasons.size === 1 && seasons.has(1)) return rows;
+  return rows.filter(row => row.season === season || (!stream.sharedSeasons && row.season === 0));
+}
+
 export function identifyEpisodes(rows, stream, context) {
   const media = sdkMedia(context);
   const part = matchPart(stream, media);

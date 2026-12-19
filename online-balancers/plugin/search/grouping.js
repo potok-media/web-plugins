@@ -1,3 +1,5 @@
+import { sourceRegistry } from '../sources/registry.js';
+
 export function normalizeGroupTitle(value) {
   const parts = String(value || '').normalize('NFKC').toLocaleLowerCase()
     .replace(/\s*\[\d+\s*[-–]\s*\d+\s+\p{L}+\]\s*$/u, '')
@@ -23,7 +25,47 @@ export function variantVoice(stream, fallback = '') {
   return fallback || stream?.voice || '';
 }
 
-export function groupSources(items) {
+const animeSource = item => sourceRegistry.get(item.providerId)?.category === 'anime';
+
+// Standalone search has no catalog snapshot. Require a dedicated anime provider
+// to list both the base title and a separately numbered sequel.
+function numberedRelease(group, groups) {
+  const matches = new Map();
+  for (const item of group.variants.filter(animeSource)) {
+    for (const alias of titleAliases(item)) {
+      const match = alias.match(/^(.+?) (?:season )?([1-9]\d?)(?:nd season|rd season|th season|st season)?$/);
+      if (!match || Number(match[2]) < 2) continue;
+      for (const root of groups) {
+        if (root === group || root.mediaType !== 'tv' || root.mediaId || !root.aliases.has(match[1])) continue;
+        if (root.variants.some(v => v.providerId === item.providerId && titleAliases(v).includes(match[1]))) {
+          matches.set(`${root.id}:${match[2]}`, {root, number:Number(match[2])});
+        }
+      }
+    }
+  }
+  return matches.size === 1 ? matches.values().next().value : null;
+}
+
+function scopeAnimeSeasons(groups, media) {
+  const root = groups.find(g => g.mediaId && g.mediaId === media?.titleId);
+  for (const group of groups) {
+    if (group.mediaType !== 'tv') continue;
+    const part = group.mediaId && media?.parts?.find(p => p.id === group.mediaId);
+    const release = group.mediaId
+      ? part?.providerSeason > 1 && part.id.startsWith('mal:') && {root, number:part.providerSeason}
+      : numberedRelease(group, groups);
+    if (!release) continue;
+    group.releaseSeason = release.number;
+    const base = release.root;
+    if (!base) continue;
+    base.releaseSeason = 1;
+    // These are candidates only. Never advertise them before seeing their episodes.
+    group.sharedCandidates = base.variants.filter(v => !animeSource(v)
+      && !group.variants.some(other => other.providerId === v.providerId));
+  }
+}
+
+export function groupSources(items, media) {
   const groups = [];
   for (const item of items) {
     const aliases = titleAliases(item);
@@ -64,6 +106,7 @@ export function groupSources(items) {
     group.variants.push(item);
   }
 
+  scopeAnimeSeasons(groups, media);
   return groups.map(group => {
     const providers = [...new Set(group.variants.map(item => item.provider).filter(Boolean))];
     const qualities = [...new Set(group.variants.map(item => item.quality).filter(Boolean))]

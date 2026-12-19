@@ -1,4 +1,5 @@
 import { normalizeGroupTitle, titleAliases } from './grouping.js';
+import { sourceRegistry } from '../sources/registry.js';
 
 export function sdkMedia(context) {
   const media = context?.context?.media ?? context?.media;
@@ -15,8 +16,33 @@ export function providerType(type) {
   return type === 'series' ? 'tv' : type;
 }
 
+function commonTitle(values) {
+  const counts = new Map();
+  for (const value of values) {
+    const title = value?.trim().replace(/\s*\[\d+\s*[-–]\s*\d+\s+\p{L}+\]\s*$/u, '').trim();
+    if (title) counts.set(title, (counts.get(title) || 0) + 1);
+  }
+  return [...counts.keys()].sort((a,b) => counts.get(b) - counts.get(a) || a.localeCompare(b))[0];
+}
+
+// Provider order and episode request failures must not change catalog lookup.
+export function groupEpisodeSource(group, context) {
+  const variants = group.variants;
+  const years = new Set(variants.map(v => Number(v.year)).filter(year => Number.isInteger(year) && year > 0));
+  const title = commonTitle(variants.map(v => v.title?.split(/\s+[/|]\s+/u)[0]));
+  return {
+    titleId: sdkMedia(context)?.titleId || group.titleId,
+    mediaId: group.mediaId,
+    title: group.mediaId ? group.title : title || group.title,
+    originalTitle: commonTitle(variants.map(v => v.originalTitle)),
+    year: years.size === 1 ? [...years][0] : undefined,
+    isAnime: variants.some(v => sourceRegistry.get(v.providerId)?.category === 'anime'),
+  };
+}
+
 // Describe the chosen result independently of the page that launched search.
 export function episodeSource(stream, context) {
+  if (stream.episodeSource) return stream.episodeSource;
   const media = sdkMedia(context);
   return {
     titleId: media?.titleId || stream.titleId,

@@ -150,6 +150,7 @@ export function playbackAudios(player, preferredQuality) {
 export function createPlaybackSettings({
   players,
   selection,
+  itemId,
   switchCurrentItemSource,
   translate,
 }) {
@@ -159,7 +160,8 @@ export function createPlaybackSettings({
     if (!next) return;
     switchCurrentItemSource({
       playlistIndex: context.playlistIndex,
-      episodeId: context.episodeId,
+      // The host checks the playlist row id; SDK callbacks can lack episodeId.
+      episodeId: context.episodeId ?? itemId ?? null,
       startAt: context.positionSec,
       streamUrl: next.quality.streamUrl,
       streamType: next.quality.streamType,
@@ -170,6 +172,7 @@ export function createPlaybackSettings({
       settings: createPlaybackSettings({
         players,
         selection: next,
+        itemId,
         switchCurrentItemSource,
         translate,
       }),

@@ -26,7 +26,8 @@ export function audioCandidate(stream, episode, audio, index) {
     providerId: streamProviderId,
     sourceId: audio?.sourceId || episode?.sourceId || sourceId(stream),
     query: audio?.query || episode?.query || stream.query,
-    ...(episode?.videoId ? { season: episode.season, episode: episode.episode } : {}),
+    ...(episode?.videoId || stream.releaseSeason
+      ? { season: episode.season, episode: episode.episode } : {}),
   };
 }
 
@@ -34,19 +35,23 @@ export function mergeEpisodeVariants(results) {
   const episodes = new Map();
   for (const { stream, result } of results) {
     for (const episode of result.episodes) {
+      // The panel groups by rawSeason and labels by season. Use one section per
+      // release; audioCandidate and single-source resume keep native coordinates.
+      const scoped = stream.releaseSeason && episode.season > 0;
+      const season = scoped ? stream.releaseSeason : episode.season ?? 1;
       const key = episode.videoId ? JSON.stringify([episode.mediaId, episode.videoId])
-        : `${episode.season ?? 1}:${episode.episode ?? episode.id}`;
+        : `${season}:${episode.episode ?? episode.id}`;
       let merged = episodes.get(key);
       if (!merged) {
         merged = {
           ...episode,
           id: key,
-          season: episode.season ?? 1,
+          season,
           episode: episode.episode,
           title: episode.title,
           url: episode.url,
           locator: episode.locator,
-          rawSeason: episode.rawSeason ?? episode.season,
+          rawSeason: scoped ? season : episode.rawSeason ?? episode.season,
           rawEpisode: episode.rawEpisode ?? episode.episode,
           groupTitle: episode.groupTitle || null,
           overview: episode.overview || null,
