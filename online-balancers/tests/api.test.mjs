@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createOnlineBalancersClient, resolveApiBase } from '../plugin/api/onlineBalancersClient.js';
+import { PotokSDK } from 'potok-sdk';
+import { createCoreHttp } from './helpers/coreHttp.mjs';
+import { createOnlineBalancersClient as client, resolveApiBase } from '../plugin/api/onlineBalancersClient.js';
+
+function createOnlineBalancersClient({fetchImpl, ...options}) {
+  PotokSDK.http = createCoreHttp(fetchImpl);
+  return client(options);
+}
 
 test('API client sends one page session id with regular and streaming requests', async () => {
   const calls = [];
@@ -39,16 +46,11 @@ test('API client sends one page session id with regular and streaming requests',
   ]);
 });
 
-test('API client sends episodes and playback batch through fetch with the page session header', async () => {
+test('API client sends episodes and playback batch through SDK HTTP with the page session header', async () => {
   const calls = [];
   const client = createOnlineBalancersClient({
     apiBase: 'https://online.test',
     sessionId: 'page-session-batch',
-    http: {
-      async request() {
-        throw new Error('PotokSDK HTTP must not handle backend requests');
-      },
-    },
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
       return { ok: true, json: async () => ({}) };
@@ -89,20 +91,12 @@ test('API client sends episodes and playback batch through fetch with the page s
   ]);
 });
 
-test('streaming search always uses fetch and never PotokSDK HTTP', async () => {
+test('streaming search uses the SDK stream transport', async () => {
   const calls = [];
   const done = `${JSON.stringify({ type: 'done', response: { items: [], errors: {} } })}\n`;
   const client = createOnlineBalancersClient({
     apiBase: 'https://online.test',
     sessionId: 'page-session-search',
-    http: {
-      async request() {
-        throw new Error('request transport must not handle streaming search');
-      },
-      async stream() {
-        throw new Error('stream transport must not handle streaming search');
-      },
-    },
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
       return {

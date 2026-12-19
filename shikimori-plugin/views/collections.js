@@ -1,10 +1,11 @@
 import { state } from '../state.js';
 import { SHELVES } from '../constants.js';
 import { shelfSee } from '../data/shelves.js';
+import { toMediaCard } from '../data/cardAdapter.js';
 import { navigateFilters } from '../navigation/routing.js';
 import { openItem } from '../resolve/openItem.js';
 import {
-  VStack, Scroller, ContentRow, TopTenRow, Skeleton, t,
+  VStack, Scroller, MediaRow, TopTenRow, Skeleton, t,
 } from '../sdk.js';
 
 function shelfSkeleton() {
@@ -25,10 +26,10 @@ export function buildCollections() {
       return;
     }
     if (!items.length) return;
-    const Row = s.top ? TopTenRow : ContentRow;
+    const row = s.top ? TopTenRow().items(items) : MediaRow().items(items.map(toMediaCard));
     children.push(
-      Row().id(`shiki-${s.id}`).title(t(s.key)).items(items).onCardClick(openItem)
-        .seeAllLabel(t('seeAll')).onSeeAllClick(() => navigateFilters(shelfSee(s))),
+      row.id(`shiki-${s.id}`).title(t(s.key)).onCardClick(openItem)
+        .onSeeAllClick(() => navigateFilters(shelfSee(s))),
     );
   });
   return VStack().spacing(24).children(children);

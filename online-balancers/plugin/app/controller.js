@@ -1,4 +1,5 @@
 import { pageContextFromRoute } from '../routing/mediaContext.js';
+import { episodeSource } from '../search/mediaParts.js';
 import { selectAudio } from '../playback/playbackController.js';
 import { sourceSubtitle } from '../media/sourceMeta.js';
 import { resetPageFilters, resetPageSelection } from './state.js';
@@ -16,9 +17,31 @@ export function createAppController({
 }) {
   let render = () => {};
   let searchRevision = 0;
+  let searchWaitTimer = null;
 
   function emit() {
     render();
+  }
+
+  function stopSearchWaitTimer(revision = null) {
+    if (!searchWaitTimer || (revision !== null && searchWaitTimer.revision !== revision)) return;
+    clearInterval(searchWaitTimer.id);
+    searchWaitTimer = null;
+  }
+
+  function startSearchWaitTimer(revision, startedAt) {
+    stopSearchWaitTimer();
+    const id = setInterval(() => {
+      if (revision !== searchRevision) {
+        stopSearchWaitTimer(revision);
+        return;
+      }
+      const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
+      if (elapsedSeconds < 10) return;
+      state.searchWaitRemainingSeconds = Math.max(0, 60 - elapsedSeconds);
+      emit();
+    }, 1000);
+    searchWaitTimer = { id, revision };
   }
 
   async function loadAccounts({ renderResult = true } = {}) {
@@ -134,21 +157,23 @@ export function createAppController({
     state.error = '';
     state.errors = {};
     state.items = [];
-    state.providerStatus = await initProviderStatus();
+    state.searchWaitRemainingSeconds = null;
+    const status = await initProviderStatus();
+    if (revision !== searchRevision) return;
+    state.providerStatus = status;
     state.expandedTails = {};
     resetPageFilters(state);
     if (renderLoading) emit();
+    const startedAt = Date.now();
+    startSearchWaitTimer(revision, startedAt);
     try {
       const result = await searchService.search(state.context, progress => {
         if (revision !== searchRevision) return;
-        // Partial emission: items so far (uncast — the ARM cast lands with the final
-        // result), cards appear immediately and provider chips settle as they respond.
         state.items = progress.items;
         applyProgress(progress);
         emit();
       });
       if (revision !== searchRevision) return;
-      // Casting only annotates sources with ARM entryId — bound and uncast items display together.
       state.items = [...result.items, ...(result.unresolvedItems || [])];
       state.errors = result.errors;
       finalizeProviderStatus();
@@ -156,7 +181,19 @@ export function createAppController({
     } catch (error) {
       if (revision !== searchRevision) return;
       state.status = 'error';
-      state.error = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const marker = translate('search.timeoutMarker');
+      const timedOut = /timeout|timed out/i.test(message)
+        || (marker && message.toLowerCase().includes(marker))
+        || Date.now() - startedAt >= 59_000;
+      state.error = timedOut ? translate('search.timeoutMessage') : message;
+      if (timedOut) {
+        void Promise.resolve(ui.showHUD?.('error', translate('search.timeoutNotification')))
+          .catch(() => {});
+      }
+    } finally {
+      stopSearchWaitTimer(revision);
+      if (revision === searchRevision) state.searchWaitRemainingSeconds = null;
     }
     emit();
   }
@@ -187,6 +224,7 @@ export function createAppController({
 
   function applyRoute(props) {
     const context = pageContextFromRoute(props?.query || {});
+    if (props?.media) context.media = props.media;
     const routeKey = JSON.stringify(context);
     if (routeKey === state.routeKey) return;
 
@@ -198,6 +236,7 @@ export function createAppController({
     state.items = [];
     state.errors = {};
     state.error = '';
+    state.searchWaitRemainingSeconds = null;
     state.providerStatus = {};
     state.expandedTails = {};
     resetPageFilters(state);
@@ -215,6 +254,7 @@ export function createAppController({
       return;
     }
     ui.presentEpisodes?.({
+      episodeSource: state.selectedStream.episodeSource || episodeSource(state.selectedStream.variants[0], state.context),
       title: state.selectedStream.title || state.context.title || '',
       subtitle: sourceSubtitle(state.selectedStream, translate),
       episodes: state.selectedEpisodes,
@@ -228,7 +268,7 @@ export function createAppController({
 
   async function playEpisode(group, episode, audioId = null) {
     try {
-      ui.showHUD('info', translate('playback.opening'));
+      ui.showHUD('info', translate('playback.opening'), 1200);
       state.playbackPending = true;
       emit();
       const selected = selectAudio(episode, audioId);
@@ -269,21 +309,13 @@ export function createAppController({
     ui.dismissEpisodes?.();
     emit();
     try {
-      let selectedGroup = group;
-      if (!group.entryId && searchService.castGroup) {
-        try {
-          selectedGroup = await searchService.castGroup(group, state.context);
-        } catch {
-          // ARM lookup is additive: an unavailable cast must not make a provider source unusable.
-          selectedGroup = group;
-        }
-        if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
-        state.selectedStream = selectedGroup;
-        emit();
-      }
-      const result = await episodeService.fetchGroupedEpisodes(selectedGroup, state.context);
+      const result = await episodeService.fetchGroupedEpisodes(group, state.context);
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       if (!result.episodes.length) throw new Error(translate('episodes.empty'));
+      if (result.variants?.length) state.selectedStream = {
+        ...group, variants: result.variants, episodeSource: result.episodeSource,
+        title: result.episodeSource?.title || group.title,
+      };
       state.episodeStatus = 'ready';
       state.selectedEpisodes = result.episodes;
       state.episodeSelectorOpen = true;
@@ -292,7 +324,7 @@ export function createAppController({
       if (shouldAutoplay) state.activeEpisodeId = String(first.id || '');
       presentSelectedEpisodes();
       emit();
-      if (shouldAutoplay) await playEpisode(selectedGroup, first);
+      if (shouldAutoplay) await playEpisode(state.selectedStream, first);
     } catch (error) {
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       state.episodeStatus = 'error';

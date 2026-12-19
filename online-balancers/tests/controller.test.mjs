@@ -60,6 +60,8 @@ test('late search response cannot overwrite a newer route', async () => {
   });
 
   controller.applyRoute({ query: { q: 'First' } });
+  await Promise.resolve();
+  assert.equal(call, 1);
   controller.applyRoute({ query: { q: 'Second' } });
   second.resolve({ items: [{ id: 'second' }], errors: {} });
   await second.promise;
@@ -233,26 +235,18 @@ test('a single playable item autoplays without presenting a fake episode selecto
   assert.equal(playCalls()[0][1].episode, null);
 });
 
-test('opening a streamed uncast card resolves that selected group before loading episodes', async () => {
+test('opening a streamed card uses the already identified group without another lookup', async () => {
   const rawGroup = {
     id: 'group:tv:2021:mugen',
     title: 'Kimetsu no Yaiba: Mugen Ressha Hen',
     mediaType: 'tv',
     variants: [{ id: 'kinopub:76093', providerId: 'kinopub', sourceId: '76093' }],
   };
-  const resolvedGroup = {
-    ...rawGroup,
-    entryId: 'mugen-tv',
-    armKind: 'season',
-  };
+  rawGroup.mediaId = 'mugen-tv';
   let receivedGroup = null;
   const { controller, state } = createController({
     searchService: {
       search: async () => ({ items: [], errors: {} }),
-      castGroup: async (group) => {
-        assert.equal(group, rawGroup);
-        return resolvedGroup;
-      },
     },
     episodeService: {
       fetchGroupedEpisodes: async (group) => {
@@ -265,6 +259,6 @@ test('opening a streamed uncast card resolves that selected group before loading
 
   await controller.actions.openSource(rawGroup);
 
-  assert.equal(receivedGroup, resolvedGroup);
-  assert.equal(state.selectedStream, resolvedGroup);
+  assert.equal(receivedGroup, rawGroup);
+  assert.equal(state.selectedStream, rawGroup);
 });

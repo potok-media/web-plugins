@@ -1,0 +1,78 @@
+import { resolveEntryHint } from './entryHint.js';
+
+export function positiveId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+export function mediaSearch(query) {
+  const parts = query.media?.parts || [];
+  const part = parts.find(p => p.id === query.media.mediaId);
+  if (!part) return query;
+  const names = parts.flatMap(p => [p.title, p.info?.originalTitle, p.info?.anime?.romaji,
+    p.info?.anime?.english, ...(p.info?.anime?.synonyms || [])]);
+  return { ...query, title: part.title || query.title,
+    originalTitle: part.info?.originalTitle || query.originalTitle,
+    englishTitle: part.info?.anime?.english || query.englishTitle,
+    searchAliases: [...new Set([query.title, ...(query.searchAliases || []), ...names].filter(Boolean))] };
+}
+
+export function mediaLayout(media) {
+  if (!media?.parts?.length) return null;
+  return {work:{id:media.titleId}, groups:media.parts.map(part => ({
+    id:part.id, mediaType:part.mediaType, title:part.title, titles:{original:part.info?.originalTitle,en:part.info?.anime?.english},
+    tmdbShow:part.externalIds?.tmdb, tmdbSeason:part.tmdbSeason?.number,
+    episodes:part.videos || [],
+  }))};
+}
+
+export function bindFiles(files, context, layout, releaseTitle, fileMap, overrides) {
+  const pinned = new Map(overrides.map(binding => [String(binding.fileId), binding]));
+  const byCoordinate = new Map();
+  const byId = new Map();
+  const hint = resolveEntryHint(releaseTitle, layout, context.tmdbId);
+  for (const group of layout?.groups || []) {
+    for (const video of group.episodes) {
+      const placement = {group,video};
+      byId.set(JSON.stringify([group.id,video.id]),placement);
+      function add(s,e) {
+        if (!Number.isInteger(s) || !Number.isFinite(e)) return;
+        const key = `${s}:${e}`;
+        if (!byCoordinate.has(key)) byCoordinate.set(key,placement);
+        else if (byCoordinate.get(key) !== placement) byCoordinate.set(key,null);
+      }
+      if (group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId)) {
+        add(video.tmdbSeason,video.tmdbEpisode);
+      }
+      if (hint === group.id || layout.groups.length === 1) add(video.season,video.episode);
+    }
+  }
+  const only = layout?.groups.length === 1 ? layout.groups[0] : null;
+  const movie = context.type === 'movie' && files.length === 1 && only?.mediaType === 'movie'
+    && only.episodes.length === 1 ? {group:only, video:only.episodes[0]} : null;
+  return files.map(file => {
+    const saved = fileMap[file.id];
+    const pin = pinned.get(file.id);
+    const key = `${file.season}:${file.episode}`;
+    const placement = pin ? byId.get(JSON.stringify([pin.entryId,pin.episodeId]))
+      : saved?.armTarget || file.rawEvidence?.episodeEnd != null ? null : movie ?? byCoordinate.get(key);
+    if (!placement) return {...file,episodeId:null,
+      resolutionState:saved?.armTarget || byCoordinate.get(key) === null ? 'ambiguous' : 'unresolved'};
+    const {group,video} = placement;
+    const tmdb = group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId)
+      && Number.isInteger(video.tmdbSeason) && Number.isInteger(video.tmdbEpisode);
+    const status = video.isRecap ? 'recap' : video.isMixedFiller ? 'mixed' : video.isFiller ? 'filler' : null;
+    return {...file, mediaId:group.id, videoId:video.id,
+      season:tmdb ? video.tmdbSeason : file.season, episode:tmdb ? video.tmdbEpisode : file.episode,
+      title:video.title || file.title, overview:video.overview, stillPath:video.thumbnail,
+      airDate:video.released?.slice(0,10), displayOrdinal:String(video.episode ?? ''),
+      groupTitle:group.title,groupKind:video.season === 0 ? 'specials' : 'season',
+      episodeKind:video.episodeKind,segments:video.segments,
+      isFiller:video.isFiller,isMixedFiller:video.isMixedFiller,isRecap:video.isRecap,
+      fillerSources:video.fillerSources,fillerConflict:video.fillerConflict,
+      filler:status ? {status, confidence:null, disputed:video.fillerConflict === true} : null,
+      resolutionState:'resolved',bindingMethod:pin?.method || 'catalog-coordinate',
+      ...(pin && {episodeId:pin.episodeId,entryId:pin.entryId,targets:pin.targets}),
+    };
+  });
+}

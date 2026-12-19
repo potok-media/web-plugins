@@ -9,7 +9,6 @@ export const ORDER_VALUES = ['popularity', 'ranked', 'aired_on'];
 export const STATUS_VALUES = ['anons', 'ongoing', 'released'];
 export const KIND_VALUES = ['tv', 'movie', 'ova', 'ona', 'special'];
 
-export const RESOLVE_HUD_MS = 3000;
 
 export const SHELF_TTL = 1 * 24 * 60 * 60 * 1000;
 export const GENRES_TTL = 7 * 24 * 60 * 60 * 1000;

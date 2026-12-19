@@ -6,7 +6,11 @@
   "permissions": [
     "http-proxy",
     "storage",
-    "ui-notifications"
+    "ui-notifications",
+    "navigation",
+    "slots",
+    "timers",
+    "i18n"
   ],
   "slots": [
     {

@@ -9,7 +9,13 @@
     "custom-css",
     "storage",
     "clipboard",
-    "external-url"
+    "external-url",
+    "playback",
+    "navigation",
+    "i18n",
+    "slots",
+    "streams",
+    "timers"
   ],
   "slots": [
     {

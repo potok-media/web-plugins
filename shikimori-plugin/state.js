@@ -14,7 +14,4 @@ export const state = PotokSDK.createState({
   loadingMore: false,
   hasMore: true,
   genres: [],
-  pickerOpen: false,
-  pickerItems: [],
-  pickerShikiId: null,
 });

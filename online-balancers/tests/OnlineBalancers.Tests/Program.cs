@@ -50,6 +50,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Playback batch fan-out respects its concurrency bound", PlaybackBatchConcurrencyContract),
     ("Playback cache keeps account credentials isolated", PlaybackAccountCacheIsolationContract),
     ("Provider search caches each provider result for one hour", ProviderSearchCacheContract),
+    ("Playback routes each player and quality independently", PlaybackDeliveryContract),
     ("Stream relay forwards provider headers and rewrites every HLS resource", StreamRelayContract),
     ("Proxy config keeps a page session sticky and distributes sessions across the pool", ProxyRoutingContract),
     ("Playback resolution and stream tickets keep the selected session proxy", ProxyPlaybackContract),
@@ -316,7 +317,11 @@ static async Task AnimeGoCurrentContract()
         "https://plugin.test",
         default);
     Equal(3, response.Players!.Count);
+    Equal(true, response.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal));
+    var direct = response.Players.Single(player => player.Id == "kodik");
+    Equal("https://cdn.test/current-1080.m3u8", direct.Voices[0].Qualities[0].StreamUrl);
     Equal(true, response.Players
+        .Where(player => player.Id != "kodik")
         .SelectMany(player => player.Voices)
         .SelectMany(voice => voice.Qualities)
         .All(quality => quality.StreamUrl.StartsWith(
@@ -860,7 +865,7 @@ static async Task AnimevostContract()
     Equal("2|https://animevost.org/123-test-2-season.html", source.SourceId);
     Equal("Тайтл 2nd Season", source.Title);
     Equal(2020, source.Year);
-    Equal("https://animevost.org/uploads/posts/1.jpg", source.Poster);
+    Equal("https://animevost.one/uploads/posts/1.jpg", source.Poster);
 
     var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
     Equal(2, episodes.Episodes.Count);
@@ -1492,6 +1497,61 @@ static ServiceProvider CacheServices()
     services.AddMemoryCache();
     services.AddHybridCache();
     return services.BuildServiceProvider();
+}
+
+static async Task PlaybackDeliveryContract()
+{
+    const string origin = "https://plugin.test";
+    const string direct = "https://cloud2.solodcdn.com/one.m3u8?sig=a%2Bb";
+    const string other = "https://cdn.test/two.m3u8";
+    var query = new MediaQuery("tv", "Anime", null, null, 2023, 42, null);
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var tickets = new StreamTicketService(cache);
+    var referer = new Dictionary<string, string> { ["Referer"] = "https://animego.me/" };
+    var secret = new Dictionary<string, string> { ["Cookie"] = "private" };
+    var mixed = new ResolvedPlayback(direct, Headers: referer, Player: "kodik",
+        Variants: [new(direct)], Players: [
+            new("aniboom", "AniBoom", [new("a", "A", [new(other)])]),
+            new("kodik", "Kodik", [new("b", "B", [new(direct)], referer), new("c", "C", [new(other)], secret)]),
+            new("cvh", "CVH", [new("d", "D", [new(other)])]),
+        ]);
+    var service = new PlaybackService(new ProviderRegistry([
+        new PlaybackStubProvider("animego", mixed),
+        new PlaybackStubProvider("kodik", new(direct, Headers: referer)),
+        new PlaybackStubProvider("aniliberty", new(other)),
+        new PlaybackStubProvider("rutubemovie", new("https://bl.rutube.ru/master.m3u8", Headers: referer)),
+    ]), tickets);
+    Task<PlaybackResponse> Load(string id) => service.ResolveAsync(
+        new PlaybackRequest(id, "source", query, 1, 1, null, null), origin, default);
+    var result = await Load("animego");
+    Equal(direct, result.StreamUrl);
+    Equal(direct, Single(result.Variants!).Url);
+    var players = result.Players!;
+    Equal(direct, players[1].Voices[0].Qualities[0].StreamUrl);
+    foreach (var voice in new[] { players[0].Voices[0], players[1].Voices[1], players[2].Voices[0] })
+        Equal(true, voice.Qualities[0].StreamUrl.StartsWith(origin + "/stream/"));
+    Equal(direct, (await Load("kodik")).StreamUrl);
+    Equal(other, (await Load("aniliberty")).StreamUrl);
+
+    var master = await Load("rutubemovie");
+    Equal(true, master.StreamUrl.StartsWith(origin + "/stream/"));
+    var http = FakeHttp.Create(_ => """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=200000
+        https://river.rtbcdn.ru/video.m3u8?sig=a%2Bb
+        #EXT-X-STREAM-INF:BANDWIDTH=400000
+        https://other.test/video.m3u8
+        """);
+    var context = new DefaultHttpContext();
+    context.Request.Scheme = "https";
+    context.Request.Host = new HostString("plugin.test");
+    context.Response.Body = new MemoryStream();
+    await new StreamRelayService(new StubHttpClientFactory(http), tickets)
+        .RelayAsync(new Uri(master.StreamUrl).Segments[^1], context.Request, context.Response, default);
+    context.Response.Body.Position = 0;
+    var playlist = await new StreamReader(context.Response.Body).ReadToEndAsync();
+    Equal(true, playlist.Contains("https://river.rtbcdn.ru/video.m3u8?sig=a%2Bb"));
+    Equal(false, playlist.Contains("other.test"));
 }
 
 static async Task StreamRelayContract()
@@ -2169,9 +2229,9 @@ file sealed class CancellableProvider : IOnlineProvider
         throw new NotSupportedException();
 }
 
-file sealed class PlaybackStubProvider : IOnlineProvider
+file sealed class PlaybackStubProvider(string id = "playback", ResolvedPlayback? playback = null) : IOnlineProvider
 {
-    public string Id => "playback";
+    public string Id => id;
     public string Name => "Playback";
     public int ResolveCalls { get; private set; }
 
@@ -2186,6 +2246,7 @@ file sealed class PlaybackStubProvider : IOnlineProvider
     public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
     {
         ResolveCalls++;
+        if (playback is not null) return Task.FromResult(playback);
         var dubQualities = new PlaybackVariant[]
         {
             new("https://cdn.test/master-1080.m3u8", "1080p"),

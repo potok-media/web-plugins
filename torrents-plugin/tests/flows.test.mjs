@@ -8,7 +8,13 @@ import { search } from '../data/search.js';
 
 const hash = 'a'.repeat(40);
 const stream = { hash, title: 'Show Season 1' };
-const context = { type: 'tv', tmdbId: 42, workId: 'work' };
+const context = { type: 'tv', tmdbId: 42, workId: 'work', media:{
+  titleId:'work',mediaId:'group',type:'series',parts:[{
+    id:'group',title:'Show',externalIds:{tmdb:'42'},videos:[
+      {id:'ep',season:0,episode:24.5,title:'Canonical special',isFiller:true,tmdbSeason:0,tmdbEpisode:7}
+    ]
+  }]
+}};
 const armTarget = { workId: 'work', entryId: 'group', episodeId: 'ep' };
 const canonicalFile = { id: '1', path: 'Show/Show - 24.5.mkv', title: 'Show - 24.5.mkv', sizeBytes: 1000 };
 const extraFile1 = { id: '2', path: 'Show/Show - 24.6.mkv', title: 'Show - 24.6.mkv', sizeBytes: 1000 };
@@ -44,14 +50,10 @@ function mockEpisodeTransport({
   subtitleFiles = [],
 } = {}) {
   const calls = [];
-  PotokSDK.http.get = async (url) => {
-    calls.push({ method: 'get', url });
-    if (url.includes('/overrides/')) return response({ seasonMap: { _: { season: 2, offset: -12 } }, fileMap: saved });
-    if (url.includes('/layout?')) return response(layout(layoutWork));
-    throw new Error(`Unexpected metadata call ${url}`);
-  };
-  PotokSDK.http.post = async (url, body) => {
-    calls.push({ method: 'post', url, body });
+  PotokSDK.http.request = async ({ url, method, body }) => {
+    calls.push({ method: method.toLowerCase(), url, body });
+    if (method === 'GET' && url.includes('/overrides/')) return response({ seasonMap: { _: { season: 2, offset: -12 } }, fileMap: saved });
+    if (method === 'GET' && url.includes('/layout?')) return response(layout(layoutWork));
     if (url === 'https://torrent.test/api/torrents') {
       return response({ hash, items: files, audioFiles, subtitleFiles });
     }
@@ -61,10 +63,45 @@ function mockEpisodeTransport({
       if (unavailable) throw new Error('ARM unavailable');
       return response(resolve(body.releaseId));
     }
-    throw new Error(`Unexpected POST ${url}`);
+    throw new Error(`Unexpected ${method} ${url}`);
   };
   return calls;
 }
+
+test('SDK snapshot maps exact coordinates without ARM or per-season requests', async () => {
+  const calls = mockEpisodeTransport({files:[{id:'7',path:'Bleach.S02E41.mkv',title:'Bleach.S02E41.mkv'}]});
+  const segments = [{type:'intro', startMs:1000, endMs:91000}];
+  const media = {titleId:'mal:269',mediaId:'mal:60636',parts:[
+    {id:'mal:269',videos:[]},
+    {id:'mal:60636',title:'The Calamity',externalIds:{tmdb:'42'},videos:[
+      {id:'opaque:first',season:1,episode:1,tmdbSeason:2,tmdbEpisode:41,title:'First',isFiller:true,segments,
+        episodeKind:'filler',fillerConflict:true,fillerSources:['anifillerpedia','mal']}
+    ]}
+  ]};
+  const {episodes:[file]} = await getEpisodes(stream,{type:'tv',tmdbId:42,media});
+  assert.equal(file.id,'7');
+  assert.equal(file.videoId,'opaque:first');
+  assert.equal(file.mediaId,'mal:60636');
+  assert.equal(file.filler.status,'filler');
+  assert.equal(file.filler.disputed,true);
+  const playback=await getPlaybackInfo({stream,episode:file,context:{type:'tv',title:'Bleach'}});
+  assert.equal(playback.fillerConflict,true);
+  assert.equal(playback.isFiller,true);
+  assert.deepEqual(playback.fillerSources,['anifillerpedia','mal']);
+  assert.deepEqual(file.segments,segments);
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(call=>!call.url.includes('/api/arm/')));
+});
+
+test('a single movie file inherits the sole catalog video without TMDB', async () => {
+  mockEpisodeTransport({files:[{id:'17',path:'Movie.mkv',title:'Movie.mkv'}]});
+  const media = {titleId:'mal:movie',mediaId:'mal:movie',type:'movie',parts:[
+    {id:'mal:movie',mediaType:'movie',videos:[{id:'opaque-movie',season:null,episode:null}]}
+  ]};
+  const result = await getEpisodes(stream,{type:'movie',tmdbId:0,media});
+  assert.equal(result.episodes[0].videoId,'opaque-movie');
+  assert.equal(result.episodes[0].id,'17');
+});
 
 test('single-file releases preserve the real TorrentGo file id and external tracks', async () => {
   const file = { id: '7', path: 'Movie/Movie.mkv', title: 'Movie.mkv', sizeBytes: 1000 };
@@ -99,20 +136,14 @@ test('zero playable files is an explicit empty inspection result', async () => {
   assert.equal(result.emptyMessage, 'potok-torrents:errors.noMediaFiles');
 });
 
-test('save canonical scoped anchor, reload manifest and clear preserve the chosen placement', async () => {
+test('save scoped anchor, bind against SDK data and clear without a layout request', async () => {
   const saved = {};
   const calls = mockEpisodeTransport({ saved });
   await saveEpisodeBinding(stream, context, { fileId: '1', mode: 'anchor', armTarget, scopeFileIds: ['1'] });
   assert.deepEqual(saved['1'], { season: null, episode: null, mode: 'anchor', armTarget, scopeFileIds: ['1'] });
   const result = await getEpisodes(stream, context);
-  const manifest = calls.find((call) => call.url === '/api/arm/v1/releases/resolve').body;
-  assert.ok(!Object.hasOwn(manifest, 'orderingId'));
-  // Overrides are the SearchEngine's contract: the manifest stays structure-only, the
-  // Gateway never sees them; the plugin applies them over its own layout.
-  assert.ok(!Object.hasOwn(manifest, 'fileOverrides'));
-  assert.ok(!Object.hasOwn(manifest, 'sectionOverrides'));
-  assert.equal(manifest.files[0].path, canonicalFile.path);
-  assert.equal(manifest.files[0].rawEvidence, undefined);
+  assert.ok(calls.every(call => !call.url.includes('/api/arm/')));
+  assert.equal(result.episodes[0].videoId, 'ep');
   assert.equal(result.episodes[0].episodeId, 'ep');
   assert.equal(result.episodes[0].entryId, 'group');
   assert.equal(result.episodes[0].rawEpisode, 24.5);
@@ -122,7 +153,7 @@ test('save canonical scoped anchor, reload manifest and clear preserve the chose
   assert.equal(result.episodes[0].displayOrdinal, '24.5');
   assert.equal(result.episodes[0].groupKind, 'specials');
   assert.equal(result.episodes[0].filler.status, 'filler');
-  assert.ok(calls.some((call) => call.url.includes('/layout?') && call.url.includes('locale=ru')));
+  assert.ok(!calls.some((call) => call.url.includes('/layout?')));
   assert.ok(calls.every((call) => !call.url.includes('/api/media/') || call.url.includes('/api/media/tmdb/tv/')));
   await clearFileOverride(stream, context, '1');
   assert.deepEqual(saved, {});
@@ -144,20 +175,22 @@ test('a resolve outage does not cost the saved canonical target when the layout 
   assert.equal(result.episodes[0].episode, 7);
 });
 
-test('response for another work or release never leaks canonical identity', async () => {
-  for (const resolve of [() => resolution('other'), () => resolution(hash, 'other-work')]) {
-    mockEpisodeTransport({ resolve });
-    const result = await getEpisodes(stream, context);
-    assert.equal(result.episodes[0].episodeId, null);
-  }
+test('absent catalog data keeps files playable without an invented identity', async () => {
+  const calls = mockEpisodeTransport();
+  const result = await getEpisodes(stream, {type:'tv',tmdbId:42});
+  assert.equal(result.episodes[0].episodeId, null);
+  assert.equal(result.episodes[0].videoId, undefined);
+  assert.equal(calls.length, 2);
 });
 
-test('layout from a changed context cannot overwrite a correctly bound file title', async () => {
-  mockEpisodeTransport({ layoutWork: 'other-work' });
+test('a foreign saved target stays stored and cannot overwrite a file title', async () => {
+  const saved = {1:{mode:'pin',armTarget:{...armTarget, workId:'other-work'}}};
+  mockEpisodeTransport({ saved });
   const result = await getEpisodes(stream, context);
   assert.equal(result.episodes[0].title, '24.5.mkv');
-  assert.equal(result.episodes[0].episodeId, 'ep');
-  assert.equal(result.episodes[0].season, undefined);
+  assert.equal(result.episodes[0].videoId, undefined);
+  assert.equal(result.episodes[0].resolutionState, 'ambiguous');
+  assert.deepEqual(result.fileMap,saved);
 });
 
 test('manual mapping rejects wrong work, scope or a target without entryId before writing', async () => {
@@ -169,14 +202,14 @@ test('manual mapping rejects wrong work, scope or a target without entryId befor
 });
 
 test('search forwards host catalogue titles without an ARM metadata request or numeric season restriction', async () => {
-  PotokSDK.http.get = async (url) => { throw new Error(`Unexpected metadata request ${url}`); };
+  PotokSDK.http.request = async ({ url }) => { throw new Error(`Unexpected metadata request ${url}`); };
   const posted = [];
-  PotokSDK.http.streamPost = async (_url, body, _headers, _timeout, progress) => {
+  PotokSDK.http.stream = async ({ body }, onChunk) => {
     posted.push(body);
-    progress({ type: 'batch', results: [{ id: hash, title: 'Completely Different Alias S07E01' }] });
+    onChunk(`${JSON.stringify({ type: 'batch', results: [{ id: hash, title: 'Completely Different Alias S07E01' }] })}\n`);
     return response(null);
   };
-  const result = await search({ ...context, title: 'Canonical Show',
+  const result = await search({ ...context, media:undefined, title: 'Canonical Show',
     searchAliases: ['Completely Different Alias'], year: 2023, season: 2 });
   assert.equal(posted[0].title, 'Canonical Show');
   assert.deepEqual(posted[0].aliases, ['Canonical Show', 'Completely Different Alias']);
@@ -188,9 +221,9 @@ test('search forwards host catalogue titles without an ARM metadata request or n
 });
 
 test('concurrent searches retain the metadata supplied for each work', async () => {
-  PotokSDK.http.get = async () => { throw new Error('Search must use the supplied metadata'); };
+  PotokSDK.http.request = async () => { throw new Error('Search must use the supplied metadata'); };
   const posted = [];
-  PotokSDK.http.streamPost = async (_url, body) => { posted.push(body); return response(null); };
+  PotokSDK.http.stream = async ({ body }) => { posted.push(body); return response(null); };
   await Promise.all([
     search({ title: 'first title', searchAliases: ['first alias'], type: 'tv', workId: 'first' }),
     search({ title: 'second title', searchAliases: ['second alias'], type: 'tv', workId: 'second' }),
@@ -201,9 +234,9 @@ test('concurrent searches retain the metadata supplied for each work', async () 
   ]);
 });
 
-test('older SDK without streaming HTTP still performs the buffered search', async () => {
-  delete PotokSDK.http.streamPost;
-  PotokSDK.http.post = async (url) => {
+test('unsupported streaming endpoint falls back to buffered search', async () => {
+  PotokSDK.http.stream = async () => response(null, 404);
+  PotokSDK.http.request = async ({ url }) => {
     assert.equal(url, 'https://search.test/api/v1/torrents/search');
     return response({ results: [{ id: hash, title: 'Show S01' }] });
   };

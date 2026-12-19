@@ -206,7 +206,26 @@ test('a multi-voice response is resolved once and exposes local voice and qualit
 
   assert.equal(playbackCalls, 1);
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/dub-b-1080.m3u8');
-  assert.equal(currentItem(payload).audios, undefined);
+  assert.deepEqual(currentItem(payload).audios, [{
+    id: 'dub-a',
+    name: 'Dub A',
+    voice: 'Dub A',
+    url: 'https://cdn.test/dub-a-720.m3u8',
+    quality: '720p',
+    variants: [
+      { url: 'https://cdn.test/dub-a-720.m3u8', quality: '720p' },
+    ],
+  }, {
+    id: 'dub-b',
+    name: 'Dub B',
+    voice: 'Dub B',
+    url: 'https://cdn.test/dub-b-1080.m3u8',
+    quality: '1080p',
+    variants: [
+      { url: 'https://cdn.test/dub-b-1080.m3u8', quality: '1080p' },
+      { url: 'https://cdn.test/dub-b-720.m3u8', quality: '720p' },
+    ],
+  }]);
   assert.deepEqual(currentItem(payload).variants, [
     { url: 'https://cdn.test/dub-b-1080.m3u8', quality: '1080p' },
     { url: 'https://cdn.test/dub-b-720.m3u8', quality: '720p' },
@@ -223,21 +242,10 @@ test('a multi-voice response is resolved once and exposes local voice and qualit
     quality: '1080p',
   });
   assert.equal(switches.length, 0);
-  const voiceSetting = currentItem(payload).settings.find(setting => setting.id === 'online-voice');
-  assert.equal(voiceSetting.selectedId, 'dub-b');
-  voiceSetting.onChange('dub-a', {
-    playlistIndex: 0,
-    episodeId: '1:1',
-    positionSec: 42.5,
-    quality: '1080p',
-  });
-  assert.equal(switches[0].streamUrl, 'https://cdn.test/dub-a-720.m3u8');
-  assert.equal(switches[0].startAt, 42.5);
-  assert.equal(playbackCalls, 1);
-  assert.equal(switches[0].settings.find(setting => setting.id === 'online-voice').selectedId, 'dub-a');
-  assert.deepEqual(switches[0].variants, [
-    { url: 'https://cdn.test/dub-a-720.m3u8', quality: '720p' },
-  ]);
+  assert.equal(
+    currentItem(payload).settings.some(setting => setting.id === 'online-voice'),
+    false,
+  );
 });
 
 test('a host-forwarded episode without audio ids keeps its voice via name matching', async () => {
@@ -782,13 +790,19 @@ test('cross-provider player trees merge into one local source control', async ()
   const callsBeforeSwitch = calls.length;
   sourceSetting.onChange('kodik', {
     playlistIndex: first.playlistIndex,
-    episodeId: '1:1',
+    episodeId: null,
     positionSec: 75,
     quality: '1080p',
   });
   assert.equal(calls.length, callsBeforeSwitch);
   assert.equal(switches[0].streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
   assert.equal(switches[0].startAt, 75);
+  assert.equal(switches[0].episodeId, currentItem(first).id);
+  switches[0].settings[0].onChange('aniliberty', {
+    playlistIndex: first.playlistIndex, episodeId: null, positionSec: 301, quality: '720p',
+  });
+  assert.equal(switches[1].episodeId, currentItem(first).id);
+  assert.equal(switches[1].startAt, 301);
 });
 
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {

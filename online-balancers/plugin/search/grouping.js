@@ -1,5 +1,9 @@
+import { sourceRegistry } from '../sources/registry.js';
+
 export function normalizeGroupTitle(value) {
-  const parts = String(value || '').normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu);
+  const parts = String(value || '').normalize('NFKC').toLocaleLowerCase()
+    .replace(/\s*\[\d+\s*[-–]\s*\d+\s+\p{L}+\]\s*$/u, '')
+    .match(/[\p{L}\p{N}]+/gu);
   return parts ? parts.join(' ') : '';
 }
 
@@ -21,19 +25,55 @@ export function variantVoice(stream, fallback = '') {
   return fallback || stream?.voice || '';
 }
 
-function resolvedMediaType(item) {
-  if (!item.entryId) return item.mediaType || 'tv';
-  return item.armKind === 'movie' ? 'movie' : 'tv';
+const animeSource = item => sourceRegistry.get(item.providerId)?.category === 'anime';
+
+// Standalone search has no catalog snapshot. Require a dedicated anime provider
+// to list both the base title and a separately numbered sequel.
+function numberedRelease(group, groups) {
+  const matches = new Map();
+  for (const item of group.variants.filter(animeSource)) {
+    for (const alias of titleAliases(item)) {
+      const match = alias.match(/^(.+?) (?:season )?([1-9]\d?)(?:nd season|rd season|th season|st season)?$/);
+      if (!match || Number(match[2]) < 2) continue;
+      for (const root of groups) {
+        if (root === group || root.mediaType !== 'tv' || root.mediaId || !root.aliases.has(match[1])) continue;
+        if (root.variants.some(v => v.providerId === item.providerId && titleAliases(v).includes(match[1]))) {
+          matches.set(`${root.id}:${match[2]}`, {root, number:Number(match[2])});
+        }
+      }
+    }
+  }
+  return matches.size === 1 ? matches.values().next().value : null;
 }
 
-export function groupSources(items) {
+function scopeAnimeSeasons(groups, media) {
+  const root = groups.find(g => g.mediaId && g.mediaId === media?.titleId);
+  for (const group of groups) {
+    if (group.mediaType !== 'tv') continue;
+    const part = group.mediaId && media?.parts?.find(p => p.id === group.mediaId);
+    const release = group.mediaId
+      ? part?.providerSeason > 1 && part.id.startsWith('mal:') && {root, number:part.providerSeason}
+      : numberedRelease(group, groups);
+    if (!release) continue;
+    group.releaseSeason = release.number;
+    const base = release.root;
+    if (!base) continue;
+    base.releaseSeason = 1;
+    // These are candidates only. Never advertise them before seeing their episodes.
+    group.sharedCandidates = base.variants.filter(v => !animeSource(v)
+      && !group.variants.some(other => other.providerId === v.providerId));
+  }
+}
+
+export function groupSources(items, media) {
   const groups = [];
   for (const item of items) {
     const aliases = titleAliases(item);
-    const mediaType = resolvedMediaType(item);
-    let group = item.entryId
-      ? groups.find(candidate => candidate.entryId === item.entryId)
+    const mediaType = item.mediaType || 'tv';
+    let group = item.mediaId
+      ? groups.find(candidate => candidate.mediaId === item.mediaId)
       : groups.find(candidate => {
+        if (candidate.mediaId) return false;
         const sameType = candidate.mediaType === mediaType;
         const compatibleYear = !candidate.year || !item.year
           || candidate.year === item.year
@@ -44,18 +84,15 @@ export function groupSources(items) {
     if (!group) {
       const identity = `${mediaType}:${item.year || 'unknown'}:${aliases[0] || item.id}`;
       group = {
-        id: item.entryId ? `arm:${item.entryId}` : `group:${identity}`,
-        title: item.armTitle || item.title,
-        originalTitle: item.armOriginalTitle || item.originalTitle,
+        id: item.mediaId ? `media:${item.mediaId}` : `group:${identity}`,
+        title: item.partTitle || item.title,
+        originalTitle: item.partOriginalTitle || item.originalTitle,
         year: item.year,
         poster: item.poster,
         mediaType,
-        workId: item.workId || null,
-        entryId: item.entryId || null,
-        armKind: item.armKind || null,
-        armNumber: item.armNumber ?? null,
-        armSortPosition: item.armSortPosition ?? null,
-        armTmdb: item.armTmdb || null,
+        mediaId: item.mediaId,
+        titleId: item.titleId,
+        partIndex: item.partIndex,
         aliases: new Set(aliases),
         variants: [],
       };
@@ -69,6 +106,7 @@ export function groupSources(items) {
     group.variants.push(item);
   }
 
+  scopeAnimeSeasons(groups, media);
   return groups.map(group => {
     const providers = [...new Set(group.variants.map(item => item.provider).filter(Boolean))];
     const qualities = [...new Set(group.variants.map(item => item.quality).filter(Boolean))]
@@ -76,16 +114,7 @@ export function groupSources(items) {
     const voices = [...new Set(group.variants.map(item => variantVoice(item)).filter(Boolean))]
       .sort((left, right) => String(left).localeCompare(String(right)));
     return { ...group, providers, qualities, voices };
-  }).sort((left, right) => {
-    const leftArm = left.entryId != null;
-    const rightArm = right.entryId != null;
-    if (leftArm && rightArm) {
-      return (left.armSortPosition ?? Number.MAX_SAFE_INTEGER)
-        - (right.armSortPosition ?? Number.MAX_SAFE_INTEGER);
-    }
-    if (leftArm !== rightArm) return leftArm ? -1 : 1;
-    return 0;
-  });
+  }).sort((left, right) => (left.partIndex ?? Infinity) - (right.partIndex ?? Infinity));
 }
 
 export function visibleGroups(groups, filters) {

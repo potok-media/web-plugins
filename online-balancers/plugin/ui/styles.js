@@ -247,6 +247,18 @@ export function installStyles() {
         flex-wrap: nowrap !important;
       }
 
+      .online-page .online-search-summary-stack {
+        min-width: 0;
+        flex: 1 1 auto;
+        align-items: flex-start !important;
+      }
+
+      .online-page .online-search-wait-message {
+        color: var(--text-secondary);
+        font-size: 0.75rem;
+        font-variant-numeric: tabular-nums;
+      }
+
       .online-page .online-search-spinner {
         display: inline-block;
         width: 0.875rem;

@@ -7,6 +7,7 @@ export function createPageState() {
     items: [],
     errors: {},
     error: '',
+    searchWaitRemainingSeconds: null,
     // Per-provider search status: 'loading' | 'ok' | 'empty' | 'error' | 'locked'.
     // Drives the result-card chips (shimmer while pending, retry on soft errors, the
     // accounts modal for locked account providers).

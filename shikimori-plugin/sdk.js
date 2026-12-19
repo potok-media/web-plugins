@@ -1,7 +1,7 @@
 import { PotokSDK } from 'potok-sdk';
 
 export const {
-  VStack, HStack, Spacer, ContentRow, TopTenRow, PosterGrid,
+  VStack, HStack, Spacer, MediaRow, TopTenRow, PosterGrid,
   Scroller, SearchBar, Select, Skeleton, EmptyState,
   SidebarGroup, Button, Card, Text, Heading, Modal,
 } = PotokSDK.ui.components;

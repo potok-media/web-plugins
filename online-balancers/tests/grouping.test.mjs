@@ -19,7 +19,7 @@ test('search variants are grouped by normalized aliases, type and compatible yea
   assert.equal(visibleGroups(groups, { provider: 'kodik', quality: '720p', voice: 'Voice' }).length, 1);
 });
 
-test('ARM identity groups provider variants even when their raw titles and years disagree', () => {
+test('part identity groups provider variants even when their raw titles and years disagree', () => {
   const groups = groupSources([
     {
       id: 'aniliberty:alicization',
@@ -28,10 +28,8 @@ test('ARM identity groups provider variants even when their raw titles and years
       title: 'Sword Art Online: Alicization',
       year: 2018,
       mediaType: 'tv',
-      entryId: 'entry-alicization',
-      armTitle: 'Мастера Меча Онлайн: Алисизация',
-      armKind: 'sides',
-      armNumber: 2,
+      mediaId: 'entry-alicization',
+      partTitle: 'Мастера Меча Онлайн: Алисизация',
     },
     {
       id: 'kodik:alicization',
@@ -40,33 +38,29 @@ test('ARM identity groups provider variants even when their raw titles and years
       title: 'Sword Art Online 3',
       year: 2019,
       mediaType: 'tv',
-      entryId: 'entry-alicization',
-      armTitle: 'Мастера Меча Онлайн: Алисизация',
-      armKind: 'sides',
-      armNumber: 2,
+      mediaId: 'entry-alicization',
+      partTitle: 'Мастера Меча Онлайн: Алисизация',
     },
   ]);
 
   assert.equal(groups.length, 1);
-  assert.equal(groups[0].id, 'arm:entry-alicization');
+  assert.equal(groups[0].id, 'media:entry-alicization');
   assert.equal(groups[0].title, 'Мастера Меча Онлайн: Алисизация');
-  assert.equal(groups[0].entryId, 'entry-alicization');
+  assert.equal(groups[0].mediaId, 'entry-alicization');
   assert.equal(groups[0].variants.length, 2);
 });
 
-test('a resolved ARM movie has movie media type even when the provider labeled it as TV', () => {
+test('a resolved movie keeps its part identity and movie type', () => {
   const [group] = groupSources([{
     id: 'provider:mugen',
     providerId: 'provider',
     provider: 'Provider',
     title: 'Mugen Train',
-    mediaType: 'tv',
-    entryId: 'mugen-movie',
-    armTitle: 'Mugen Train Movie',
-    armKind: 'movie',
-    armNumber: 1,
+    mediaType: 'movie',
+    mediaId: 'mugen-movie',
+    partTitle: 'Mugen Train Movie',
   }]);
 
   assert.equal(group.mediaType, 'movie');
-  assert.equal(group.armKind, 'movie');
+  assert.equal(group.mediaId, 'mugen-movie');
 });

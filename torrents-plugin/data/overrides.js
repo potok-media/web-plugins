@@ -1,24 +1,22 @@
 import { PotokSDK } from 'potok-sdk';
-import { parseJson } from '../utils/http.js';
+import { post } from '../utils/http.js';
 import { streamHash } from '../utils/hash.js';
 import { resolveSearchEngineUrl } from '../utils/config.js';
 
 // TMDB seasons + episodes (used by the season-override editor to pick the correct mapping).
 export async function getSeasonsMetadata(stream, context) {
-  const detailRes = await PotokSDK.http.get(`/api/media/detail/${context.type === "tv" ? "tv" : "movie"}/${context.tmdbId}`);
-  const totalSeasons = (parseJson(detailRes) || {}).numberOfSeasons || 1;
-
-  // Start at 0 so specials (TMDB season/0) can be picked as an override target. Seasons with no episodes
-  // (404 → empty) are skipped by the picker UI, so a show without specials just won't render a season-0 group.
-  const promises = [];
-  for (let i = 0; i <= totalSeasons; i++) {
-    promises.push(
-      PotokSDK.http.get(`/api/media/tmdb/tv/${context.tmdbId}/season/${i}`)
-        .then(parseJson)
-        .catch(() => ({ seasonNumber: i, episodes: [] }))
-    );
+  const seasons = new Map();
+  for (const part of context.media?.parts || []) {
+    if (String(part.externalIds?.tmdb) !== String(context.tmdbId)) continue;
+    for (const video of part.videos || []) {
+      const {tmdbSeason: seasonNumber, tmdbEpisode: episodeNumber} = video;
+      if (!Number.isInteger(seasonNumber) || !Number.isInteger(episodeNumber)) continue;
+      if (!seasons.has(seasonNumber)) seasons.set(seasonNumber, {seasonNumber, episodes:[]});
+      seasons.get(seasonNumber).episodes.push({id:video.id, seasonNumber, episodeNumber,
+        name:video.title, overview:video.overview, stillPath:video.thumbnail, airDate:video.released?.slice(0,10)});
+    }
   }
-  return Promise.all(promises);
+  return [...seasons.values()].sort((a,b) => a.seasonNumber - b.seasonNumber);
 }
 
 // Upsert ONE source-season's mapping into the SearchEngine per-season override. sourceSeason may be null (the
@@ -29,7 +27,7 @@ export async function saveSeasonOverride(stream, context, sourceSeason, targetSe
     throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noSearchUrl"));
   }
   const hash = streamHash(stream);
-  const res = await PotokSDK.http.post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/season`, {
+  const res = await post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/season`, {
     sourceSeason: sourceSeason === undefined ? null : sourceSeason,
     targetSeason,
     offset
@@ -47,7 +45,7 @@ export async function clearSeasonOverride(stream, context, sourceSeason) {
   }
   const hash = streamHash(stream);
   const q = (sourceSeason === undefined || sourceSeason === null) ? "" : `?sourceSeason=${encodeURIComponent(sourceSeason)}`;
-  const res = await PotokSDK.http.post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/season/remove${q}`, {});
+  const res = await post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/season/remove${q}`, {});
   if (res.status !== 200) {
     throw new Error(`Reset override failed with status ${res.status}`);
   }
@@ -61,7 +59,7 @@ export async function saveFileOverride(stream, context, fileId, season, episode,
     throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noSearchUrl"));
   }
   const hash = streamHash(stream);
-  const res = await PotokSDK.http.post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/file`, {
+  const res = await post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/file`, {
     fileId: String(fileId),
     season,
     episode,
@@ -79,7 +77,7 @@ export async function clearFileOverride(stream, context, fileId) {
     throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noSearchUrl"));
   }
   const hash = streamHash(stream);
-  const res = await PotokSDK.http.post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/file/remove?fileId=${encodeURIComponent(fileId)}`, {});
+  const res = await post(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}/file/remove?fileId=${encodeURIComponent(fileId)}`, {});
   if (res.status !== 200) {
     throw new Error(`Reset file override failed with status ${res.status}`);
   }
@@ -99,7 +97,7 @@ export async function saveEpisodeBinding(stream, context, override) {
   if (scopeFileIds && !scopeFileIds.includes(String(override.fileId))) {
     throw new Error("The anchor file must belong to its selected scope");
   }
-  const response = await PotokSDK.http.post(`${searchEngineUrl}/api/v1/torrents/overrides/${streamHash(stream)}/file`, {
+  const response = await post(`${searchEngineUrl}/api/v1/torrents/overrides/${streamHash(stream)}/file`, {
     fileId: String(override.fileId),
     season: null,
     episode: null,

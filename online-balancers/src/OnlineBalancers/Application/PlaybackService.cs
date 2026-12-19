@@ -165,11 +165,30 @@ public sealed class PlaybackService
         string publicOrigin,
         ProxyEndpoint? proxy)
     {
-        var streamType = resolved.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "m3u8" : "mp4";
-        var streamUrl = _streamTickets.Issue(publicOrigin, resolved.Url, resolved.Headers, proxy);
+        var provider = providerId.ToLowerInvariant();
+        string Route(string url, string? player, IReadOnlyDictionary<string, string>? headers)
+        {
+            // Only streams verified in a browser can leave the pinned server route.
+            if (proxy is null && (headers is null || headers.Keys.All(key =>
+                    key.Equals("Referer", StringComparison.OrdinalIgnoreCase))))
+            {
+                var target = StreamTicketService.ValidateTarget(url);
+                if (target.Scheme == "https")
+                {
+                    if (provider is "aniliberty" or "kodik" || (provider == "animego" && player == "kodik"))
+                        return url;
+                    if (provider == "rutubemovie")
+                        return _streamTickets.Issue(publicOrigin, url, headers, directRutubeVariants: true);
+                }
+            }
+            return _streamTickets.Issue(publicOrigin, url, headers, proxy);
+        }
+
+        var streamType = StreamType(resolved.Url);
+        var streamUrl = Route(resolved.Url, resolved.Player, resolved.Headers);
         var variants = resolved.Variants?
             .Select(variant => new PlaybackVariant(
-                _streamTickets.Issue(publicOrigin, variant.Url, resolved.Headers, proxy),
+                Route(variant.Url, resolved.Player, resolved.Headers),
                 variant.Quality))
             .ToArray();
         var sourcePlayers = resolved.Players is { Count: > 0 }
@@ -185,7 +204,7 @@ public sealed class PlaybackService
                     voice.Qualities.Select((quality, index) => new PlaybackQuality(
                         quality.Quality ?? $"quality-{index + 1}",
                         quality.Quality,
-                        _streamTickets.Issue(publicOrigin, quality.Url, voice.Headers, proxy),
+                        Route(quality.Url, player.Id, voice.Headers),
                         StreamType(quality.Url)))
                     .ToArray()))
                 .ToArray()))
