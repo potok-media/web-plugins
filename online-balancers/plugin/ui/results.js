@@ -92,7 +92,7 @@ function providerLine(providers) {
   return `${providers.slice(0, 2).join(' · ')} · +${providers.length - 2}`;
 }
 
-function gridCard(group, { state, actions, registry }) {
+function gridCard(group, { state, actions, registry, tv }) {
   const aggregate = cardAggregates(group, registry);
   const metaParts = [
     aggregate.quality,
@@ -104,12 +104,19 @@ function gridCard(group, { state, actions, registry }) {
   const poster = group.poster
     ? Image(group.poster).style('online-grid-poster').rounded('var(--radius-m)').fit('cover')
     : Skeleton().height('15rem').rounded('var(--radius-m)');
+  if (tv && group.poster) poster.alt(group.title);
   const sourceBadge = aggregate.providers.length > 1
     ? t('card.sources', { count: aggregate.providers.length })
     : aggregate.providers[0] || '';
-  const providers = providerLine(aggregate.providers);
+  const providers = tv && aggregate.providers.length === 1 ? '' : providerLine(aggregate.providers);
 
-  return VStack()
+  const card = VStack();
+  const hit = Button('');
+  if (tv) {
+    card.id(`online-card:${group.id}`);
+    hit.id(`online-open:${group.id}`);
+  }
+  return card
     .spacing(8)
     .alignItems('flex-start')
     .style(`online-grid-card${state.selectedId === group.id ? ' online-result-selected' : ''}`)
@@ -131,14 +138,14 @@ function gridCard(group, { state, actions, registry }) {
       Text(metaParts || t('card.originalStream')).style('online-grid-meta'),
       // Full-card click target: the SDK only gives Buttons an onClick, so an invisible
       // overlay button covers the card.
-      Button('')
+      hit
         .variant('ghost')
         .style('online-grid-hit')
         .onClick(() => actions.openSource(group)),
     ].filter(Boolean));
 }
 
-export function resultList({ groups, state, actions, registry }) {
+export function resultList({ groups, state, actions, registry, tv = false }) {
   const visibleItems = visibleGroups(groups, {
     provider: state.activeProvider,
     quality: state.activeQuality,
@@ -151,7 +158,8 @@ export function resultList({ groups, state, actions, registry }) {
       .description(t('search.emptyHint'));
   }
 
-  const cards = visibleItems.map(group => gridCard(group, { state, actions, registry }));
+  const cards = visibleItems.map(group => gridCard(group, { state, actions, registry, tv }));
+  if (tv) return cards.length ? Grid().variant('poster').minWidth('9rem').children(cards) : null;
   const pendingSlots = state.status === 'loading'
     ? Math.max(0, INITIAL_LOADING_SLOTS - cards.length)
     : 0;

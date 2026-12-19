@@ -4,29 +4,27 @@ import { loadingGrid, resultList } from './results.js';
 import { accountsButton, accountsModal } from './accounts.js';
 import {
   Alert,
+  Button,
   Dropdown,
   EmptyState,
   HStack,
   Icon,
   InlinePlayer,
   Page,
+  PotokSDK,
   ProgressBar,
   Text,
   VStack,
   t,
 } from './sdk.js';
 
-function providerStatusSummary({ state, groups, registry }) {
+function providerStatus({ state, registry }) {
   const providers = registry.all.map(source => ({
     ...source,
     state: state.providerStatus[source.id] || { status: 'loading' },
     count: state.items.filter(item => item.providerId === source.id).length,
   }));
   const done = providers.filter(source => source.state.status !== 'loading').length;
-  const complete = state.status === 'ready';
-  const progress = providers.length ? done / providers.length : 0;
-  const locked = providers.filter(source => source.state.status === 'locked').length;
-  const errors = providers.filter(source => source.state.status === 'error').length;
   const detailItems = providers.map(source => {
     const status = source.state.status;
     const value = status === 'loading' ? '…'
@@ -35,6 +33,19 @@ function providerStatusSummary({ state, groups, registry }) {
           : String(source.count);
     return { id: source.id, label: `${source.name} · ${value}` };
   });
+  const details = Dropdown()
+    .label(t('search.details'))
+    .items(detailItems)
+    .style('online-source-details');
+  return { providers, done, details };
+}
+
+function providerStatusSummary({ state, groups, registry }) {
+  const { providers, done, details } = providerStatus({ state, registry });
+  const complete = state.status === 'ready';
+  const progress = providers.length ? done / providers.length : 0;
+  const locked = providers.filter(source => source.state.status === 'locked').length;
+  const errors = providers.filter(source => source.state.status === 'error').length;
   const children = [
     complete
       ? Icon('circle-check').style('online-search-complete-icon')
@@ -56,10 +67,7 @@ function providerStatusSummary({ state, groups, registry }) {
   if (errors > 0) {
     children.push(Text(t('search.errorsSummary', { count: errors })).style('online-search-stat online-search-stat-error'));
   }
-  children.push(Dropdown()
-    .label(t('search.details'))
-    .items(detailItems)
-    .style('online-source-details'));
+  children.push(details);
 
   const summary = HStack()
     .spacing(10)
@@ -78,8 +86,46 @@ function providerStatusSummary({ state, groups, registry }) {
     ]);
 }
 
-function pageContent({ state, actions, registry }) {
-  const groups = groupSources(state.items, state.context?.media);
+function searchError(state) {
+  return EmptyState()
+    .icon('triangle-alert')
+    .title(t('search.failed'))
+    .description(state.error || t('search.failedHint'));
+}
+
+function tvContent({ state, actions, registry, groups }) {
+  const controls = [];
+  const header = [state.query];
+  if (state.status === 'loading' || state.status === 'ready') {
+    const { providers, done, details } = providerStatus({ state, registry });
+    if (state.status === 'loading') {
+      header.push(`${done}/${providers.length}`);
+      if (state.searchWaitRemainingSeconds != null) {
+        header.push(t('search.longWait', { remaining: `0:${String(state.searchWaitRemainingSeconds).padStart(2, '0')}` }));
+      }
+    }
+    if (state.episodeStatus === 'loading') header.push(t('episodes.loading'));
+    if (state.episodeStatus === 'error') header.push(state.episodeError);
+    controls.push(...buildFilters({ groups, state, actions, registry }, true), details.id('online-details'));
+  } else if (state.status === 'error') {
+    controls.push(Button(t('search.retry')).id('online-retry').onClick(actions.retrySearch));
+  }
+  controls.push(accountsButton(state, actions).id('online-accounts'));
+  const title = header.filter(Boolean).join(' · ');
+  const children = title ? [Text(title).lines(1)] : [];
+  children.push(HStack().variant('toolbar').spacing(8).children(controls));
+  if (state.status === 'idle') {
+    children.push(EmptyState().icon('search').title(t('search.noContext')));
+  } else if (state.status === 'error') {
+    children.push(searchError(state));
+  } else {
+    const results = resultList({ groups, state, actions, registry, tv: true });
+    if (results) children.push(results);
+  }
+  return VStack().spacing(8).children(children);
+}
+
+function pageContent({ state, actions, registry, groups }) {
   // Reference header (see /tmp/online-mock.html): brand + query pill on one row,
   // filter row beneath. No separate "results" heading — the pill carries the query.
   const brand = HStack().spacing(0).style('online-brand').children([
@@ -107,10 +153,7 @@ function pageContent({ state, actions, registry }) {
     return VStack().spacing(16).children(children);
   }
   if (state.status === 'error') {
-    children.push(EmptyState()
-      .icon('triangle-alert')
-      .title(t('search.failed'))
-      .description(state.error || t('search.failedHint'))
+    children.push(searchError(state)
       .actionLabel(t('search.retry'))
       .onAction(actions.retrySearch));
     return VStack().spacing(16).children(children);
@@ -158,8 +201,13 @@ export function buildPage({ state, actions, registry }) {
     stage.loading(state.playbackPending === true);
     return stage;
   }
+  const props = { state, actions, registry, groups: groupSources(state.items, state.context?.media) };
+  const content = PotokSDK.platform?.select({
+    androidTv: () => tvContent(props),
+    default: () => pageContent(props),
+  }) ?? pageContent(props);
   const page = Page().style('online-page').child(
-    VStack().spacing(20).style('online-shell').child(pageContent({ state, actions, registry })),
+    VStack().spacing(20).style('online-shell').child(content),
   );
   const modal = accountsModal({ state, actions, registry });
   return modal ? VStack().style('online-page-root').children([page, modal]) : page;

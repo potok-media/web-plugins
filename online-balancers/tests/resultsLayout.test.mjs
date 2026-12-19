@@ -4,7 +4,7 @@ import { createCoreHttp } from './helpers/coreHttp.mjs';
 
 // Poster-grid results: skeleton cards during the flight, real cards once provider chunks
 // land, and the full-card hit button opens the source.
-test('results render as a poster grid with skeletons and a full-card hit area', async () => {
+test('results render as a poster grid with skeletons and a full-card hit area', async context => {
   globalThis.document = { baseURI: 'https://api.test/plugin/' };
 
   const translations = {};
@@ -15,6 +15,7 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     type,
     text: value,
     childrenList: [],
+    id(v) { this.idValue = v; return this; },
     variant(v) { this.variantValue = v; return this; },
     icon(v) { this.iconValue = v; return this; },
     style(v) { this.styleValue = this.styleValue ? `${this.styleValue} ${v}` : v; return this; },
@@ -27,11 +28,12 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     justifyContent() { return this; },
     width() { return this; },
     height() { return this; },
-    minWidth() { return this; },
+    minWidth(v) { this.minWidthValue = v; return this; },
     rounded() { return this; },
     aspectRatio(v) { this.aspectRatioValue = v; return this; },
     lines(v) { this.linesValue = v; return this; },
     fit() { return this; },
+    alt(v) { this.altValue = v; return this; },
     placement() { return this; },
     moreLabel(v) { this.moreLabelValue = v; return this; },
     panelLabel(v) { this.panelLabelValue = v; return this; },
@@ -44,7 +46,7 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     child(child) { this.childrenList.push(child); return this; },
     children(children) { this.childrenList = children; return this; },
     onClick(callback) { this.click = callback; return this; },
-    onChange() { return this; },
+    onChange(callback) { this.change = callback; return this; },
     onClose() { return this; },
     onAction() { return this; },
     actionLabel() { return this; },
@@ -271,8 +273,68 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
   // fake one-row episode selector to the host.
   const hit = card.childrenList.find(child => child.styleValue === 'online-grid-hit');
   assert.ok(hit, 'expected the full-card hit button');
+  await context.test('TV toolbar and poster focus IDs coexist with the legacy web layout',
+    () => checkPlatformLayouts(state, registry));
   hit.click();
   await waitFor(() => state.selectedEpisodes.length === 1);
   assert.equal(state.activeEpisodeId, '1:1');
   assert.equal(presented.length, 0);
 });
+
+async function checkPlatformLayouts(state, registry) {
+  const { buildPage } = await import('../plugin/ui/page.js');
+  const events = [];
+  const actions = {
+    setQuality: value => events.push(value),
+    openAccounts: () => events.push('accounts'),
+    openSource: group => events.push(group.id),
+  };
+  const render = overrides => buildPage({ state: { ...state, ...overrides }, registry, actions })
+    .childrenList[0].childrenList[0].childrenList;
+  const sdk = globalThis.PotokSDK;
+  const legacy = render();
+  sdk.platform = { select: branches => branches.default() };
+  assert.equal(JSON.stringify(render()), JSON.stringify(legacy));
+  sdk.platform = { select: branches => branches.androidTv() };
+  try {
+    const loading = render({ status: 'loading', items: [], providerStatus: {} });
+    assert.deepEqual(loading.map(node => node.type), ['Text', 'HStack']);
+    assert.match(loading[0].text, /Тайтл.*0\//);
+    const [header, toolbar, grid] = render();
+    assert.match(header.text, /Тайтл/);
+    assert.equal(toolbar.variantValue, 'toolbar');
+    const controls = toolbar.childrenList;
+    assert.deepEqual(controls.map(node => node.type), ['Select', 'Select', 'Select', 'Dropdown', 'Button']);
+    assert.deepEqual(controls.slice(0, 4).map(node => node.labelValue), ['Источник', 'Качество', 'Озвучка', 'Подробнее']);
+    assert.deepEqual(controls.slice(0, 3).map(node => node.optionsValue[0].label), ['Все', 'Все', 'Все']);
+    assert.equal(controls[3].itemsValue.length, registry.all.length);
+    assert.ok(controls.every(node => node.idValue));
+    assert.equal(new Set(controls.map(node => node.idValue)).size, 5);
+    controls[1].change('1080p');
+    controls[4].click();
+    assert.equal(grid.type, 'Grid');
+    assert.equal(grid.variantValue, 'poster');
+    assert.equal(grid.minWidthValue, '9rem');
+    const first = grid.childrenList[0];
+    const button = first.childrenList.find(node => node.type === 'Button');
+    button.click();
+    assert.deepEqual(events.slice(0, 2), ['1080p', 'accounts']);
+    assert.ok(first.idValue.includes(events[2]));
+    assert.ok(button.idValue.includes(events[2]));
+    assert.notEqual(button.idValue, first.idValue);
+    const extra = { ...state.items[0], mediaId: 'other', title: 'Другой', poster: 'https://example.test/other.jpg' };
+    const reordered = render({ items: [extra, ...state.items] })[2].childrenList;
+    assert.equal(reordered[0].childrenList[0].childrenList[0].altValue, extra.title);
+    assert.ok(!reordered[0].childrenList.some(node => node.styleValue === 'online-grid-providers'),
+      'a single provider is already displayed on the poster');
+    assert.notEqual(reordered[0].idValue, first.idValue);
+    assert.equal(reordered[1].idValue, first.idValue);
+    assert.equal(reordered[1].childrenList.at(-1).idValue, button.idValue);
+    const error = render({ status: 'error' });
+    assert.deepEqual(error[1].childrenList.map(node => node.idValue), ['online-retry', 'online-accounts']);
+    assert.equal(error[2].type, 'EmptyState');
+    assert.deepEqual(render({ status: 'idle', query: '' }).map(node => node.type), ['HStack', 'EmptyState']);
+  } finally {
+    delete sdk.platform;
+  }
+}

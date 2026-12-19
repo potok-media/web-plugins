@@ -5,7 +5,7 @@ function selectedFilterValue(value) {
   return typeof value === 'object' && value ? value.id : value;
 }
 
-export function buildFilters({ groups, state, actions, registry }) {
+export function buildFilters({ groups, state, actions, registry }, tv = false) {
   const providerItems = [{ id: 'all', label: t('filters.all') }];
   for (const provider of registry.all) {
     const hasResults = groups.some(group => group.variants.some(item => item.providerId === provider.id));
@@ -27,27 +27,24 @@ export function buildFilters({ groups, state, actions, registry }) {
   )].sort((left, right) => String(left).localeCompare(String(right)))
     .map(voice => ({ id: voice, label: voice }))];
 
-  const select = (id, items, value, style, onChange) => Select(id)
-    .variant('glass')
-    .options(items.map(item => ({ value: item.id, label: item.label })))
-    .value(value)
-    .style(`online-filter ${style}`)
-    .onChange(next => onChange(selectedFilterValue(next) || 'all'));
+  const control = (label, id, items, value, style, onChange) => {
+    const component = Select(id)
+      .variant('glass')
+      .options(items.map(item => ({ value: item.id, label: item.label })))
+      .value(value)
+      .style(`online-filter ${style}`)
+      .onChange(next => onChange(selectedFilterValue(next) || 'all'));
+    if (tv) return component.id(id).label(label);
+    return HStack()
+      .spacing(8)
+      .style('online-filter-control')
+      .children([Text(label).style('online-filter-label'), component]);
+  };
 
-  const control = (label, component) => HStack()
-    .spacing(8)
-    .style('online-filter-control')
-    .children([Text(label).style('online-filter-label'), component]);
-
-  return HStack().spacing(16).style('online-filter-row').children([
-    control(t('filters.source'), select(
-      'online-provider-filter', providerItems, state.activeProvider, 'online-filter-source', actions.setProvider,
-    )),
-    control(t('filters.quality'), select(
-      'online-quality-filter', qualityItems, state.activeQuality, 'online-filter-quality', actions.setQuality,
-    )),
-    control(t('filters.voice'), select(
-      'online-voice-filter', voiceItems, state.activeVoice, 'online-filter-voice', actions.setVoice,
-    )),
-  ]);
+  const controls = [
+    control(t('filters.source'), 'online-provider-filter', providerItems, state.activeProvider, 'online-filter-source', actions.setProvider),
+    control(t('filters.quality'), 'online-quality-filter', qualityItems, state.activeQuality, 'online-filter-quality', actions.setQuality),
+    control(t('filters.voice'), 'online-voice-filter', voiceItems, state.activeVoice, 'online-filter-voice', actions.setVoice),
+  ];
+  return tv ? controls : HStack().spacing(16).style('online-filter-row').children(controls);
 }
