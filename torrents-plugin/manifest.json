@@ -15,6 +15,11 @@
   ],
   "slots": [
     {
+      "id": "torrents-search-source",
+      "slotName": "settings-tabs",
+      "title": "potok-torrents:settings.title"
+    },
+    {
       "id": "torrents-media-actions",
       "slotName": "media-actions",
       "title": "potok-torrents:manifest.watch"

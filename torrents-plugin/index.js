@@ -4,7 +4,7 @@ import { registerSidebarStatus } from './utils/status.js';
 import { search } from './data/search.js';
 import { getEpisodes } from './data/episodes.js';
 import { getSeasonsMetadata, saveSeasonOverride, clearSeasonOverride, saveFileOverride, clearFileOverride, saveEpisodeBinding } from './data/overrides.js';
-import { getPlaybackInfo, getPlaybackMetadata } from './data/playback.js';
+import { getPlaybackInfo, getPlaybackMetadata, refreshStreamUrl } from './data/playback.js';
 
 // Torrent stream source: search → episodes → playback, plus per-season override editing. Pure data provider —
 // the streams/episodes UI is native. Network/look-up logic lives in ./data, pure helpers in ./utils.
@@ -22,6 +22,7 @@ PotokSDK.streams.registerStreamSource({
   clearFileOverride,
   saveEpisodeBinding,
   getPlaybackInfo,
+  refreshStreamUrl,
   getPlaybackMetadata,
 });
 

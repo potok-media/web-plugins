@@ -110,13 +110,16 @@ export function selectPlaybackOption(players, preferred = {}) {
   return { player, voice, quality };
 }
 
-export function selectionForResponses(players, responses) {
+export function selectionForResponses(players, responses, preferredVoice) {
   const primary = (responses || [])[0] || {};
+  const player = findByIdentity(players, primary.player);
+  const voice = player?.voices.find(item =>
+    same(item.id, preferredVoice) || same(item.name, preferredVoice));
   return selectPlaybackOption(players, {
     playerId: primary.player,
     playerName: primary.player,
-    voiceId: primary.voice,
-    voiceName: primary.voice,
+    voiceId: voice?.id || primary.voice,
+    voiceName: voice?.name || primary.voice,
     qualityId: primary.quality,
     qualityName: primary.quality,
   });
@@ -151,6 +154,7 @@ export function createPlaybackSettings({
   players,
   selection,
   itemId,
+  identity,
   switchCurrentItemSource,
   translate,
 }) {
@@ -159,6 +163,7 @@ export function createPlaybackSettings({
   const switchTo = (next, context) => {
     if (!next) return;
     switchCurrentItemSource({
+      ...identity,
       playlistIndex: context.playlistIndex,
       // The host checks the playlist row id; SDK callbacks can lack episodeId.
       episodeId: context.episodeId ?? itemId ?? null,
@@ -173,6 +178,7 @@ export function createPlaybackSettings({
         players,
         selection: next,
         itemId,
+        identity,
         switchCurrentItemSource,
         translate,
       }),

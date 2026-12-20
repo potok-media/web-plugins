@@ -1,6 +1,7 @@
 import { isPlayableUrl } from '../search/searchController.js';
 import { PotokSDK } from 'potok-sdk';
 import { episodeSource, sdkMedia } from '../search/mediaParts.js';
+import { restoreEpisode } from '../episodes/mediaEpisodes.js';
 import {
   createPlaybackSettings,
   mergePlaybackPlayers,
@@ -9,10 +10,14 @@ import {
   selectionForResponses,
 } from './playbackOptions.js';
 
+function catalogIdentity({ mediaId, videoId, tmdbId, tmdbSeason, tmdbEpisode }) {
+  return { mediaId, videoId, tmdbId, tmdbSeason, tmdbEpisode };
+}
+
 function episodeMetadata(ep) {
   if (!ep) return {};
   const { segments, episodeKind, isFiller, isMixedFiller, isRecap, fillerSources, fillerConflict } = ep;
-  return { segments, episodeKind, isFiller, isMixedFiller, isRecap, fillerSources, fillerConflict, filler: ep.filler ?? null,
+  return { ...catalogIdentity(ep), segments, episodeKind, isFiller, isMixedFiller, isRecap, fillerSources, fillerConflict, filler: ep.filler ?? null,
     stillPath: ep.stillPath, overview: ep.overview, airDate: ep.airDate };
 }
 
@@ -82,7 +87,9 @@ export function createPlaybackPayload({
       return item;
     }
     const players = mergePlaybackPlayers(availableResponses);
-    const selection = selectionForResponses(players, availableResponses);
+    // A provider may expose its dubs only inside players, without episode.audios.
+    const selection = selectionForResponses(players, availableResponses,
+      primary.target.voice || primary.response.voice || item.voice);
     if (!selection) return item;
     return {
       ...item,
@@ -99,6 +106,7 @@ export function createPlaybackPayload({
         players,
         selection,
         itemId: item.id,
+        identity: catalogIdentity(item),
         switchCurrentItemSource,
         translate,
       }),
@@ -115,9 +123,7 @@ export function createPlaybackPayload({
       season: ep.season,
       episode: ep.episode,
       title: ep.title,
-      mediaId: ep.mediaId,
-      videoId: ep.videoId,
-      ...episodeMetadata(ep),
+      ...episodeMetadata(restoreEpisode(ep, context)),
       // R3: every item carries its OWN ready content — the host plays items verbatim and never
       // resolves. The streamUrl is used verbatim: the backend bakes the voice into it (libria even
       // carries its own native `audio` param). Appending the plugin's `?audio=N` convention here
@@ -142,7 +148,8 @@ export function createPlaybackPayload({
             query: audio?.query || null,
             url: isPlayableUrl(audio?.url) ? audio.url : resolvedAudios?.[audioIndex]?.url ?? '',
           })),
-      voice: epAudios[0]?.voice || epAudios[0]?.name || undefined,
+      voice: (isActive ? primary.target.voice || primary.response.voice : resolved?.voice)
+        || ep.voice || epAudios[0]?.voice || epAudios[0]?.name || undefined,
     };
     const playbackResponses = resolved?.playbacks
       || (isActive ? [...(candidatePlaybacks?.values() || [])] : []);
@@ -160,9 +167,7 @@ export function createPlaybackPayload({
       season: selected?.season ?? context?.season,
       episode: selected?.episode ?? context?.episode,
       title: selected?.title,
-      mediaId: selected?.mediaId,
-      videoId: selected?.videoId,
-      ...episodeMetadata(selected),
+      ...episodeMetadata(restoreEpisode(selected, context)),
       streamUrl: primary.response.streamUrl,
       streamType: primary.response.streamType || 'm3u8',
       headers: primary.response.headers ?? undefined,
@@ -181,10 +186,9 @@ export function createPlaybackPayload({
     ...(stream?.mediaType === 'tv' ? { episodeSource: episodeSource(stream, context) } : {}),
     title,
     mediaType: stream?.mediaType || context?.type,
-    id: context?.tmdbId || 0,
+    id: active.tmdbId || context?.tmdbId || 0,
     titleId,
-    mediaId: active.mediaId,
-    videoId: active.videoId,
+    ...catalogIdentity(active),
     providerId: pluginId,
     onlineProviderId: primary.providerId,
     voice: primary.target.voice || primary.response.voice || stream?.voice

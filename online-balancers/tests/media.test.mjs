@@ -26,6 +26,17 @@ const service = (rows) => createEpisodeService({
   client: { async getEpisodes() { return { episodes: rows }; } }, translate: key => key,
 });
 
+test('restored playlist uses both MAL part and video id when local episode ids repeat', () => {
+  const parts = [1,2].map(n => ({id:`mal:${n}`,externalIds:{tmdb:String(40+n)},
+    videos:[{id:'one',tmdbSeason:n,tmdbEpisode:10+n}]}));
+  const episodes = parts.map(p => ({id:p.id,mediaId:p.id,videoId:'one',season:1,episode:1}));
+  const payload = createPlaybackPayload({primary:{response:{},target:{}}, resolved:[],stream,
+    selected:episodes[1],episodes,activeEpisodeId:'mal:2',translate:k=>k,
+    context:{media:{parts,mediaId:'mal:1'},tmdbId:41}});
+  assert.deepEqual(payload.playlist.map(e=>[e.tmdbId,e.tmdbSeason,e.tmdbEpisode]),[[41,1,11],[42,2,12]]);
+  assert.equal(payload.tmdbId,42);
+});
+
 test('a provider episode range does not hide the exact season title', async () => {
   const search = createSearchService({ registry, client: { async search() {
     return {items:[{provider:'p',sourceId:'2',mediaType:'tv',year:2026,
@@ -48,6 +59,11 @@ test('one MAL release with local and franchise numbering keeps ten frames and bo
   const variants = ['1','2'].map(sourceId=>({...stream, id:`p:${sourceId}`, sourceId}));
   const {episodes} = await api.fetchGroupedEpisodes({variants,mediaId:part.id}, {media:{...media,parts:[media.parts[0],release]}});
   assert.equal(episodes.length,10);
+  const payload = createPlaybackPayload({primary:{response:{},target:{}}, resolved:[], stream,
+    selected:episodes[0], context:{tmdbId:999}, episodes, activeEpisodeId:episodes[0].id, translate:k=>k});
+  for (const [i,row] of payload.playlist.entries()) {
+    assert.deepEqual([row.tmdbId,row.tmdbSeason,row.tmdbEpisode],[30984,1,i+29]);
+  }
   episodes.forEach((row,i)=>{
     assert.equal(row.rawSeason,1);
     assert.equal(row.stillPath,`frame${i}`);
@@ -106,6 +122,7 @@ test('single and grouped results preserve raw coordinates, exact specials and fr
     stream, selected, context: { media }, episodes: grouped.episodes, activeEpisodeId: selected.id, translate: k => k });
   const active = payload.playlist[payload.playlistIndex];
   assert.equal(active.videoId, media.videoId);
+  assert.deepEqual([payload.tmdbId,payload.tmdbSeason,payload.tmdbEpisode],[30984,2,41]);
   assert.equal(active.mediaId, part.id);
   assert.equal(active.stillPath, 'frame');
   assert.equal(payload.episodeSource.title, stream.title);

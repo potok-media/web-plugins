@@ -63,6 +63,7 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
       && Number.isInteger(video.tmdbSeason) && Number.isInteger(video.tmdbEpisode);
     const status = video.isRecap ? 'recap' : video.isMixedFiller ? 'mixed' : video.isFiller ? 'filler' : null;
     return {...file, mediaId:group.id, videoId:video.id,
+      tmdbId:positiveId(group.tmdbShow), tmdbSeason:video.tmdbSeason, tmdbEpisode:video.tmdbEpisode,
       season:tmdb ? video.tmdbSeason : file.season, episode:tmdb ? video.tmdbEpisode : file.episode,
       title:video.title || file.title, overview:video.overview, stillPath:video.thumbnail,
       airDate:video.released?.slice(0,10), displayOrdinal:String(video.episode ?? ''),

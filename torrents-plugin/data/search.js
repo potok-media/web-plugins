@@ -5,6 +5,9 @@ import { resolveSearchEngineUrl, resolveSearchSource } from '../utils/config.js'
 import { search as searchJacred } from './search-jacred.js';
 import { buildTorrentSearchRequest } from '../utils/searchRequest.js';
 import { mediaSearch } from '../utils/media.js';
+import { streamHash } from '../utils/hash.js';
+import { selectedBackend } from '../backends/index.js';
+import { cacheLabels } from './cache.js';
 
 // --- relevance filter -------------------------------------------------------
 // SearchEngine returns fuzzy matches — searching KonoSuba ("Да благословят боги сей расчудесный мир!") also
@@ -42,7 +45,7 @@ function alternateTitle(query) {
 
 // --- result mapping ---------------------------------------------------------
 function baseTorrent(t) {
-  const hash = (t.id || "").toLowerCase();
+  const hash = streamHash({ hash: t.id, magnet: t.magnetUri, url: t.link });
   return {
     title: t.title,
     url: t.link,
@@ -148,6 +151,19 @@ async function searchBuffered(searchEngineUrl, query) {
 }
 
 export async function search(query, onProgress) {
+  const name = await selectedBackend();
+  const cloud = name === 'torbox' || name === 'realdebrid';
+  const stamp = rows => rows.map(row => ({ ...row, backend: name }));
+  const report = typeof onProgress === 'function' ? rows => onProgress(stamp(rows)) : undefined;
+  // Stream preliminary batches unchanged; check the deduplicated final list once.
+  const rows = await searchReleases(query, report);
+  if (!cloud) return stamp(rows);
+  const labeled = await cacheLabels(name, stamp(rows));
+  if (typeof onProgress === 'function') onProgress(labeled);
+  return labeled;
+}
+
+async function searchReleases(query, onProgress) {
   query = mediaSearch(query);
 
   // Delegate to the configured backend (Potok SearchEngine or JacRed)

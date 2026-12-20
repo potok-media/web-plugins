@@ -85,6 +85,9 @@ test('SDK snapshot maps exact coordinates without ARM or per-season requests', a
   assert.equal(file.filler.status,'filler');
   assert.equal(file.filler.disputed,true);
   const playback=await getPlaybackInfo({stream,episode:file,context:{type:'tv',title:'Bleach'}});
+  for (const row of [file,playback]) {
+    assert.deepEqual([row.tmdbId,row.tmdbSeason,row.tmdbEpisode],[42,2,41]);
+  }
   assert.equal(playback.fillerConflict,true);
   assert.equal(playback.isFiller,true);
   assert.deepEqual(playback.fillerSources,['anifillerpedia','mal']);

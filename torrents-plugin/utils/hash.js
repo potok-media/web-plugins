@@ -1,9 +1,28 @@
 // Infohash helpers. Kept pure (no I/O) so search/episodes/playback/overrides all derive the hash the same way.
 
-// Normalize an infohash: strip a `urn:btih:` prefix and any trailing magnet params, lowercase.
+// BEP 9: xt can occur anywhere in the query, including after a v2 xt.
 export function cleanHash(hash) {
-  if (!hash) return "";
-  return hash.replace(/^urn:btih:/i, "").split("&")[0].trim().toLowerCase();
+  if (typeof hash !== 'string') return '';
+  const raw = hash.trim();
+  const values = /^magnet:\?/i.test(raw)
+    ? new URLSearchParams(raw.slice(8)).getAll('xt').filter(x => /^urn:btih:/i.test(x))
+    : [raw.split('&')[0]];
+  for (const value of values) {
+    const id = value.replace(/^urn:btih:/i, '').toLowerCase();
+    if (/^[a-f0-9]{40}$/.test(id)) return id;
+    if (!/^[a-z2-7]{32}$/.test(id)) continue;
+    let hex = '', bits = 0, buffer = 0;
+    for (const ch of id) {
+      buffer = (buffer << 5) | 'abcdefghijklmnopqrstuvwxyz234567'.indexOf(ch);
+      bits += 5;
+      while (bits >= 4) {
+        bits -= 4;
+        hex += ((buffer >>> bits) & 15).toString(16);
+      }
+    }
+    return hex;
+  }
+  return '';
 }
 
 // Recover the infohash from a TorrentGo URL (`.../api/torrents/{40-hex}/...`). getEpisodes bakes the
@@ -15,8 +34,8 @@ export function parseHashFromUrl(url) {
   return m ? m[1].toLowerCase() : "";
 }
 
-// Best-effort hash from a stream object (hash | url | magnet), falling back to the "torrent-id" sentinel the
-// override/episode calls used inline.
+// SearchEngine can use a URL or a GUID as its id. Never use these as override keys.
 export function streamHash(stream) {
-  return cleanHash((stream && (stream.hash || stream.url || stream.magnet)) || "torrent-id");
+  return cleanHash(stream?.hash) || cleanHash(stream?.magnet) || cleanHash(stream?.url)
+    || parseHashFromUrl(stream?.url) || '';
 }

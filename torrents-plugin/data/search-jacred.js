@@ -15,7 +15,7 @@ function mapJacredItem(item, query) {
     hash = cleanHash(item.magnet);
   }
   if (!hash && item.url) {
-    const urlMatch = String(item.url).match(/\/(api\/torrents\/)?([0-9a-fA-F]{40})\b/);
+    const urlMatch = String(item.url).split(/[?#]/)[0].match(/\/(api\/torrents\/)?([0-9a-fA-F]{40})\b/);
     hash = urlMatch ? urlMatch[2].toLowerCase() : '';
   }
 
@@ -124,8 +124,8 @@ export async function search(query, onProgress) {
   let response;
   try {
     response = await get(url, headers, 30_000);
-  } catch (err) {
-    throw new Error(err.message || 'JacRed request failed');
+  } catch {
+    throw new Error(PotokSDK.i18n.t('potok-torrents:errors.backendUnavailable'));
   }
 
   if (response.status !== 200) {

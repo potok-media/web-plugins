@@ -137,6 +137,43 @@ test('playback payload resolves playlist episodes that only carry a pseudo strea
   assert.deepEqual(currentItem(replay).headers, streamHeaders);
 });
 
+for (const mode of ['separate sources', 'shared player', 'separate players', 'player-only voices']) {
+  test(`selected dub owns the URL and voice on both sides of the playlist anchor: ${mode}`, async () => {
+    const episodes = [1, 2, 3].map(episode => ({
+      id: `1:${episode}`, season: 1, episode,
+      audios: mode === 'player-only voices' ? [] : ['A', 'B'].map(voice => ({
+        id: `${episode}-${voice}`, voice, providerId: 'kodik',
+        sourceId: mode === 'shared player' ? 'shared' : voice,
+        query: kodikStream.query,
+      })),
+    }));
+    const service = createPlaybackService({
+      sessionStore: createSessionStore(), translate: key => key, switchCurrentItemSource() {},
+      client: {
+        async resolvePlayback({ sourceId, episode }) {
+          const names = sourceId === 'shared' || mode === 'player-only voices' ? ['A', 'B'] : [sourceId];
+          const voices = names.map(name => ({
+            id: name, name, qualities: [{ id: '720p', streamUrl: `https://cdn.test/${episode}-${name}` }],
+          }));
+          return {
+            player: sourceId, voice: names[0], streamUrl: voices[0].qualities[0].streamUrl,
+            players: mode === 'separate sources' ? [] : [{ id: sourceId, voices }],
+          };
+        },
+      },
+    });
+    const selected = mode === 'separate sources'
+      ? { ...episodes[1], selectedAudioId: '2-B' }
+      : { ...episodes[1], voice: 'B' };
+    const payload = await service.resolvePlayback(kodikStream, selected, {}, episodes, selected.id);
+    assert.deepEqual(payload.playlist.map(row => [row.voice, row.streamUrl]), [
+      ['B', 'https://cdn.test/1-B'],
+      ['B', 'https://cdn.test/2-B'],
+      ['B', 'https://cdn.test/3-B'],
+    ]);
+  });
+}
+
 test('a multi-voice response is resolved once and exposes local voice and quality controls', async () => {
   let playbackCalls = 0;
   const switches = [];
@@ -772,6 +809,7 @@ test('cross-provider player trees merge into one local source control', async ()
   ];
   const episodes = [1, 2].map(n => ({
     id: `1:${n}`, season: 1, episode: n, title: `${n} серия`,
+    mediaId:'mal:42', videoId:`v${n}`, tmdbId:1, tmdbSeason:2, tmdbEpisode:40+n,
     voice: 'AniLiberty', audios: mergedAudios, query: { tmdbId: 1 },
   }));
   const context = { type: 'tv', title: 'Anime', tmdbId: 1 };
@@ -803,6 +841,9 @@ test('cross-provider player trees merge into one local source control', async ()
   });
   assert.equal(switches[1].episodeId, currentItem(first).id);
   assert.equal(switches[1].startAt, 301);
+  for (const update of switches) {
+    assert.deepEqual([update.tmdbId,update.tmdbSeason,update.tmdbEpisode],[1,2,41]);
+  }
 });
 
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {

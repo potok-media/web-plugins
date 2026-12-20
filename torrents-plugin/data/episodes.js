@@ -7,34 +7,41 @@ import { bindFiles, mediaLayout, positiveId } from '../utils/media.js';
 import { applyCanonicalOverrides } from '../utils/armOverrides.js';
 import { rawCompatibilityProjection } from '../utils/releaseManifest.js';
 import { attachExternalTracks } from './externalTracks.js';
+import { selectedBackend } from '../backends/index.js';
+import { inspectFiles } from './backendFiles.js';
 
 const SENTINEL = "_"; // group key for files with no parseable season
 
 // Only transport files and saved overrides require network requests.
-async function fetchTorrentData(stream, context, cleanTorrUrl, hash) {
+async function fetchTorrentData(stream, context, cleanTorrUrl, hash, name) {
   const requestBody = {
     title: stream.title,
     link: stream.url || "",
-    magnetUri: stream.magnet || "",
+    magnetUri: stream.magnet || (!stream.url && hash ? `magnet:?xt=urn:btih:${hash}` : ""),
     mediaType: context.type,
     tmdbId: positiveId(context.tmdbId)
   };
   const filesUrl = `${cleanTorrUrl.replace(/\/$/, "")}/api/torrents`;
   // Overrides live in the SearchEngine (moved out of the gateway); skip gracefully if it isn't configured.
   const searchEngineUrl = await resolveSearchEngineUrl();
-  const overridePromise = searchEngineUrl
-    ? get(`${searchEngineUrl}/api/v1/torrents/overrides/${hash}`).catch(() => null)
+  const overrides = id => searchEngineUrl && id
+    ? get(`${searchEngineUrl}/api/v1/torrents/overrides/${id}`).catch(() => null)
     : Promise.resolve(null);
 
-  const [filesResponse, overrideRes] = await Promise.all([
-    post(filesUrl, requestBody, undefined, 90_000),
-    overridePromise,
-  ]);
-
-  if (filesResponse.status !== 200) {
-    throw new Error(PotokSDK.i18n.t("potok-torrents:errors.torrGoError", { status: filesResponse.status }));
+  let resJson, overrideRes;
+  if (name === 'torrentgo') {
+    const [filesResponse, saved] = await Promise.all([
+      post(filesUrl, requestBody, undefined, 90_000), overrides(hash),
+    ]);
+    if (filesResponse.status !== 200) {
+      throw new Error(PotokSDK.i18n.t("potok-torrents:errors.torrGoError", { status: filesResponse.status }));
+    }
+    resJson = parseJson(filesResponse);
+    overrideRes = saved;
+  } else {
+    resJson = await inspectFiles(name, stream);
+    overrideRes = await overrides(resJson.hash);
   }
-  const resJson = parseJson(filesResponse);
   const rawFiles = resJson.items || [];
 
   const authHash = cleanHash(resJson.hash) || hash;
@@ -42,7 +49,8 @@ async function fetchTorrentData(stream, context, cleanTorrUrl, hash) {
   // video items. Empty for normal releases.
   const audioFiles = resJson.audioFiles || [];
   const subtitleFiles = resJson.subtitleFiles || [];
-  const overrideJson = (overrideRes && overrideRes.status === 200 && parseJson(overrideRes)) || {};
+  const saved = authHash === hash ? overrideRes : await overrides(authHash);
+  const overrideJson = (saved?.status === 200 && parseJson(saved)) || {};
   const seasonMap = overrideJson.seasonMap || {};
   const fileMap = overrideJson.fileMap || {};
   return { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap };
@@ -124,11 +132,11 @@ function formatSize(bytes) {
 
 // Build the episode descriptors the host/player consume (each carries its authoritative HLS url). `f.externalTracks`
 // ({audio,subs} torrent indices) is folded into the url as ?xa=/?xs= so the backend surfaces the sidecar dubs/subs.
-function mapEpisodes(cleanedFiles, cleanTorrUrl, authHash) {
+function mapEpisodes(cleanedFiles, cleanTorrUrl, authHash, name) {
   const fileLabel = PotokSDK.i18n.t("potok-torrents:ui.file");
   // Opaque progress identity: the host stores/resumes per-file progress under this token verbatim and never
   // learns it is `<infohash>:<fileIndex>`. getPlaybackInfo echoes it back so read and write keys always match.
-  const pid = cleanHash(authHash);
+  const pid = name === 'torrentgo' ? authHash : `${name}:${authHash}`;
   return cleanedFiles.map((f) => ({
     id: String(f.id),
     season: f.season,
@@ -149,17 +157,18 @@ function mapEpisodes(cleanedFiles, cleanTorrUrl, authHash) {
     bindingMethod: f.bindingMethod,
     alternatives: f.alternatives,
     progressId: pid ? `${pid}:${String(f.id)}` : undefined,
-    url: TorrentParser.buildHlsUrl(cleanTorrUrl, authHash, String(f.id), f.externalTracks)
+    url: name === 'torrentgo' ? TorrentParser.buildHlsUrl(cleanTorrUrl, authHash, String(f.id), f.externalTracks) : ''
   }));
 }
 
 export async function getEpisodes(stream, context) {
-  const cleanTorrUrl = await resolveTorrUrl();
-  if (!cleanTorrUrl) {
+  const name = await selectedBackend(stream);
+  const cleanTorrUrl = name === 'torrentgo' ? await resolveTorrUrl() : '';
+  if (name === 'torrentgo' && !cleanTorrUrl) {
     throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noTorrUrl"));
   }
   const hash = streamHash(stream);
-  const { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap } = await fetchTorrentData(stream, context, cleanTorrUrl, hash);
+  const { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap } = await fetchTorrentData(stream, context, cleanTorrUrl, hash, name);
   if (rawFiles.length === 0) {
     return {
       episodes: [],
@@ -181,7 +190,7 @@ export async function getEpisodes(stream, context) {
 
   const layout = mediaLayout(context.media);
   const overrides = applyCanonicalOverrides([], refinedFiles, fileMap, layout, context.media?.titleId);
-  const episodes = bindFiles(mapEpisodes(filesWithExternal, cleanTorrUrl, authHash),
+  const episodes = bindFiles(mapEpisodes(filesWithExternal, cleanTorrUrl, authHash, name),
     context, layout, stream.title || '', fileMap, overrides);
 
   return {

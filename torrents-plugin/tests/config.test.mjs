@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PotokSDK } from 'potok-sdk';
-import { resolveJacredUrl } from '../utils/config.js';
+import { resolveJacredApiKey, resolveJacredUrl, resolveSearchEngineUrl, resolveSearchSource, resolveTorrUrl } from '../utils/config.js';
 
 test('manifest exposes the complete JacRed configuration contract', async () => {
   const manifest = JSON.parse(await readFile(
@@ -22,15 +22,40 @@ test('manifest exposes the complete JacRed configuration contract', async () => 
   assert.equal(manifest.config.jacredApiKey.default, '');
 });
 
-test('host CSS keeps the source and active address inline and makes the JacRed key conditional', async () => {
+test('one settings tab owns its styles without targeting the host form', async () => {
   const cssModule = await readFile(new URL('../settings/styles.js', import.meta.url), 'utf8');
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
+  assert.deepEqual(manifest.slots.filter(s => s.slotName === 'settings-tabs').map(s => s.id), ['torrents-search-source']);
+  assert.match(cssModule, /injectHostCss\('potok-torrents-settings'/);
+  assert.doesNotMatch(cssModule, /#config-|\.declarative-|\.settings-card-form/);
+});
 
-  assert.match(cssModule, /#config-potok-torrents-searchSource/);
-  assert.match(cssModule, /#config-potok-torrents-jacredURL/);
-  assert.match(cssModule, /#config-potok-torrents-searchEngineURL/);
-  assert.match(cssModule, /#config-potok-torrents-jacredApiKey/);
-  assert.match(cssModule, /option\[value="potok"\]:checked/);
-  assert.match(cssModule, /@media \(max-width: 720px\)/);
+test('TV defaults, Web profile fallback and local overrides remain independent', async t => {
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
+  const config = Object.fromEntries(Object.entries(manifest.config).map(([k, v]) => [k, v.default]));
+  const local = new Map();
+  t.mock.method(PotokSDK.storage.local, 'getItem', async key => local.get(key) ?? null);
+  const previous = PotokSDK.runtime.context.config;
+  t.after(() => { PotokSDK.runtime.context.config = previous; });
+  PotokSDK.runtime.context.config = config;
+  assert.equal(await resolveSearchSource(), 'jacred');
+  assert.equal(await resolveJacredUrl(), 'https://jacred.stream');
+  assert.equal(await resolveTorrUrl(), 'https://torrent.potok.rip');
+  assert.equal(await resolveSearchEngineUrl(), '');
+  config.playerServerURL = 'https://profile.test';
+  config.searchEngineURL = 'https://search.test';
+  config.jacredApiKey = 'fixture';
+  assert.equal(await resolveTorrUrl(), 'https://profile.test');
+  assert.equal(await resolveSearchEngineUrl(), 'https://search.test');
+  assert.equal(await resolveJacredApiKey(), 'fixture');
+  local.set('searchSource', 'potok');
+  local.set('torrentGoURL', 'https://local.test/');
+  local.set('searchEngineURL', 'local.test/search');
+  local.set('jacredApiKey', '');
+  assert.equal(await resolveSearchSource(), 'potok');
+  assert.equal(await resolveTorrUrl(), 'https://local.test');
+  assert.equal(await resolveSearchEngineUrl(), 'http://local.test/search');
+  assert.equal(await resolveJacredApiKey(), '');
 });
 
 test('legacy jacredUrl storage is migrated to canonical jacredURL', async () => {

@@ -1,4 +1,20 @@
-import { matchPart, sdkMedia } from '../search/mediaParts.js';
+import { matchPart, partById, sdkMedia } from '../search/mediaParts.js';
+
+// Saved playlist rows may retain just the two catalog keys.
+export function restoreEpisode(row, context) {
+  if (!row?.mediaId || !row.videoId || (row.tmdbId && row.tmdbSeason != null && row.tmdbEpisode != null)) return row;
+  const part = partById(sdkMedia(context), row.mediaId);
+  const video = part?.videos?.find(v => v.id === row.videoId);
+  return video ? { ...row, ...tmdbProjection(part, video) } : row;
+}
+
+function tmdbProjection(part, video) {
+  const tmdbId = Number(part.externalIds?.tmdb);
+  return {
+    tmdbId: Number.isSafeInteger(tmdbId) && tmdbId > 0 ? tmdbId : undefined,
+    tmdbSeason: video.tmdbSeason, tmdbEpisode: video.tmdbEpisode,
+  };
+}
 
 function attachVideo(row, part, video) {
   const status = video.isRecap ? 'recap' : video.isMixedFiller ? 'mixed' : video.isFiller ? 'filler' : null;
@@ -6,7 +22,7 @@ function attachVideo(row, part, video) {
     ...row, mediaId: part.id, videoId: video.id,
     title: video.title || row.title, groupTitle: part.title,
     overview: video.overview, stillPath: video.thumbnail, airDate: video.released?.slice(0, 10),
-    tmdbSeason: video.tmdbSeason, tmdbEpisode: video.tmdbEpisode,
+    ...tmdbProjection(part, video),
     episodeKind: video.episodeKind, isFiller: video.isFiller, isMixedFiller: video.isMixedFiller,
     isRecap: video.isRecap, segments: video.segments,
     fillerSources: video.fillerSources, fillerConflict: video.fillerConflict,

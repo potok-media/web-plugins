@@ -72,8 +72,9 @@ export function createPlaybackService({
     }
     if (!episode && selected?.episode == null && stream?.mediaType !== 'movie') {
       const episodeResponse = await episodeService.fetchEpisodes(stream, context);
-      const videoId = sdkMedia(context)?.videoId;
-      const match = videoId && episodeResponse.episodes.find(row => row.videoId === videoId);
+      const { mediaId, videoId } = sdkMedia(context) || {};
+      const match = videoId && episodeResponse.episodes.find(row =>
+        row.videoId === videoId && (!mediaId || row.mediaId === mediaId));
       if (match || episodeResponse.episodes[0]) selected = match || episodeResponse.episodes[0];
     } else if (!selected?.videoId && sdkMedia(context)) {
       [selected] = identifyEpisodes([selected], stream, context);
@@ -596,23 +597,29 @@ export function createPlaybackService({
         const wanted = normalizeVoice(voice);
         const wantedPlain = plainVoice(voice);
         if (wanted == null) return -1;
-        return candidateList.findIndex(candidate =>
-          normalizeVoice(candidate?.voice) === wanted
-          || normalizeVoice(candidate?.name) === wanted
-          || (wantedPlain != null && (
-            plainVoice(candidate?.voice) === wantedPlain
-            || plainVoice(candidate?.name) === wantedPlain)));
+        return candidateList.findIndex((candidate, index) => {
+          if (!resolvedAudios[index]?.url) return false;
+          return normalizeVoice(candidate?.voice) === wanted
+            || normalizeVoice(candidate?.name) === wanted
+            || plainVoice(candidate?.voice) === wantedPlain
+            || plainVoice(candidate?.name) === wantedPlain;
+        });
       };
-      let chosenIndex = matchIndex(requestedVoice);
+      let chosenIndex = matchIndex(primaryVoice || primaryResponse.voice || requestedVoice);
       if (chosenIndex < 0) chosenIndex = matchIndex(ep.voice);
       if (chosenIndex < 0) chosenIndex = resolvedAudios.findIndex(entry => entry?.url);
       const chosen = chosenIndex >= 0 ? resolvedAudios[chosenIndex] : null;
+      const audio = candidateList[chosenIndex];
       return {
         episodeId: ep.id,
+        voice: audio?.voice || chosen?.playback.voice || audio?.name,
         streamUrl: chosen?.url ?? null,
         headers: chosen?.headers ?? null,
         audios: resolvedAudios,
-        playbacks: resolvedAudios.filter(Boolean).map(entry => entry.playback),
+        // The player tree uses the first response as its default source.
+        playbacks: chosen
+          ? [chosen.playback, ...resolvedAudios.filter(entry => entry !== chosen).map(entry => entry.playback)]
+          : [],
       };
     }));
 
@@ -622,6 +629,7 @@ export function createPlaybackService({
       if (result.streamUrl) {
         resolvedUrlMap.set(result.episodeId, {
           streamUrl: result.streamUrl,
+          voice: result.voice,
           headers: result.headers,
           audios: result.audios,
           playbacks: result.playbacks,

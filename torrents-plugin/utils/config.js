@@ -61,11 +61,10 @@ export async function resolveJacredUrl() {
   return base.replace(/\/+$/, "");
 }
 
-// JacRed API key. Runtime storage wins over the initial config snapshot.
+// An explicit empty value revokes a key still present in the host's initial snapshot.
 export async function resolveJacredApiKey() {
-  let key = (await PotokSDK.storage.local.getItem("jacredApiKey") || "").trim();
-  if (!key) key = (runtimeConfig().jacredApiKey || "").trim();
-  return key;
+  const stored = await PotokSDK.storage.local.getItem("jacredApiKey");
+  return (stored ?? runtimeConfig().jacredApiKey ?? "").trim();
 }
 
 // Search source stored by the settings UI wins over the initial manifest config snapshot.

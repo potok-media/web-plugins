@@ -2,6 +2,7 @@ import { PotokSDK } from 'potok-sdk';
 import { resolveSearchEngineUrl, resolveTorrUrl } from './config.js';
 import { initSettings } from '../settings/ui.js';
 import { get } from './http.js';
+import { backendConfig, configured, openBackend, selectedBackend } from '../backends/index.js';
 
 const { VStack, StatusRow } = PotokSDK.ui.components;
 
@@ -105,13 +106,27 @@ async function pingService(baseUrl, path = "/health") {
   }
 }
 
+export async function checkConnection() {
+  const start = Date.now();
+  try {
+    const name = await selectedBackend();
+    if (name === 'torrentgo') return await pingService(await resolveTorrUrl(), '/health');
+    const config = await backendConfig(name);
+    if (!configured(name, config)) return { configured: false, online: false, latency: -1 };
+    const online = await openBackend(name, config, HEALTH_TIMEOUT_MS).health();
+    return { configured: true, online: online === true, latency: Date.now() - start };
+  } catch (error) {
+    const status = Number(/\b(401|403)\b/.exec(error?.message)?.[1]) || undefined;
+    return { configured: true, online: false, latency: -1, status };
+  }
+}
+
 async function checkPings() {
   const searchUrl = await resolveSearchEngineUrl();
-  const torrUrl = await resolveTorrUrl();
 
   const [searchRes, torrRes] = await Promise.all([
     pingService(searchUrl, "/health"),
-    pingService(torrUrl, "/health")
+    checkConnection()
   ]);
 
   applyPing("searchEngine", searchRes);
@@ -137,7 +152,7 @@ export function registerSidebarStatus() {
   }
 
   // Install settings styles and register the search-source selector
-  initSettings();
+  initSettings(checkConnection);
 
   checkPings();
 }
