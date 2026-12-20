@@ -10,7 +10,6 @@ test('manifest exposes the complete JacRed configuration contract', async () => 
     'utf8',
   ));
 
-  assert.ok(manifest.permissions.includes('custom-css'));
   assert.equal(manifest.config.searchSource.default, 'jacred');
   assert.equal(manifest.config.searchSource.layoutRow, 'search-source');
   assert.equal(manifest.config.jacredURL.type, 'string');
@@ -22,12 +21,10 @@ test('manifest exposes the complete JacRed configuration contract', async () => 
   assert.equal(manifest.config.jacredApiKey.default, '');
 });
 
-test('one settings tab owns its styles without targeting the host form', async () => {
-  const cssModule = await readFile(new URL('../settings/styles.js', import.meta.url), 'utf8');
+test('the settings page uses host styles without requesting custom CSS access', async () => {
   const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
   assert.deepEqual(manifest.slots.filter(s => s.slotName === 'settings-tabs').map(s => s.id), ['torrents-search-source']);
-  assert.match(cssModule, /injectHostCss\('potok-torrents-settings'/);
-  assert.doesNotMatch(cssModule, /#config-|\.declarative-|\.settings-card-form/);
+  assert.equal(manifest.permissions.includes('custom-css'), false);
 });
 
 test('TV defaults, Web profile fallback and local overrides remain independent', async t => {

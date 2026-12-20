@@ -19,7 +19,7 @@ PotokSDK.storage.local = {
 };
 // Record public UI props and retain event handlers for simulated host input.
 PotokSDK.ui.components = new Proxy({}, {
-  get: (_, type) => name => {
+  get: (_, type) => type.startsWith('Settings') ? undefined : name => {
     const node = { type, name };
     const builder = new Proxy(node, {
       get: (target, key) => key in target || key === 'toJSON' || key === 'then'
@@ -43,6 +43,45 @@ function nodes(tree = trees.at(-1)) {
 const field = id => nodes().find(node => node.id === id);
 const change = (id, value) => field(id).onChange(value);
 const click = id => field(id).onClick();
+const styled = (name, tree) => nodes(tree).filter(node => node.style === `potok-settings-${name}`);
+
+test('one host-styled page contains two sections, labelled rows and no persistent footer', () => {
+  const tree = slot.render().layout;
+  assert.equal(tree.style, 'potok-settings-page potok-settings-replaces-config');
+  assert.equal(tree.id, 'settings');
+  assert.equal(styled('section', tree).length, 2);
+  assert.deepEqual(styled('section-title', tree).map(n => n.name), [
+    'potok-torrents:settings.playback', 'potok-torrents:settings.search',
+  ]);
+  assert.equal(styled('footer', tree).length, 0);
+  assert.equal(nodes(tree).filter(n => ['Card', 'Divider'].includes(n.type)).length, 0);
+  const rows = styled('row', tree);
+  assert.ok(rows.length >= 5);
+  for (const row of rows) {
+    const nativeLabels = nodes(row).filter(n => typeof n.label === 'string');
+    assert.equal(styled('label', row).length + nativeLabels.length, 1);
+    assert.equal(styled('control', row).length, 1);
+  }
+  assert.ok(styled('description', tree).some(n => n.name.endsWith('localStorage')));
+});
+
+test('TV keeps native labels and focusable controls without a second copy of the label', async () => {
+  PotokSDK.platform = { current: 'androidTv' };
+  try {
+    const tree = slot.render().layout;
+    for (const input of nodes(tree).filter(n => ['Input', 'Select'].includes(n.type))) {
+      assert.equal(typeof input.label, 'string');
+      assert.equal(nodes(tree).filter(n => n.type === 'Text' && n.name === input.label).length, 0);
+    }
+    await change('torrentBackend', 'torrserver');
+    assert.equal(field('torrServerPassword').inputType, 'password');
+    assert.equal(field('torrServerPassword').value, '');
+    assert.equal(styled('footer').length, 1);
+    await click('cancel-settings');
+  } finally {
+    delete PotokSDK.platform;
+  }
+});
 
 test('settings tab preserves search and TorrentGo, with no backend credentials in config or layouts', () => {
   assert.equal(slot.slotName, 'settings-tabs');
@@ -61,7 +100,7 @@ test('settings tab preserves search and TorrentGo, with no backend credentials i
 
 test('one draft spans selection and slot rerenders; cancel restores saved values', async () => {
   const before = new Map(local);
-  assert.equal(field('save-settings').disabled, true);
+  assert.equal(field('save-settings'), undefined);
   await change('torrentGoURL', 'https://draft.test');
   await change('searchSource', 'potok');
   await change('searchEngineURL', 'https://engine.test');
@@ -69,6 +108,8 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   await change('torboxApiKey', 'private-new');
   trees.push(slot.render().layout);
   assert.equal(field('save-settings').disabled, false);
+  assert.equal(styled('footer').length, 1);
+  assert.equal(nodes().filter(n => n.id === 'save-settings').length, 1);
   await change('torrentBackend', 'torrentgo');
   assert.equal(field('torrentGoURL').value, 'https://draft.test');
   assert.equal(field('searchEngineURL').value, 'https://engine.test');
@@ -76,7 +117,7 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   await click('cancel-settings');
   assert.equal(field('torrentGoURL').value, 'https://torrent.test');
   assert.equal(field('searchSource').selected, 'jacred');
-  assert.equal(field('save-settings').disabled, true);
+  assert.equal(field('save-settings'), undefined);
   assert.deepEqual(local, before);
 });
 
@@ -87,6 +128,7 @@ test('save commits all changes once; removal can be cancelled', async () => {
   await change('searchSource', 'potok');
   await change('searchEngineURL', 'https://engine.test');
   await click('save-settings');
+  assert.equal(styled('footer').length, 0);
   assert.equal(local.get('searchSource'), 'potok');
   assert.equal(local.get('searchEngineURL'), 'https://engine.test');
   assert.equal(local.get('torrentBackend'), 'realdebrid');
@@ -169,7 +211,7 @@ test('a stale JacRed key from a legacy config cannot follow a new endpoint', asy
   assert.equal(await resolveJacredApiKey(), '');
   assert.doesNotMatch(JSON.stringify(trees.at(-1)), /private-/);
   delete PotokSDK.runtime.context.config.jacredApiKey;
-  await click('cancel-settings');
+  assert.equal(field('cancel-settings'), undefined);
 });
 
 test('a pending login is preserved across a provider switch without appearing in a layout', async () => {
@@ -181,4 +223,48 @@ test('a pending login is preserved across a provider switch without appearing in
   assert.doesNotMatch(JSON.stringify(slot.render()), /private-/);
   await click('save-settings');
   assert.equal(local.get('torboxApiKey'), 'private-pending');
+});
+
+test('new SDK receives one page, native rows, safe keywords and a working reset callback', async () => {
+  const legacy = PotokSDK.ui.components;
+  const original = new Map(local);
+  const scopes = [];
+  PotokSDK.ui.components = new Proxy({}, {
+    get: (_, type) => legacy[type] ?? (props => ({ type, props,
+      id(id) { this.id = id; return this; },
+      children(items) { this.children = items; return this; },
+    })),
+  });
+  PotokSDK.ui.render = (tree, scope) => { trees.push(tree); scopes.push(scope); };
+  try {
+    const sdk = await import('../settings/ui.js?new-sdk');
+    await sdk.initSettings(async () => ({ online: true }));
+    const next = registrations.slots.at(-1);
+    assert.equal(next.id, 'torrents-search-source');
+    const page = next.render().layout;
+    assert.equal(page.type, 'SettingsPage');
+    assert.equal(page.id, 'settings');
+    assert.equal(page.props.title, next.render().label);
+    assert.equal(page.props.replacesConfig, true);
+    assert.equal(page.props.dirty, false);
+    assert.ok(page.props.keywords.includes('TorrServer'));
+    assert.deepEqual(page.children.map(s => s.type), ['SettingsSection', 'SettingsSection']);
+    assert.deepEqual(page.children.map(s => s.props.title), ['potok-torrents:settings.playback', 'potok-torrents:settings.search']);
+    assert.ok(page.children.every(section => section.children.every(row => row.type === 'SettingsRow' && row.props.label)));
+    assert.ok(!nodes(page).some(n => n.type === 'Heading'));
+    await change('torrentBackend', 'realdebrid');
+    await change('realDebridToken', 'private-draft');
+    const edited = trees.at(-1);
+    assert.equal(edited.props.dirty, true);
+    assert.equal(nodes(edited).filter(n => n.type === 'SettingsFooter').length, 1);
+    assert.doesNotMatch(JSON.stringify(edited), /private-/);
+    await edited.props.onReset();
+    assert.equal(trees.at(-1).props.dirty, false);
+    assert.equal(field('realDebridToken'), undefined);
+    assert.equal(field('save-settings'), undefined);
+    assert.deepEqual(local, original);
+    assert.ok(scopes.every(s => s === next.id));
+  } finally {
+    PotokSDK.ui.components = legacy;
+  }
 });
