@@ -1,0 +1,46 @@
+import { PotokSDK } from 'potok-sdk';
+
+const labels = {
+  back:['Назад','Back'], close:['Закрыть','Close'], cancel:['Отмена','Cancel'],
+  watch:['Смотреть','Watch'], search:['Поиск по раздачам','Search releases'],
+  found:['Найдено','Found'], retry:['Повторить','Retry'], refresh:['Обновить','Refresh'],
+  filters:['Фильтры','Filters'], quality:['Качество','Quality'], tracker:['Провайдер','Provider'],
+  allQuality:['Все качества','All qualities'],allSeasons:['Все сезоны','All seasons'],allTrackers:['Все источники','All sources'],
+  seasonNumber:['{{count}} сезон','Season {{count}}'],
+  count_one:['{{count}} источник','{{count}} source'],count_few:['{{count}} источника','{{count}} sources'],
+  count_many:['{{count}} источников','{{count}} sources'],count_other:['{{count}} источников','{{count}} sources'],
+  noSources:['Источник не установлен','No source installed'],extensions:['Открыть расширения','Open extensions'],
+  missing:['Нет в результатах поиска','Missing from search results'],
+  options:['Дополнительно','More options'],closePlayer:['Закрыть просмотр','Close playback'],
+  order:['Изменить порядок серии','Reorder episode'],episodeCount:['{{count}} сер.','{{count}} ep.'],
+  all:['Все','All'], none:['Без сезона','No season'], reset:['Сбросить','Reset'],
+  season:['Сезон','Season'], episode:['Серия','Episode'], files:['Файлы','Files'],
+  seedersDesc:['По популярности','Most popular'], publishDateDesc:['Сначала новые','Newest first'],
+  sizeAsc:['Сначала маленькие','Smallest first'], sizeDesc:['Сначала большие','Largest first'],
+  seeds:['Раздают:','Seeds:'], peers:['Скачивают:','Peers:'], last:['Последняя','Last selected'],
+  failed:['Не удалось выполнить поиск','Search failed'],
+  timeout:['Время поиска истекло. Повторите поиск.','Search timed out. Try again.'],
+  directPermission:['Для поиска с ключом JacRed разрешите прямые запросы в настройках расширения.',
+    'Allow direct requests in extension settings to search with a JacRed key.'],
+  empty:['Потоков не найдено. Попробуйте сменить фильтры.','No streams found. Try changing the filters.'],
+  loading:['Загрузка файлов раздачи...','Loading release files...'],
+  wait:['Получение метаданных может занять до 45 секунд.','Fetching metadata can take up to 45 seconds.'],
+  noFiles:['В раздаче нет видеофайлов','No video files in this release'],
+  inspectError:['Не удалось получить файлы раздачи','Could not load release files'],
+  choose:['Выбор серии','Select an episode'], playError:['Не удалось открыть файл','Could not open file'],
+  hint:['Часть файлов не распознана. Выберите файл для просмотра или укажите серию.','Some files are unidentified. Play a file or assign an episode.'],
+  edit:['Изменить привязки','Edit bindings'], done:['Готово','Done'], pin:['Только этот файл','This file only'],
+  anchor:['Начиная с этого файла','From this file onward'], saving:['Сохраняем…','Saving…'],
+  saveError:['Не удалось сохранить привязку','Could not save binding'],
+  catalogError:['Не удалось загрузить серии','Could not load episodes'],
+  noTargets:['В каталоге нет серий для привязки','No episodes available to assign'],
+  watched:['Просмотрено','Watched'], up:['Выше','Move up'], down:['Ниже','Move down'],
+  unavailable:['Откройте раздачи из карточки фильма или сериала','Open releases from a movie or series'],
+  blocked:['Управление воспроизведением недоступно','Playback control unavailable'],
+  more:['Показать ещё','Show more'], remove:['Убрать привязку','Remove binding'],
+};
+
+PotokSDK.i18n.registerTranslations(Object.fromEntries(['ru','en'].map((lang, index) => [
+  lang, {'torrent-page':Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[index]]))},
+])));
+export const t = (key,values) => PotokSDK.i18n.t(`torrent-page:${key}`,values);

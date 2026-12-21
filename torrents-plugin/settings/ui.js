@@ -1,5 +1,5 @@
 import { PotokSDK } from 'potok-sdk';
-import { credentials, loadForm, safeAddress } from './form.js';
+import { credentials, loadForm } from './form.js';
 
 const { VStack, HStack, Text, Select, Input, Button, Heading } = PotokSDK.ui.components;
 const { SettingsPage, SettingsSection, SettingsRow, SettingsFooter } = PotokSDK.ui.components;
@@ -86,10 +86,9 @@ export async function initSettings(checkConnection) {
   function input(key, labelKey, hint, secret = false) {
     const label = t(`config.${labelKey}`);
     const version = versions[key] || 0;
-    const raw = secret ? '' : form.value(key);
     const control = Input(`${key}-${version}`).id(key)
       .inputType(secret ? 'password' : 'text').disabled(saving)
-      .value(safeAddress(raw) ? raw : '').onChange(value => change(key, value));
+      .value(secret ? '' : form.displayAddress(key)).onChange(value => change(key, value));
     if (!secret) return row(key, label, [control], hint, true);
     const children = [control];
     if (form.changed(key) || form.present(key)) {
@@ -195,14 +194,14 @@ export async function initSettings(checkConnection) {
       const check = action('check-connection', checking ? 'checking' : 'checkConnection', testConnection, 'secondary', checking);
       playback.push(row('connection', `${t('settings.connection')}: ${player.label}`, [check], checkResult && t(checkResult)));
     }
-    const search = [selector('searchSource', [
-      { label: t('settings.searchSourcePotok'), value: 'potok' },
-      { label: t('settings.searchSourceJacred'), value: 'jacred' },
-    ])];
-    if (form.value('searchSource') === 'jacred') {
-      search.push(input('jacredURL', 'jacredUrl', form.changedServer('jacredURL') && t('settings.jacredChange')));
-      search.push(...auth('jacred', true));
-    } else search.push(input('searchEngineURL', 'searchEngineUrl'));
+    const search = [];
+    if (form.value('searchSource') !== 'jacred') {
+      search.push(row('search-provider', t('settings.searchSource'), [
+        action('use-jacred', 'useJacred', () => change('searchSource', 'jacred'), 'secondary'),
+      ]));
+    }
+    search.push(input('jacredURL', 'jacredUrl', form.changedServer('jacredURL') && t('settings.jacredChange')));
+    search.push(...auth('jacred', true));
     const children = [
       section('pt-playback', 'playback', playback),
       section('pt-search', 'search', search),
@@ -219,7 +218,7 @@ export async function initSettings(checkConnection) {
     const page = hasSettings ? SettingsPage({
       title: t('settings.title'),
       keywords: [
-        ...players.map(item => item.label), 'JacRed', 'Potok', 'SearchEngine',
+        ...players.map(item => item.label), 'JacRed',
         t('settings.playback'), t('settings.search'), t('settings.authorization'),
       ],
       replacesConfig: true,

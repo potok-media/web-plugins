@@ -5,6 +5,7 @@ import { getEpisodes } from '../data/episodes.js';
 import { getPlaybackInfo } from '../data/playback.js';
 import { saveEpisodeBinding, clearFileOverride } from '../data/overrides.js';
 import { search } from '../data/search.js';
+import { TorrentParser } from '../utils/parser.js';
 
 const hash = 'a'.repeat(40);
 const stream = { hash, title: 'Show Season 1' };
@@ -42,6 +43,7 @@ function layout(workId = 'work') {
 
 function mockEpisodeTransport({
   saved = {},
+  seasonMap = { _: { season: 2, offset: -12 } },
   unavailable = false,
   resolve = resolution,
   layoutWork = 'work',
@@ -52,7 +54,7 @@ function mockEpisodeTransport({
   const calls = [];
   PotokSDK.http.request = async ({ url, method, body }) => {
     calls.push({ method: method.toLowerCase(), url, body });
-    if (method === 'GET' && url.includes('/overrides/')) return response({ seasonMap: { _: { season: 2, offset: -12 } }, fileMap: saved });
+    if (method === 'GET' && url.includes('/overrides/')) return response({ seasonMap, fileMap: saved });
     if (method === 'GET' && url.includes('/layout?')) return response(layout(layoutWork));
     if (url === 'https://torrent.test/api/torrents') {
       return response({ hash, items: files, audioFiles, subtitleFiles });
@@ -67,6 +69,102 @@ function mockEpisodeTransport({
   };
   return calls;
 }
+
+test('SearchEngine keeps unparsed releases and independent quality tags in a mixed batch', async t => {
+  const parse = TorrentParser.extractSeasonEpisode;
+  t.mock.method(TorrentParser, 'extractSeasonEpisode', title => {
+    if (title.includes('opaque')) throw new Error('parser');
+    return parse(title);
+  });
+  PotokSDK.http.stream = async (_, chunk) => {
+    chunk(JSON.stringify({type:'batch',results:[
+      {id:hash,title:'Show opaque 1080p'}, {id:'b'.repeat(40),title:'Show S02E03'},
+    ]}) + '\n');
+    return response(null);
+  };
+  const rows = await search({title:'Show', type:'tv',season:2});
+  assert.deepEqual(rows.map(row=>row.season),[undefined,2]);
+  assert.equal(rows[0].resolution,'1080p');
+});
+
+test('unknown single file uses its real ID, original name and file progress despite parser failures', async t => {
+  const fail = () => { throw new Error('parser'); };
+  for (const method of ['extractSeasonEpisode','parseEpisode','cleanTitles']) t.mock.method(TorrentParser,method,fail);
+  mockEpisodeTransport({files:[{id:17,title:'Display',path:'Folder\\Original.mkv'}],audioFiles:[{id:19,path:'Dub.mka'}]});
+  const {episodes} = await getEpisodes(stream,context);
+  assert.equal(episodes[0].fileName,'Original.mkv');
+  assert.equal(episodes[0].episode,undefined);
+  const info = await getPlaybackInfo({stream,episodes,context});
+  assert.match(info.streamUrl,/files\/17\/hls\/master.m3u8\?xa=19$/);
+  assert.equal(info.progressId,`${hash}:17`);
+  assert.equal(info.videoId,undefined);
+  assert.equal(info.episode,undefined);
+  assert.equal(info.season,undefined);
+  assert.match(info.title,/Original\.mkv/);
+});
+
+test('partial parsing keeps every file, manual targets and explicit selection without guessing', async t => {
+  t.mock.method(TorrentParser,'parseEpisode',path => path.endsWith('B.mkv') ? {season:2,episode:3} : null);
+  t.mock.method(TorrentParser,'cleanTitles',files => files.slice(0,1));
+  mockEpisodeTransport({files:['A','B','C'].map((name,i)=>({id:i+5,path:`Show ${name}.mkv`})),
+    saved:{7:{mode:'pin',armTarget}}});
+  const {episodes} = await getEpisodes({hash,title:'Show'},context);
+  assert.deepEqual(episodes.map(row=>row.id),['5','6','7']);
+  assert.equal(episodes[0].episode,undefined);
+  assert.equal(episodes[1].rawEpisode,3);
+  assert.equal(episodes[2].videoId,'ep');
+  await assert.rejects(getPlaybackInfo({stream,episodes,context}));
+  await assert.rejects(getPlaybackInfo({stream,episodes,context,activeEpisodeId:'9'}));
+  const info = await getPlaybackInfo({stream,episodes,context,activeEpisodeId:'6'});
+  assert.equal(info.fileIndex,'6');
+  assert.equal(info.episode,undefined);
+  assert.equal(info.season,undefined);
+  assert.equal(info.videoId,undefined);
+  assert.match(info.title,/Show B\.mkv/);
+});
+
+test('TorrentGo builds the 3/5 queue without probing neighbours and resumes by file only', async () => {
+  const calls = mockEpisodeTransport({files:Array.from({length:12},(_,i)=>({id:i+10,path:`Video ${String.fromCharCode(65+i)}.mkv`}))});
+  const {episodes} = await getEpisodes(stream,context);
+  const info = await getPlaybackInfo({stream,episodes,context,activeEpisodeId:'15'});
+  assert.equal(calls.length,2);
+  assert.equal(info.playlistIndex,3);
+  assert.deepEqual(info.playlist.map(row=>row.id),['12','13','14','15','16','17','18','19','20']);
+  assert.equal(info.playlist[4].progressId,`${hash}:16`);
+  assert.match(info.playlist[4].streamUrl,/files\/16\/hls/);
+  assert.equal(info.playlist[4].session.file,'16');
+  const {resumePlayback} = await import('../data/playback.js');
+  const resumed = await resumePlayback({sourceStream:info.sourceStream,fileIndex:'16',context});
+  assert.equal(resumed.progressId,`${hash}:16`);
+  await assert.rejects(resumePlayback({sourceStream:info.sourceStream,fileIndex:'99',context}));
+});
+
+test('multi-season folders cannot supply a guessed catalog match or false progress',async()=>{
+  mockEpisodeTransport({files:[{id:2,path:'02.mkv'}],seasonMap:{}});
+  const media = {titleId:'mal:1',mediaId:'mal:1',parts:[{id:'mal:1',videos:[{id:'wrong',season:1,episode:2}]}]};
+  const release = {hash,title:'Show S01-03'};
+  const {episodes} = await getEpisodes(release,{type:'tv',media});
+  assert.equal(episodes[0].videoId,undefined);
+  assert.equal(episodes[0].fileName,'02.mkv');
+  const info = await getPlaybackInfo({stream:release,episodes,context:{type:'tv',media}});
+  assert.equal(info.episode,undefined);
+  assert.equal(info.videoId,undefined);
+});
+
+test('a stale release selection cannot resolve against a different TorrentGo identity',async()=>{
+  await assert.rejects(getPlaybackInfo({stream,context,episode:{id:'3',torrentHash:'b'.repeat(40)}}));
+  await assert.rejects(getPlaybackInfo({stream,context,episodes:[{id:'3'},{id:'3'}],activeEpisodeId:'3'}));
+  await assert.rejects(getPlaybackInfo({stream,context,episode:{id:'0'}}));
+});
+
+test('malformed parser results do not turn null or non-numeric fields into coordinates',async t=>{
+  t.mock.method(TorrentParser,'parseEpisode',()=>({season:null,episode:'3'}));
+  mockEpisodeTransport({files:[{id:2,path:'Sample.mkv'}],seasonMap:{}});
+  const {episodes:[row]} = await getEpisodes({hash,title:'Show'},context);
+  assert.equal(row.season,undefined);
+  assert.equal(row.episode,undefined);
+  assert.equal(row.rawEpisode,undefined);
+});
 
 test('SDK snapshot maps exact coordinates without ARM or per-season requests', async () => {
   const calls = mockEpisodeTransport({files:[{id:'7',path:'Bleach.S02E41.mkv',title:'Bleach.S02E41.mkv'}]});
@@ -190,7 +288,7 @@ test('a foreign saved target stays stored and cannot overwrite a file title', as
   const saved = {1:{mode:'pin',armTarget:{...armTarget, workId:'other-work'}}};
   mockEpisodeTransport({ saved });
   const result = await getEpisodes(stream, context);
-  assert.equal(result.episodes[0].title, '24.5.mkv');
+  assert.equal(result.episodes[0].title, 'Show - 24.5.mkv');
   assert.equal(result.episodes[0].videoId, undefined);
   assert.equal(result.episodes[0].resolutionState, 'ambiguous');
   assert.deepEqual(result.fileMap,saved);
@@ -201,6 +299,8 @@ test('manual mapping rejects wrong work, scope or a target without entryId befor
   await assert.rejects(saveEpisodeBinding(stream, context, { fileId: '1', mode: 'pin', armTarget: { ...armTarget, workId: 'other' } }));
   await assert.rejects(saveEpisodeBinding(stream, context, { fileId: '1', mode: 'anchor', armTarget, scopeFileIds: ['2'] }));
   await assert.rejects(saveEpisodeBinding(stream, context, { fileId: '1', mode: 'pin', armTarget: { workId: 'work', episodeId: 'ep' } }));
+  await assert.rejects(saveEpisodeBinding(stream, context, { fileId: '1', mode: 'pin', armTarget: {...armTarget,episodeId:'missing'} }));
+  await assert.rejects(saveEpisodeBinding(stream, context, { fileId: '1', mode: 'anchor', armTarget,scopeFileIds:['2','1'] }));
   assert.deepEqual(calls, []);
 });
 

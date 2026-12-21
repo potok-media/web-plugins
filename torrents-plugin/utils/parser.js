@@ -1,4 +1,44 @@
 export class TorrentParser {
+  // Only metadata parsing is optional. Transport, URL construction and access
+  // checks must propagate their own errors.
+  static evidence(read) {
+    try { return read() ?? {}; } catch { return {}; }
+  }
+
+  static parseRelease(value) {
+    const rawTitle = typeof value === 'string' ? value : '';
+    const title = rawTitle.slice(0,4096);
+    const parsed = this.evidence(() => this.extractSeasonEpisode(title));
+    const quality = this.evidence(() => this.extractQualityTags(title));
+    const lower = title.toLowerCase().replace('blu-ray','bluray');
+    const source = ['web-dl','webrip','bluray','bdrip','hdrip','dvdrip'].find(s=>lower.includes(s));
+    const hdr = lower.replace('hdrip','').includes('hdr') ? 'HDR'
+      : lower.includes('dolby vision') || lower.includes(' dv ') ? 'DV' : undefined;
+    const badges = [quality.resolution,source?.toUpperCase(),hdr,quality.year && String(quality.year)].filter(Boolean);
+    const audio = [...new Set((title.match(/\b(?:dub|lostfilm|anilibria|anidub)\b/gi) || []).map(s=>s.toLowerCase()))]
+      .map(s=>({dub:'DUB',lostfilm:'LostFilm',anilibria:'AniLibria',anidub:'AniDub'})[s]);
+    const iso = title.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0]
+      ?? title.match(/\b\d{2}\.\d{2}\.\d{4}\b/)?.[0].split('.').reverse().join('-');
+    const date = iso && Number.isFinite(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso) ? iso : undefined;
+    return {rawTitle,...parsed,...quality,badges,audio,date};
+  }
+
+  static enrichRelease(row) {
+    const parsed = this.evidence(()=>this.parseRelease(row.title));
+    const season = Number.isInteger(parsed.season) && parsed.season > 0 ? parsed.season : undefined;
+    const seasons = Array.isArray(parsed.seasons) ? parsed.seasons.filter(n=>Number.isInteger(n) && n>0) : [];
+    const tags = new Set(row.tags);
+    if (parsed.resolution) tags.add(parsed.resolution);
+    if (typeof parsed.codec === 'string') tags.add(parsed.codec.toUpperCase());
+    if (parsed.year) tags.add(String(parsed.year));
+    if (parsed.kind === 'ova') tags.add(parsed.ovaNumber ? `OVA-${parsed.ovaNumber}` : 'OVA');
+    if (parsed.kind === 'movie') tags.add('Movie');
+    return {...row,parsedKind:parsed.kind,ovaNumber:parsed.ovaNumber,season,
+      seasons:seasons.length ? seasons : season ? [season] : undefined,
+      episode:parsed.episode,resolution:parsed.resolution,codec:parsed.codec,year:parsed.year,
+      badges:parsed.badges,tags:[...tags]};
+  }
+
   // extractSeasonEpisode pulls season + episode from ONE name segment. Order is the whole trick:
   //   1) EPISODE ranges/markers are consumed FIRST, so a range like "1-8" / "01-11 из 11" is never misread
   //      as a season (the old greedy `(\d)-(\d)` = season-episode rule caused "Сезон:4 / Серии:1-8" → S1).
@@ -11,23 +51,27 @@ export class TorrentParser {
     // below as season 20 + episode 108 (etc.), collapsing every same-resolution file onto one episode. We do
     // NOT cap the NxM number range low — a season can hold ~100 episodes — so resolutions are removed by their
     // 3-4-digit dimensions instead: real anime NxM markers («05x01») are 1-2 digits per side and survive.
-    const s = (title || "")
+    const s = String(title || "").slice(0,4096)
       .replace(/_/g, " ")
-      .replace(/\b\d{3,4}\s*[x×]\s*\d{3,4}\b/gi, " ")   // 1920x1080 / 1280×720 → gone
+      .replace(/\b\d{3,4}\s*[xх×]\s*\d{3,4}\b/gi, " ")
+      .replace(/\b(?:\d{4}-\d\d-\d\d|\d\d\.\d\d\.\d{4}|[57]\.1)\b/g," ")
+      .replace(/((?:сезон|season)\s*\d+)\s+(?:из|of)\s+\d+/gi,'$1')
       .replace(/\b(?:2160|1080|720|576|480)[pi]\b/gi, " "); // 1080p / 720i → gone
     let episode, episodeEnd, kind, ovaNumber;
 
     // --- episodes first (so a range never leaks into the season) ---
-    const em = s.match(/сери[ияйю]\s*[:.№]?\s*(\d{1,4}(?:\.\d+)?)\s*[-–]\s*\d{1,4}/i)              // Серии: 1-8
+    const em = s.match(/сери[ияйю]\s*[:.№]?\s*(\d{1,4}(?:\.\d+)?)/i)
+      || s.match(/(?:^|[^a-zа-яё0-9])e(\d{1,4})(?!\d)/i)
       || s.match(/\[\s*(\d{1,4}(?:\.\d+)?)\s*[-–]\s*\d{1,4}\s*(?:из|of)\b/i)                        // [01-11 из 11]
       || s.match(/(?:^|[^a-zа-яё0-9])(?:ep|episode|эпизод)\s*[:.№]?\s*(\d{1,4}(?:\.\d+)?)/i)         // Ep 3 / эпизод 5
       || s.match(/(\d{1,4}(?:\.\d+)?)\s*(?:из|of)\s*\d{1,4}/i)                                       // 11 из 11
       || s.match(/(\d{1,4}(?:\.\d+)?)\s*сери[ияйю]/i)                                               // 5 серия
       || s.match(/(?:^|[^a-zа-яё0-9])s\d{1,2}[\s._-]*e(\d{1,4}(?:\.\d+)?)/i)                         // S04E01 / S04.E01 → episode 1
-      || s.match(/[\s._]-\s*(\d{1,4}(?:\.\d+)?)(?:v\d+)?(?=[\s._([]|$)/i);                           // «Name - 01» / «Name - 01v2 (» (fansub style)
+      || s.match(/[\s._]-\s*(?!(?:19\d\d|20\d\d|1080|2160|720)\b)(\d{1,4}(?:\.\d+)?)(?:v\d+)?(?=[\s._([]|$)/i);
     if (em) episode = Number(em[1]);
     // Display hints only: the ARM resolver receives the untouched path and owns canonical matching.
-    const range = s.match(/(?:^|[^a-zа-яё0-9])s\d{1,3}[\s._-]*e(\d{1,4}(?:\.\d+)?)[\s._]*[-–~][\s._]*e?(\d{1,4}(?:\.\d+)?)(?!\d)/i)
+    const range = s.match(/(?:^|[^a-zа-яё0-9])(?:s\d{1,3}[\s._-]*e|\d{1,2}x)(\d{1,4}(?:\.\d+)?)[\s._]*(?:[-–~][\s._]*e?|e)(\d{1,4}(?:\.\d+)?)(?!\d)/i)
+      || s.match(/\[\s*(\d{1,4})\s*[-–]\s*(\d{1,4})\s*(?:из|of)/i)
       || s.match(/(?:^|[^a-zа-яё0-9])(?:ep|episode|эпизод|серии)\s*[:.№]?\s*(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(?:e|ep)?(\d{1,4}(?:\.\d+)?)(?!\d)/i);
     if (range) { episode = Number(range[1]); episodeEnd = Number(range[2]); }
 
@@ -60,7 +104,7 @@ export class TorrentParser {
     // Numbered specials normally use SP 03 / Special 3 instead of an episode marker. Preserve that number as
     // episode evidence so ARM can match within a special group without pretending that the group is season 0.
     if (episode === undefined && !ovaM) {
-      const specialM = s.match(/(?:^|[^a-zа-яё0-9])(?:specials?|sp|спэшл|спешл|спецвыпуск|bonus|бонус)[\s._:#()-]*(\d{1,4}(?:\.\d+)?)(?!\d)/i);
+      const specialM = s.match(/(?:^|[^a-zа-яё0-9])(?:specials?|sp|спэшл|спешл|спецвыпуск|bonus|бонус)[\s._:#№()-]*(\d{1,4}(?:\.\d+)?)(?!\d)/i);
       if (specialM) episode = Number(specialM[1]);
     }
 
@@ -73,8 +117,12 @@ export class TorrentParser {
     // TV season). Non-OVA specials (NCED/спэшл) run these so their explicit season, if any, survives.
     if (kind !== "ova" && kind !== "movie") {
       if ((m = s.match(/(\d{1,2})\s*(?:[-–]\s*(\d{1,2})\s*)?сезон/i))) { season = +m[1]; seasonEnd = m[2] ? +m[2] : undefined; } // 5 сезон / 1-4 сезон
-      else if ((m = s.match(/(?:сезон|season)\s*[:.№]?\s*(\d{1,2})/i))) { season = +m[1]; }                                     // Сезон: 4 / season 5
-      else if ((m = s.match(/(\d{1,2})(?:st|nd|rd|th)\s+season/i))) { season = +m[1]; }                                          // «2nd Season» / «3rd Season» (AniLibria)
+      else if ((m = s.match(/(?:сезоны?|seasons?)\s*[:.№]?\s*(\d{1,2})(?!\d)(?:\s*[-–]\s*(\d{1,2}))?/i))) {
+        season = +m[1]; seasonEnd = m[2] ? +m[2] : undefined;
+      } else if ((m = s.match(/(\d{1,2})(?:st|nd|rd|th)[\s.]+season/i))) { season = +m[1]; }
+      else if ((m = s.match(/(?:^|[^a-zа-яё0-9])s(\d{1,2})\s*[-–]\s*s?(\d{1,2})(?!\d)/i))) {
+        season = +m[1]; seasonEnd = +m[2];
+      }
     }
     // WEAKER markers (ТВ-N / S01 / NxM / «!»-anchored bare number): ambiguous on OVA/special titles where a bare
     // number is usually noise, so they stay skipped there. Only fill a season not already found above.
@@ -82,7 +130,6 @@ export class TorrentParser {
       if ((m = s.match(/(?:^|[^a-zа-яё0-9])(?:тв|tv)[\s._-]*(\d{1,2})/i))) { season = +m[1]; }                                    // ТВ-2 / TV 2
       else if ((m = s.match(/(?:^|[^a-zа-яё0-9])s(\d{1,2})(?:\s*[-–]\s*s?(\d{1,2}))?/i))) { season = +m[1]; seasonEnd = m[2] ? +m[2] : undefined; } // S01 / S01-05 (S01E05-safe: no trailing anchor)
       else if ((m = s.match(/(\d{1,2})x\d{1,4}/i))) { season = +m[1]; }                                                          // 05x01 → season 5
-      else if ((m = s.match(/[!！]\s+(\d{1,2})(?=\s|:|$|\/|\[|,)/))) { season = +m[1]; }                                          // «…wo! 3» / «…мир! 3 [»
     }
 
     if (episode === undefined) { const xm = s.match(/(?:^|[^\d])\d{1,2}x(\d{1,4}(?:\.\d+)?)/i); if (xm) episode = Number(xm[1]); }
@@ -110,11 +157,11 @@ export class TorrentParser {
   // keeps its quality tags + quality filter with NO LLM. Audio/dubbing-studio extraction is intentionally
   // absent — that's open-ended semantics regex can't do reliably (the one thing the dropped AI path was for).
   static extractQualityTags(title) {
-    const s = title || "";
+    const s = String(title || '').slice(0,4096).replace(/_/g,' ');
     let resolution, codec, year;
 
-    if (/\b2160p\b|\b4k\b|\buhd\b/i.test(s)) resolution = "2160p";
-    else if (/\b1080p\b|\bfull\s?hd\b|\bfhd\b/i.test(s)) resolution = "1080p";
+    if (/\b2160p\b|\b4k\b|\buhd\b|\b3840\s*[xх×]\s*2160\b/i.test(s)) resolution = "2160p";
+    else if (/\b1080p\b|\bfull\s?hd\b|\bfhd\b|\b1920\s*[xх×]\s*1080\b/i.test(s)) resolution = "1080p";
     else if (/\b720p\b/i.test(s)) resolution = "720p";
     else if (/\b480p\b/i.test(s)) resolution = "480p";
 
@@ -123,8 +170,10 @@ export class TorrentParser {
     else if (/\bx264\b/i.test(s)) codec = "x264";
     else if (/\b(?:avc|h\.?\s?264)\b/i.test(s)) codec = "h264";
     else if (/\bav1\b/i.test(s)) codec = "av1";
+    else if (/\bvp9\b/i.test(s)) codec = "vp9";
 
-    const ym = s.match(/\b(?:19|20)\d{2}\b/); // first year wins (== "earliest" for a 2019-2026 range)
+    const ym = s.replace(/^\s*(?:19|20)\d{2}\b(?:\s*\/\s*(?:19|20)\d{2}\b)?/,'').replace(/\b\d{3,4}\s*[xх×]\s*\d{3,4}\b/gi,' ')
+      .match(/\b(?:19|20)\d{2}\b/);
     if (ym) year = parseInt(ym[0], 10);
 
     return { resolution, codec, year };
@@ -138,16 +187,16 @@ export class TorrentParser {
   ) {
     const isSerial = mediaType === "tv";
     const info = {
+      rawTitle: path,
       episode: undefined,
       season: undefined,
       seasons: undefined,
       isSerial
     };
 
-    const cleanPath = String(path || "").replace(/\\/g, "/").replace(/_/g, " ");
+    const cleanPath = String(path || "").slice(-8192).replace(/\\/g, "/").replace(/_/g, " ");
     const parts = cleanPath.split("/");
     const fileName = parts[parts.length - 1] || "";
-    const folderName = parts.length > 1 ? parts[parts.length - 2] : "";
 
     // 1. Parse the filename (season + episode). `seasons` carries the full array for multi-season packs.
     const fromName = TorrentParser.extractSeasonEpisode(fileName);
@@ -159,9 +208,9 @@ export class TorrentParser {
     info.ovaNumber = fromName.ovaNumber;
 
     // 2. Fall back to the folder name for a still-missing season (e.g. "Season 2/01.mkv").
-    if (folderName && info.season === undefined) {
-      const fromFolder = TorrentParser.extractSeasonEpisode(folderName);
-      if (fromFolder.season !== undefined) { info.season = fromFolder.season; info.seasons = fromFolder.seasons; }
+    if (info.season === undefined) {
+      const candidates = new Set(parts.slice(0,-1).flatMap(folder=>TorrentParser.extractSeasonEpisode(folder).seasons || []));
+      if (candidates.size === 1) { info.seasons = [...candidates]; info.season = info.seasons[0]; }
     }
 
     // 2b. Folder-signal specials: a file living under an NC / Specials / OVA / Extras / … folder is a special →
@@ -172,17 +221,12 @@ export class TorrentParser {
       if (parts.slice(0, -1).some((seg) => SPECIAL_FOLDER.test(seg.trim()))) info.season = 0;
     }
 
-    // Default season for non-serials or if missing
-    if (info.season === undefined) {
-      info.season = isSerial ? undefined : 0;
-    }
-
-    // Special case: episode number at the very beginning of filename (e.g. "01.mkv")
-    if (info.episode === undefined) {
-      const startDigitsMatch = fileName.match(/^(\d{1,4}(?:\.\d+)?)\b/);
+    // A numeric stem is evidence; a number at the start of a title is not.
+    if (isSerial && info.episode === undefined) {
+      const startDigitsMatch = fileName.match(/^(\d{1,4}(?:\.\d+)?)(?:\.[a-z][a-z0-9]{1,4})?$/i);
       if (startDigitsMatch && startDigitsMatch[1]) {
         const value = Number(startDigitsMatch[1]);
-        if (!isNaN(value)) {
+        if (!(value>=1900 && value<=2099) && ![720,1080,2160,5.1,7.1].includes(value)) {
           info.episode = value;
         }
       }

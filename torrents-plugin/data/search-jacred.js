@@ -8,7 +8,7 @@ import { get } from '../utils/http.js';
 // JacRed returns: { tracker, url, title, size, sizeName, createTime, updateTime, sid, pir,
 //                   magnet, name, originalname, relased, videotype, quality, voices, seasons, types }
 
-function mapJacredItem(item, query) {
+function mapJacredItem(item) {
   // Compute hash from magnet or url
   let hash = '';
   if (item.magnet) {
@@ -19,8 +19,8 @@ function mapJacredItem(item, query) {
     hash = urlMatch ? urlMatch[2].toLowerCase() : '';
   }
 
-  const bt = {
-    title: item.title || item.name || '',
+  const bt = TorrentParser.enrichRelease({
+    title: [item.title,item.name].find(value=>typeof value === 'string' && value.trim())?.trim() || '',
     url: item.url || '',
     magnet: item.magnet || '',
     size: item.size || 0,
@@ -36,33 +36,13 @@ function mapJacredItem(item, query) {
     hash,
     publishDate: item.createTime || '',
     tags: [],
-  };
-
-  // Enrich from title using the same parser as the SearchEngine search
-  const parsed = TorrentParser.extractSeasonEpisode(item.title || '');
-  bt.parsedKind = parsed.kind;
-  bt.ovaNumber = parsed.ovaNumber;
-  bt.season = (Number.isInteger(parsed.season) && parsed.season > 0) ? parsed.season : undefined;
-  bt.seasons = (parsed.seasons && parsed.seasons.length > 0)
-    ? parsed.seasons
-    : (bt.season !== undefined ? [bt.season] : undefined);
-  bt.episode = parsed.episode;
-
-  const quality = TorrentParser.extractQualityTags(item.title || '');
-  bt.resolution = quality.resolution;
-  bt.codec = quality.codec;
-  bt.year = quality.year;
+  });
 
   // Add extra metadata as tags
   const tagsSet = new Set(bt.tags);
-  if (quality.resolution) tagsSet.add(quality.resolution);
-  if (quality.codec) tagsSet.add(quality.codec.toUpperCase());
-  if (quality.year) tagsSet.add(String(quality.year));
-  if (parsed.kind === 'ova') tagsSet.add(parsed.ovaNumber ? 'OVA-' + parsed.ovaNumber : 'OVA');
-  else if (parsed.kind === 'movie') tagsSet.add('Movie');
 
   // Map videotype to resolution tag
-  if (item.videotype) {
+  if (typeof item.videotype === 'string' && item.videotype) {
     tagsSet.add(item.videotype.toUpperCase());
   }
 
@@ -103,12 +83,13 @@ function mapJacredItem(item, query) {
 
 // --- JacRed search -------------------------------------------------------------
 export async function search(query, onProgress) {
-  const jacredUrl = await resolveJacredUrl();
-  if (!jacredUrl) {
+  const configuredUrl = await resolveJacredUrl();
+  const apiKey = await resolveJacredApiKey();
+  // Match the settings form's default, but never move a key to another host.
+  if (!configuredUrl && apiKey) {
     throw new Error(PotokSDK.i18n.t('potok-torrents:errors.noJacredUrl'));
   }
-
-  const apiKey = await resolveJacredApiKey();
+  const jacredUrl = configuredUrl || 'https://jacred.stream';
   const queryTitle = query.title || '';
   if (!queryTitle) return [];
 
@@ -118,12 +99,22 @@ export async function search(query, onProgress) {
 
   const headers = {};
   if (apiKey) {
+    // A broker denial during resolveEffect can leave the original invocation
+    // pending. Reject inside the provider before handing any key to the host.
+    const grants = PotokSDK.runtime.context?.permissions;
+    if (!Array.isArray(grants) || !grants.includes('http-direct') || !grants.includes('http-proxy')) {
+      const error = new Error('JacRed requires http-proxy and http-direct');
+      error.code = 'JACRED_PERMISSION';
+      throw error;
+    }
     headers['x-api-key'] = apiKey;
   }
 
   let response;
   try {
-    response = await get(url, headers, 30_000);
+    response = apiKey
+      ? await PotokSDK.http.request({url,method:'GET',headers,directOnly:true,timeoutMs:30_000})
+      : await get(url, headers, 30_000);
   } catch {
     throw new Error(PotokSDK.i18n.t('potok-torrents:errors.backendUnavailable'));
   }
@@ -143,7 +134,7 @@ export async function search(query, onProgress) {
   if (!Array.isArray(items) || items.length === 0) return [];
 
   // Map JacRed items to RawStreamPayload format
-  const mapped = items.map(item => mapJacredItem(item, query));
+  const mapped = items.filter(Boolean).map(mapJacredItem);
 
   if (typeof onProgress === 'function') {
     onProgress(mapped);

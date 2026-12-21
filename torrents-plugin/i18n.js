@@ -17,7 +17,7 @@ PotokSDK.i18n.registerTranslations({
         torboxApiKey: "TorBox API key",
         realDebridToken: "Real-Debrid token",
         torrentGoUrl: "TorrentGo Address",
-        searchEngineUrl: "SearchEngine Address",
+        searchEngineUrl: "Legacy search server address",
         jacredUrl: "JacRed API URL",
         jacredApiKey: "JacRed API Key (optional)"
       },
@@ -27,7 +27,7 @@ PotokSDK.i18n.registerTranslations({
         backendUnavailable: "Could not connect to the selected torrent player.",
         invalidAddress: "Enter a server address without credentials, query parameters or fragments.",
         storage: "Could not read or save settings on this device.",
-        noSearchUrl: "SearchEngine address is not configured.",
+        noSearchUrl: "The search server is not configured.",
         noTorrUrl: "TorrentGo address is not configured.",
         torrGoError: "TorrentGo error (status {{status}})",
         noMediaFiles: "No supported media files found in the torrent.",
@@ -72,7 +72,8 @@ PotokSDK.i18n.registerTranslations({
         checking: "Testing…",
         connected: "Connection successful",
         searchSource: "Search source",
-        searchSourcePotok: "Potok",
+        useJacred: "Switch to JacRed",
+        searchSourcePotok: "Potok (legacy)",
         searchSourceJacred: "JacRed",
         searchSourceTitle: "Search Settings"
       },
@@ -84,7 +85,6 @@ PotokSDK.i18n.registerTranslations({
       },
       ui: {
         seasonNotDetected: "Season not detected",
-        correctSeason: "Correct season",
         subtitles: "Subtitles",
         file: "File",
         episode: "Episode",
@@ -107,7 +107,7 @@ PotokSDK.i18n.registerTranslations({
         torboxApiKey: "Ключ API TorBox",
         realDebridToken: "Токен Real-Debrid",
         torrentGoUrl: "Адрес TorrentGo",
-        searchEngineUrl: "Адрес SearchEngine",
+        searchEngineUrl: "Адрес прежнего сервера поиска",
         jacredUrl: "JacRed API URL",
         jacredApiKey: "JacRed API Key (необязательно)"
       },
@@ -117,7 +117,7 @@ PotokSDK.i18n.registerTranslations({
         backendUnavailable: "Не удалось подключиться к выбранному торрент-плееру.",
         invalidAddress: "Введите адрес сервера без логина, пароля, параметров запроса и фрагмента.",
         storage: "Не удалось прочитать или сохранить настройки на этом устройстве.",
-        noSearchUrl: "Адрес поисковика SearchEngine не настроен.",
+        noSearchUrl: "Сервер поиска не настроен.",
         noTorrUrl: "Адрес торрент-плеера TorrentGo не настроен.",
         torrGoError: "Ошибка TorrentGo (статус {{status}})",
         noMediaFiles: "В раздаче не найдено поддерживаемых медиафайлов.",
@@ -162,7 +162,8 @@ PotokSDK.i18n.registerTranslations({
         checking: "Проверяем…",
         connected: "Соединение установлено",
         searchSource: "Источник поиска",
-        searchSourcePotok: "Potok",
+        useJacred: "Перейти на JacRed",
+        searchSourcePotok: "Potok (устарел)",
         searchSourceJacred: "JacRed",
         searchSourceTitle: "Настройки поиска"
       },
@@ -174,7 +175,6 @@ PotokSDK.i18n.registerTranslations({
       },
       ui: {
         seasonNotDetected: "Сезон не определен",
-        correctSeason: "Исправить сезон",
         subtitles: "Субтитры",
         file: "Файл",
         episode: "Серия",

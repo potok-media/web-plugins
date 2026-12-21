@@ -7,6 +7,7 @@ import { getPlaybackInfo, refreshStreamUrl } from '../data/playback.js';
 import { cleanHash } from '../utils/hash.js';
 import { get, post } from '../utils/http.js';
 import { checkConnection } from '../utils/status.js';
+import { TorrentParser } from '../utils/parser.js';
 
 const hash = 'a'.repeat(40);
 const context = { title:'Show', type:'tv', tmdbId:42 };
@@ -32,6 +33,36 @@ function transport(torrentBackend, handle, rows = [release]) {
   };
   return calls;
 }
+
+test('JacRed displays and parses the same nonblank title even without types', async () => {
+  const rows = [{title:'',name:'Show S02'}, {title:'   ',name:' Show S03 '}, {}, {title:'  Show S04 ',name:'ignored'}];
+  transport('torrentgo',()=>assert.fail(),rows.map((row,i)=>({...row,magnet:`magnet:?xt=urn:btih:${String(i).repeat(40)}`})));
+  const results = await search(context);
+  assert.deepEqual(results.map(r=>[r.title,r.season]),[['Show S02',2],['Show S03',3],['',undefined],['Show S04',4]]);
+  assert.equal(results[2].hash,'2'.repeat(40));
+});
+
+test('JacRed partial parse to Real-Debrid: lone unknown file zero plays and refreshes by ID', async t => {
+  t.mock.method(TorrentParser,'extractSeasonEpisode',()=>null);
+  t.mock.method(TorrentParser,'extractQualityTags',()=>{throw new Error('quality');});
+  const hash = 'd'.repeat(40);
+  const task = {id:'T0',hash,status:'downloaded',progress:100,links:['https://real-debrid.com/d/zero']};
+  transport('realdebrid',url=>{
+    if (url.pathname.endsWith('/torrents')) return sdk([task]);
+    if (url.pathname.endsWith('/info/T0')) return sdk({...task,files:[{id:0,path:'/Original.mkv',bytes:50,selected:1}]});
+    if (url.pathname.endsWith('/unrestrict/link')) return sdk({download:signed,filesize:50});
+    throw new Error('unexpected URL');
+  },[{magnet:`magnet:?xt=urn:btih:${hash}`,title:'Opaque'}]);
+  const [stream] = await search(context);
+  const {episodes} = await getEpisodes(stream,context);
+  const info = await getPlaybackInfo({stream,episodes,context});
+  assert.equal(info.fileIndex,'realdebrid.0');
+  assert.equal(info.playlist[0].title,'Original.mkv');
+  assert.equal(info.playlist[0].episode,undefined);
+  assert.equal(info.playlist[0].streamUrl,signed);
+  assert.deepEqual(info.sourceStream,{backend:'realdebrid',hash});
+  assert.equal((await refreshStreamUrl(info)).streamUrl,signed);
+});
 
 test('TorBox: cache-only multipart after selection, files and fresh links preserve index zero', async () => {
   const task = { id:42, hash, download_present:true, download_finished:true, files:[
@@ -127,6 +158,36 @@ test('TorrServer: preserve actual sorted ID and Basic auth, resume by hash on an
   assert.equal(next.find(r=>r.url.endsWith('/torrents')).url,'https://second.test/torrents');
 });
 
+test('legacy history with only a public hash stays on TorrentGo after backend switch',async()=>{
+  const calls = transport('torbox',url=>{
+    assert.equal(url.host,'torrent.test');
+    return sdk({hash,items:[{id:'18',path:'Movie.mkv'}]});
+  });
+  const stream = {title:'Movie',hash};
+  const resumeContext = {...context,lastSource:{streamHash:hash,fileIndex:'18'}};
+  const {episodes} = await getEpisodes(stream,resumeContext);
+  const info = await getPlaybackInfo({stream,context:resumeContext,episodes,activeEpisodeId:'18'});
+  assert.deepEqual(info.sourceStream,{backend:'torrentgo',hash});
+  assert.equal(info.progressId,`${hash}:18`);
+  assert.equal(calls.length,2);
+  const conflict = {...resumeContext,lastSource:{streamHash:'f'.repeat(40),fileIndex:'18'}};
+  await assert.rejects(getEpisodes(stream,conflict));
+  assert.equal(calls.length,2);
+});
+
+test('resume rejects conflicting legacy identities before contacting an engine',async()=>{
+  const calls = transport('torrentgo',()=>sdk({hash,items:[{id:2,path:'Movie.mkv'}]}));
+  const other = 'e'.repeat(40);
+  for (const stream of [
+    {magnet:`magnet:?xt=urn:btih:${other}`},
+    {url:`https://private.test/api/torrents/${other}/files/2/hls/master.m3u8`},
+    {backend:'torrentgo',torrentBackend:'torbox',hash},
+  ]) {
+    await assert.rejects(getEpisodes(stream,{...context,lastSource:{streamHash:hash,sourceStream:stream,fileIndex:'2'}}));
+  }
+  assert.equal(calls.length,0);
+});
+
 test('legacy JacRed, SearchEngine, TorrentGo and relative SDK calls preserve host routing', async()=>{
   const calls = transport('torrentgo',()=>sdk({hash,items:[{id:'1',path:'Show.S01E01.mkv'}]}));
   const original = PotokSDK.storage.local.getItem;
@@ -190,6 +251,18 @@ test('BTIH accepts both BEP 9 encodings and rejects GUIDs, URLs and unrelated xt
   assert.equal(cleanHash(`magnet:?xt=urn:btmh:1220${hash}&xt=urn:btih:${'V'.repeat(32)}`),'ad6b5ad6b5ad6b5ad6b5ad6b5ad6b5ad6b5ad6b5');
   for (const id of ['https://private.test/?token=key','7c4c51d2-51b2-48a4-af16-068abb62fcc7',`magnet:?xt=urn:btmh:${hash}`])
     assert.equal(cleanHash(id),'');
+});
+
+test('denied direct HTTP never retries a private request via proxy',async t=>{
+  t.after(()=>delete PotokSDK.platform);
+  for (const current of ['androidTv','web']) {
+    PotokSDK.platform = {current};
+    for (const backend of ['torbox','realdebrid','torrserver']) {
+      const calls = transport(backend,()=>{throw Error('http-direct denied');});
+      assert.equal((await checkConnection()).online,false);
+      assert.deepEqual(calls.map(request=>request.directOnly),[true]);
+    }
+  }
 });
 
 test('only androidTv receives plain HTTPS; Web and unknown platforms fail closed on old hosts',async t=>{

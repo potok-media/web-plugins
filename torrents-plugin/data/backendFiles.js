@@ -6,6 +6,32 @@ import { cleanHash, streamHash } from '../utils/hash.js';
 const releases = new Map();
 const video = /\.(?:mkv|mk3d|mp4|m4v|avi|mov|webm|mpg|mpeg|ts|m2ts|mts|vob|wmv|flv|ogm|ogv|divx|3gp|asf|mxf|rmvb)$/i;
 
+// Before multi-backend history, a hash alone always meant TorrentGo.
+// Never replay a persisted private URL or magnet when reopening a file.
+export function sourceForContext(stream, context) {
+  const saved = context?.lastSource;
+  if (!saved) return stream;
+  const hashes = new Set();
+  const backends = new Set();
+  if (saved.streamHash != null) hashes.add(cleanHash(saved.streamHash));
+  for (const source of [stream,saved.sourceStream]) {
+    if (!source) continue;
+    if (source.hash != null) hashes.add(cleanHash(source.hash));
+    // Older rows can carry just a magnet or an HLS locator. Extract its
+    // public identity even if a separate hash was supplied, to detect conflicts.
+    const magnet = cleanHash(source.magnet);
+    const urlHash = streamHash({url:source.url});
+    if (magnet) hashes.add(magnet);
+    if (urlHash) hashes.add(urlHash);
+    if (source.backend != null) backends.add(source.backend);
+    if (source.torrentBackend != null) backends.add(source.torrentBackend);
+  }
+  const [hash] = hashes;
+  const [backend='torrentgo'] = backends;
+  if (!hash || hashes.size !== 1 || backends.size > 1) throw backendError();
+  return {backend,hash,title:context.title || stream?.title || ''};
+}
+
 function fileId(name, file) {
   const id = String(file.id);
   if (file.id == null || !/^[\w.-]{1,108}$/.test(id)) throw backendError();

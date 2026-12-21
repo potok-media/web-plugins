@@ -8,7 +8,7 @@ import { applyCanonicalOverrides } from '../utils/armOverrides.js';
 import { rawCompatibilityProjection } from '../utils/releaseManifest.js';
 import { attachExternalTracks } from './externalTracks.js';
 import { selectedBackend } from '../backends/index.js';
-import { inspectFiles } from './backendFiles.js';
+import { inspectFiles, sourceForContext } from './backendFiles.js';
 
 const SENTINEL = "_"; // group key for files with no parseable season
 
@@ -64,17 +64,19 @@ async function fetchTorrentData(stream, context, cleanTorrUrl, hash, name) {
 //   5. auto-parse        — the file's own parsed season/episode, with a release-title season fallback.
 // Each file always keeps its RAW parsed season/episode (the override editor computes offsets against that raw).
 function remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason) {
-  const groupCounts = {};
   let anchor = null; // active anchor run: { season, baseEp, seen }
   return rawFiles.map((file) => {
     let filePath = file.path || file.title || "";
     if (!filePath.includes("/")) {
       filePath = stream.title ? `${stream.title}/${filePath}` : filePath;
     }
-    const parsed = TorrentParser.parseEpisode(filePath, context.type);
+    const evidence = TorrentParser.evidence(()=>TorrentParser.parseEpisode(filePath, context.type));
+    const parsed = {
+      ...evidence,
+      season:Number.isSafeInteger(evidence.season) && evidence.season >= 0 ? evidence.season : undefined,
+      episode:Number.isFinite(evidence.episode) && evidence.episode >= 0 ? evidence.episode : undefined,
+    };
     const key = parsed.season !== undefined ? String(parsed.season) : SENTINEL;
-    const idxInGroup = (groupCounts[key] = (groupCounts[key] ?? 0));
-    groupCounts[key] = idxInGroup + 1;
 
     // Validate saved targets against the snapshot before using them.
     const saved = fileMap[String(file.id)];
@@ -94,9 +96,9 @@ function remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason) 
       season = anchor.season;
       episode = anchor.baseEp + anchor.seen;
       anchor.seen += 1;
-    } else if (entry) {
+    } else if (Number.isInteger(entry?.season) && Number.isFinite(entry.offset)) {
       season = entry.season;
-      episode = parsed.episode !== undefined ? parsed.episode + entry.offset : (1 + entry.offset + idxInGroup);
+      episode = Number.isFinite(parsed.episode) ? parsed.episode + entry.offset : undefined;
     } else {
       // A release-title season is evidence and may fill a missing file season. With no such evidence TV stays
       // unresolved: never fabricate season 1 merely because the legacy UI expects a numeric coordinate.
@@ -104,7 +106,6 @@ function remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason) 
         mediaType: context.type,
         parsed,
         titleSeason,
-        indexInGroup: idxInGroup,
       }));
     }
     return {
@@ -115,7 +116,7 @@ function remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason) 
       rawEpisode: parsed.episode,
       rawEvidence: { kind: parsed.kind, season: parsed.season, episode: parsed.episode, episodeEnd: parsed.episodeEnd, ovaNumber: parsed.ovaNumber },
       // Preserve the file name separately from the catalog episode title.
-      fileName: file.title || (file.path ? file.path.split(/[\\/]/).pop() : undefined),
+      fileName: (file.path || file.title || '').split(/[\\/]/).pop(),
       isSerial: parsed.isSerial
     };
   });
@@ -162,6 +163,7 @@ function mapEpisodes(cleanedFiles, cleanTorrUrl, authHash, name) {
 }
 
 export async function getEpisodes(stream, context) {
+  stream = sourceForContext(stream,context);
   const name = await selectedBackend(stream);
   const cleanTorrUrl = name === 'torrentgo' ? await resolveTorrUrl() : '';
   if (name === 'torrentgo' && !cleanTorrUrl) {
@@ -178,11 +180,14 @@ export async function getEpisodes(stream, context) {
       emptyMessage: PotokSDK.i18n.t("potok-torrents:errors.noMediaFiles"),
     };
   }
-  const titleSeason = context.type === "tv"
-    ? TorrentParser.extractSeasonEpisode(stream.title || "").season
-    : undefined;
+  const release = context.type === "tv"
+    ? TorrentParser.evidence(()=>TorrentParser.extractSeasonEpisode(stream.title || "")) : {};
+  const titleSeason = release.seasons?.length > 1 || !Number.isInteger(release.season) ? undefined : release.season;
   const refinedFiles = remapFiles(rawFiles, seasonMap, fileMap, context, stream, titleSeason);
-  const cleanedFiles = TorrentParser.cleanTitles(refinedFiles);
+  const cleaned = TorrentParser.evidence(()=>TorrentParser.cleanTitles(refinedFiles));
+  // A partial title pass must never drop or reorder playable files.
+  const cleanedFiles = refinedFiles.map((file,i)=>cleaned[i]?.id === file.id && cleaned[i].title
+    ? {...file,title:cleaned[i].title} : file);
   const hasExternal = audioFiles.length > 0 || subtitleFiles.length > 0;
   const filesWithExternal = hasExternal
     ? attachExternalTracks(cleanedFiles, audioFiles, subtitleFiles, context, stream)

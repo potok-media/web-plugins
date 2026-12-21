@@ -2,6 +2,7 @@ import { PotokSDK } from 'potok-sdk';
 import { post } from '../utils/http.js';
 import { streamHash } from '../utils/hash.js';
 import { resolveSearchEngineUrl } from '../utils/config.js';
+import { mediaLayout } from '../utils/media.js';
 
 // TMDB seasons + episodes (used by the season-override editor to pick the correct mapping).
 export async function getSeasonsMetadata(stream, context) {
@@ -89,12 +90,16 @@ export async function saveEpisodeBinding(stream, context, override) {
   const searchEngineUrl = await resolveSearchEngineUrl();
   if (!searchEngineUrl) throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noSearchUrl"));
   const target = override?.armTarget;
-  if (!override?.fileId || !target?.workId || !target.entryId || !target.episodeId
-    || (context.workId && context.workId !== target.workId)) {
+  const layout = mediaLayout(context.media);
+  if (override?.fileId == null || !String(override.fileId) || !streamHash(stream)
+     || !target?.workId || !target.entryId || !target.episodeId
+     || (context.workId && context.workId !== target.workId)
+     || (context.media && (layout?.work.id !== target.workId || !layout.groups.some(group=>
+       group.id === target.entryId && group.episodes.some(video=>video.id === target.episodeId))))) {
     throw new Error("Invalid ARM episode binding");
   }
   const scopeFileIds = override.scopeFileIds?.map(String);
-  if (scopeFileIds && !scopeFileIds.includes(String(override.fileId))) {
+  if (scopeFileIds && (scopeFileIds[0] !== String(override.fileId) || new Set(scopeFileIds).size !== scopeFileIds.length)) {
     throw new Error("The anchor file must belong to its selected scope");
   }
   const response = await post(`${searchEngineUrl}/api/v1/torrents/overrides/${streamHash(stream)}/file`, {

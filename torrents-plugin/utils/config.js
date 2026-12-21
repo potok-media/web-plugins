@@ -8,15 +8,11 @@ import { runtimeConfig } from './runtime.js';
 export async function resolveTorrUrl() {
   const config = runtimeConfig();
   const stored = (await PotokSDK.storage.local.getItem("torrentGoURL") || "").trim();
-  if (stored) return stored.replace(/\/+$/, "");
   const cleanTorrentGo = (config.torrentGoURL || "").trim().replace(/\/$/, "");
-  let torrUrl = "";
-  if (cleanTorrentGo && cleanTorrentGo !== "https://torrent.potok.rip") {
-    torrUrl = config.torrentGoURL;
-  } else {
-    torrUrl = config.playerServerURL || config.torrentGoURL || "";
-  }
-  return torrUrl.trim().replace(/\/$/, "");
+  const configured = cleanTorrentGo && cleanTorrentGo !== "https://torrent.potok.rip"
+    ? cleanTorrentGo : config.playerServerURL || cleanTorrentGo;
+  const base = (stored || configured).trim().replace(/\/+$/, "");
+  return !base || /^https?:\/\//i.test(base) ? base : `http://${base}`;
 }
 
 // The SearchEngine base URL (search AND overrides live there now). Runtime storage wins over
@@ -69,10 +65,15 @@ export async function resolveJacredApiKey() {
 
 // Search source stored by the settings UI wins over the initial manifest config snapshot.
 export async function resolveSearchSource() {
-  let src = (await PotokSDK.storage.local.getItem("searchSource") || "").trim().toLowerCase();
-  if (!src) src = (runtimeConfig().searchSource || "").trim().toLowerCase();
-  if (src !== "potok" && src !== "jacred") src = "potok";
-  return src;
+  const stored = await PotokSDK.storage.local.getItem("searchSource");
+  const config = runtimeConfig();
+  for (const value of [stored, config.searchSource]) {
+    const source = typeof value === 'string' && value.trim().toLowerCase();
+    if (source === 'potok' || source === 'jacred') return source;
+  }
+  // Pre-selector hosts supplied only the SearchEngine address.
+  if (stored == null && config.searchSource == null && config.searchEngineURL && !config.jacredURL) return 'potok';
+  return 'jacred';
 }
 
 // Resolve the search URL based on the selected source.

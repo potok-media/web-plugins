@@ -21,10 +21,10 @@ test('manifest exposes the complete JacRed configuration contract', async () => 
   assert.equal(manifest.config.jacredApiKey.default, '');
 });
 
-test('the settings page uses host styles without requesting custom CSS access', async () => {
+test('settings keep host styles; only the extension page injects CSS', async () => {
   const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
   assert.deepEqual(manifest.slots.filter(s => s.slotName === 'settings-tabs').map(s => s.id), ['torrents-search-source']);
-  assert.equal(manifest.permissions.includes('custom-css'), false);
+  assert.doesNotMatch(await readFile(new URL('../settings/ui.js', import.meta.url), 'utf8'), /injectHostCss/);
 });
 
 test('TV defaults, Web profile fallback and local overrides remain independent', async t => {
@@ -51,6 +51,9 @@ test('TV defaults, Web profile fallback and local overrides remain independent',
   local.set('jacredApiKey', '');
   assert.equal(await resolveSearchSource(), 'potok');
   assert.equal(await resolveTorrUrl(), 'https://local.test');
+  local.set('torrentGoURL', 'localhost:8090///');
+  assert.equal(await resolveTorrUrl(), 'http://localhost:8090');
+  assert.equal(local.get('torrentGoURL'), 'localhost:8090///');
   assert.equal(await resolveSearchEngineUrl(), 'http://local.test/search');
   assert.equal(await resolveJacredApiKey(), '');
 });

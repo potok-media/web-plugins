@@ -17,12 +17,33 @@ export function mediaSearch(query) {
     searchAliases: [...new Set([query.title, ...(query.searchAliases || []), ...names].filter(Boolean))] };
 }
 
+function uniqueIds(items) {
+  const seen = new Set(), repeated = new Set();
+  for (const item of items) {
+    if (seen.has(item.id)) repeated.add(item.id);
+    seen.add(item.id);
+  }
+  return items.filter(item=>item.id && !repeated.has(item.id));
+}
+
+export function confirmedCoordinate({tmdbSeason:season,tmdbEpisode:episode}) {
+  return Number.isSafeInteger(season) && season >= 0 && Number.isSafeInteger(episode) && episode > 0
+    ? {season,episode} : undefined;
+}
+
+export function catalogFiller(video) {
+  const disputed = video.fillerConflict === true || video.filler?.disputed === true;
+  const status = video.isRecap ? 'recap' : video.isMixedFiller ? 'mixed' : video.isFiller ? 'filler'
+    : video.filler?.status ?? video.episodeKind ?? (disputed ? 'unknown' : null);
+  return status ? {status,disputed,confidence:video.filler?.confidence ?? null} : null;
+}
+
 export function mediaLayout(media) {
   if (!media?.parts?.length) return null;
-  return {work:{id:media.titleId}, groups:media.parts.map(part => ({
+  return {work:{id:media.titleId}, groups:uniqueIds(media.parts).map(part => ({
     id:part.id, mediaType:part.mediaType, title:part.title, titles:{original:part.info?.originalTitle,en:part.info?.anime?.english},
     tmdbShow:part.externalIds?.tmdb, tmdbSeason:part.tmdbSeason?.number,
-    episodes:part.videos || [],
+    episodes:uniqueIds(part.videos || []),
   }))};
 }
 
@@ -41,7 +62,7 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
         if (!byCoordinate.has(key)) byCoordinate.set(key,placement);
         else if (byCoordinate.get(key) !== placement) byCoordinate.set(key,null);
       }
-      if (group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId)) {
+      if (group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId) && confirmedCoordinate(video)) {
         add(video.tmdbSeason,video.tmdbEpisode);
       }
       if (hint === group.id || layout.groups.length === 1) add(video.season,video.episode);
@@ -56,13 +77,12 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
     const key = `${file.season}:${file.episode}`;
     const placement = pin ? byId.get(JSON.stringify([pin.entryId,pin.episodeId]))
       : saved?.armTarget || file.rawEvidence?.episodeEnd != null ? null : movie ?? byCoordinate.get(key);
-    if (!placement) return {...file,episodeId:null,
+    if (!placement) return {...file,title:file.fileName || file.title,episodeId:null,
       resolutionState:saved?.armTarget || byCoordinate.get(key) === null ? 'ambiguous' : 'unresolved'};
     const {group,video} = placement;
     const tmdb = group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId)
-      && Number.isInteger(video.tmdbSeason) && Number.isInteger(video.tmdbEpisode);
-    const status = video.isRecap ? 'recap' : video.isMixedFiller ? 'mixed' : video.isFiller ? 'filler' : null;
-    return {...file, mediaId:group.id, videoId:video.id,
+      && confirmedCoordinate(video);
+    return {...file, mediaId:group.id, videoId:video.id, entryId:group.id,
       tmdbId:positiveId(group.tmdbShow), tmdbSeason:video.tmdbSeason, tmdbEpisode:video.tmdbEpisode,
       season:tmdb ? video.tmdbSeason : file.season, episode:tmdb ? video.tmdbEpisode : file.episode,
       title:video.title || file.title, overview:video.overview, stillPath:video.thumbnail,
@@ -71,7 +91,7 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
       episodeKind:video.episodeKind,segments:video.segments,
       isFiller:video.isFiller,isMixedFiller:video.isMixedFiller,isRecap:video.isRecap,
       fillerSources:video.fillerSources,fillerConflict:video.fillerConflict,
-      filler:status ? {status, confidence:null, disputed:video.fillerConflict === true} : null,
+      filler:catalogFiller(video),
       resolutionState:'resolved',bindingMethod:pin?.method || 'catalog-coordinate',
       ...(pin && {episodeId:pin.episodeId,entryId:pin.entryId,targets:pin.targets}),
     };

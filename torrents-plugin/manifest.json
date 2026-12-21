@@ -6,13 +6,21 @@
   "permissions": [
     "storage",
     "http-proxy",
+    "http-direct",
     "ui-notifications",
     "navigation",
+    "custom-css",
+    "playback",
     "slots",
     "streams",
     "timers"
   ],
   "slots": [
+    {
+      "id": "potok-torrents",
+      "slotName": "extension-page",
+      "title": ""
+    },
     {
       "id": "torrents-search-source",
       "slotName": "settings-tabs",

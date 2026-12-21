@@ -6,6 +6,7 @@ import { resolveJacredApiKey } from '../utils/config.js';
 
 const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
 const local = new Map([['jacredApiKey', 'private-search'], ['torboxApiKey', 'private-box'],
+  ['searchSource', 'potok'], ['searchEngineURL', 'https://engine.test'],
   ['torrServerURL', 'https://old.test'], ['torrServerUsername', 'private-user'], ['torrServerPassword', 'private-pass']]);
 const trees = [];
 const messages = [];
@@ -89,7 +90,10 @@ test('settings tab preserves search and TorrentGo, with no backend credentials i
   assert.equal(field('torrentBackend').selected, 'torrentgo');
   assert.deepEqual(field('torrentBackend').options.map(o => o.value), ['torrentgo', 'torrserver', 'torbox', 'realdebrid']);
   assert.equal(field('torrentGoURL').value, 'https://torrent.test');
-  assert.equal(field('searchSource').selected, 'jacred');
+  assert.equal(field('searchSource'), undefined);
+  assert.equal(field('searchEngineURL'), undefined);
+  assert.doesNotMatch(JSON.stringify(slot.render()), /engine\.test|searchSourcePotok|SearchEngine/i);
+  assert.ok(field('use-jacred'));
   assert.equal(field('jacredApiKey').inputType, 'password');
   for (const key of ['torrServerUsername', 'torrServerPassword', 'torboxApiKey', 'realDebridToken']) {
     assert.equal(manifest.config?.[key], undefined);
@@ -102,8 +106,8 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   const before = new Map(local);
   assert.equal(field('save-settings'), undefined);
   await change('torrentGoURL', 'https://draft.test');
-  await change('searchSource', 'potok');
-  await change('searchEngineURL', 'https://engine.test');
+  await click('use-jacred');
+  await change('jacredURL', 'https://draft-search.test');
   await change('torrentBackend', 'torbox');
   await change('torboxApiKey', 'private-new');
   trees.push(slot.render().layout);
@@ -112,21 +116,52 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   assert.equal(nodes().filter(n => n.id === 'save-settings').length, 1);
   await change('torrentBackend', 'torrentgo');
   assert.equal(field('torrentGoURL').value, 'https://draft.test');
-  assert.equal(field('searchEngineURL').value, 'https://engine.test');
+  assert.equal(field('jacredURL').value, 'https://draft-search.test');
   assert.deepEqual(local, before);
   await click('cancel-settings');
   assert.equal(field('torrentGoURL').value, 'https://torrent.test');
-  assert.equal(field('searchSource').selected, 'jacred');
+  assert.ok(field('use-jacred'));
   assert.equal(field('save-settings'), undefined);
   assert.deepEqual(local, before);
+});
+
+test('URL fields round-trip drafts without validating, normalizing or saving each keystroke', async () => {
+  const before = new Map(local);
+  try {
+    for (const [id,address] of [
+      ['torrentGoURL','http://localhost:8090/'],
+      ['jacredURL','https://search.test:8443/path/'],
+      ['torrServerURL','[::1]:8090'],
+    ]) {
+      if (id==='torrServerURL') await change('torrentBackend','torrserver');
+      for (let i=0;i<=address.length;i++) {
+        const draft=address.slice(0,i);
+        await change(id,draft);
+        assert.equal(field(id).value,draft);
+        assert.equal(nodes(slot.render().layout).find(n=>n.id===id).value,draft);
+      }
+    }
+    assert.deepEqual(local,before);
+  } finally { await click('cancel-settings'); }
+});
+
+test('a failed URL submission keeps the draft and blocks every storage write', async () => {
+  const before = new Map(local);
+  try {
+    for (const draft of ['https:', 'https://', 'host:', 'host:65536','http://[:::]:8080']) {
+      await change('jacredURL',draft);
+      await click('save-settings');
+      assert.deepEqual(local,before);
+      assert.equal(field('jacredURL').value,draft);
+      assert.ok(field('save-settings'));
+    }
+  } finally { if (field('cancel-settings')) await click('cancel-settings'); }
 });
 
 test('save commits all changes once; removal can be cancelled', async () => {
   await change('torrentBackend', 'realdebrid');
   assert.equal(field('realDebridToken').inputType, 'password');
   await change('realDebridToken', 'private-token');
-  await change('searchSource', 'potok');
-  await change('searchEngineURL', 'https://engine.test');
   await click('save-settings');
   assert.equal(styled('footer').length, 0);
   assert.equal(local.get('searchSource'), 'potok');
@@ -186,13 +221,31 @@ test('connection check only reports sanitized outcomes', async () => {
 });
 
 test('JacRed key cannot follow a server change and remains removable before saving', async () => {
-  await change('searchSource', 'jacred');
+  await click('use-jacred');
   await change('jacredURL', 'https://new.test');
   assert.equal(local.get('jacredApiKey'), 'private-search');
   await click('save-settings');
   assert.equal(local.has('jacredApiKey'), false);
   assert.equal(local.get('jacredURL'), 'https://new.test');
+  assert.equal(local.get('searchSource'), 'jacred');
+  assert.equal(local.get('searchEngineURL'), 'https://engine.test');
+  assert.equal(field('use-jacred'), undefined);
   assert.doesNotMatch(JSON.stringify([slot.render(), trees, messages]), /private-/);
+});
+
+test('legacy manifest labels still resolve without promoting SearchEngine or season correction', () => {
+  for (const lang of ['en', 'ru']) {
+    const bundle = translations[lang]['potok-torrents'];
+    assert.match(bundle.settings.useJacred, /JacRed/);
+    assert.equal(bundle.ui.correctSeason, undefined);
+    for (const group of Object.values(bundle)) {
+      for (const text of Object.values(group)) assert.doesNotMatch(text, /SearchEngine/i);
+    }
+    for (const item of [...Object.values(manifest.config), ...manifest.config.searchSource.options]) {
+      const [group, key] = item.label.split(':')[1].split('.');
+      assert.ok(bundle[group][key], item.label);
+    }
+  }
 });
 
 test('both languages cover cache and personal account states separately', () => {
@@ -248,6 +301,11 @@ test('new SDK receives one page, native rows, safe keywords and a working reset 
     assert.equal(page.props.replacesConfig, true);
     assert.equal(page.props.dirty, false);
     assert.ok(page.props.keywords.includes('TorrServer'));
+    assert.ok(page.props.keywords.includes('JacRed'));
+    assert.ok(!page.props.keywords.some(keyword => /^(Potok|SearchEngine)$/i.test(keyword)));
+    assert.equal(field('searchSource'), undefined);
+    assert.equal(field('searchEngineURL'), undefined);
+    assert.ok(field('jacredURL'));
     assert.deepEqual(page.children.map(s => s.type), ['SettingsSection', 'SettingsSection']);
     assert.deepEqual(page.children.map(s => s.props.title), ['potok-torrents:settings.playback', 'potok-torrents:settings.search']);
     assert.ok(page.children.every(section => section.children.every(row => row.type === 'SettingsRow' && row.props.label)));

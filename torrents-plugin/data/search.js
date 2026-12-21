@@ -27,6 +27,7 @@ export function filterRelevantResults(results, ...queryTitles) {
   const expected = new Set(queryTitles.flatMap(relevanceTokens));
   if (expected.size < 2) return results; // too short/ambiguous → don't risk false drops
   return results.filter(t => {
+    if (!t.title?.trim()) return Boolean(t.id || t.magnetUri || t.link);
     const res = relevanceTokens(t.title);
     for (const w of res) if (expected.has(w)) return true; // ≥1 shared significant token → keep
     return false; // zero overlap → a different show
@@ -47,7 +48,7 @@ function alternateTitle(query) {
 function baseTorrent(t) {
   const hash = streamHash({ hash: t.id, magnet: t.magnetUri, url: t.link });
   return {
-    title: t.title,
+    title: t.title || '',
     url: t.link,
     magnet: t.magnetUri,
     sizeBytes: typeof t.sizeBytes === "number" ? t.sizeBytes : undefined,
@@ -63,37 +64,7 @@ function baseTorrent(t) {
     publishDate: t.publishDate || "",
     hash,
     kind: "torrent",
-    // Present when SearchEngine attached maps; omitted/undefined on older engines.
-    override: t.override
   };
-}
-
-// Enrich a mapped torrent from its FULL release title with the local regex parser — NOT parseEpisode, which
-// path-splits on "/", but in a release title "/" separates LANGUAGES, not folders. Season 0 never leaks into
-// a filter bucket; OVAs are not TV seasons. Deterministic, offline, no tokens.
-function enrichFromTitle(bt, title) {
-  const parsed = TorrentParser.extractSeasonEpisode(title);
-  bt.parsedKind = parsed.kind;
-  bt.ovaNumber = parsed.ovaNumber;
-  bt.season = (Number.isInteger(parsed.season) && parsed.season > 0) ? parsed.season : undefined;
-  bt.seasons = (parsed.seasons && parsed.seasons.length > 0)
-    ? parsed.seasons
-    : (bt.season !== undefined ? [bt.season] : undefined);
-  bt.episode = parsed.episode;
-
-  const quality = TorrentParser.extractQualityTags(title);
-  bt.resolution = quality.resolution;
-  bt.codec = quality.codec;
-  bt.year = quality.year;
-
-  const tagsSet = new Set(bt.tags);
-  if (quality.resolution) tagsSet.add(quality.resolution);
-  if (quality.codec) tagsSet.add(quality.codec.toUpperCase());
-  if (quality.year) tagsSet.add(String(quality.year));
-  if (parsed.kind === "ova") tagsSet.add(parsed.ovaNumber ? "OVA-" + parsed.ovaNumber : "OVA");
-  else if (parsed.kind === "movie") tagsSet.add("Movie");
-  bt.tags = Array.from(tagsSet);
-  return bt;
 }
 
 // Legacy-only filter. Specials and OVA ordinals cannot be interpreted as TV season numbers.
@@ -114,7 +85,7 @@ function searchBody(query) {
 function mapEngineResults(results, query) {
   const originalTitle = alternateTitle(query);
   const relevant = filterRelevantResults(results || [], query.title, originalTitle, ...(query.searchAliases || []));
-  let mapped = relevant.map(t => enrichFromTitle(baseTorrent(t), t.title));
+  let mapped = relevant.map(t => TorrentParser.enrichRelease(baseTorrent(t)));
   if (!query.media?.parts?.length && !query.workId && query.season !== undefined && query.season !== null) {
     mapped = applySeasonFilter(mapped, query.season);
   }

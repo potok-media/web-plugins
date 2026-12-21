@@ -3,7 +3,8 @@ import { TorrentParser } from '../utils/parser.js';
 import { get, parseJson } from '../utils/http.js';
 import { cleanHash, parseHashFromUrl, streamHash } from '../utils/hash.js';
 import { backendError, selectedBackend } from '../backends/index.js';
-import { resolveFile } from './backendFiles.js';
+import { resolveFile, sourceForContext } from './backendFiles.js';
+import { getEpisodes } from './episodes.js';
 import { resolveTorrUrl } from '../utils/config.js';
 import { logger } from '../utils/logger.js';
 import { positiveId } from '../utils/media.js';
@@ -45,6 +46,7 @@ function extractExternalQuery(url) {
   if (qi < 0) return out;
   const keep = [];
   for (const kv of url.slice(qi + 1).split("&")) {
+    if (!/^x[as]=\d+(?:,\d+)*$/.test(kv)) continue;
     if (kv.startsWith("xa=")) { out.xa = kv.slice(3); keep.push(kv); }
     else if (kv.startsWith("xs=")) { out.xs = kv.slice(3); keep.push(kv); }
   }
@@ -56,16 +58,14 @@ function extractExternalQuery(url) {
 // The SYNCHRONOUS half of a playback descriptor (no I/O): hash, fileIndex, HLS url, session/thumbnails — all
 // derivable from the stream/episode alone. getPlaybackInfo returns this instantly so the player opens with its
 // waiting overlay; the slow /metadata probe is deferred.
-async function resolvePlaybackBase(stream, episode) {
-  const cleanTorrUrl = await resolveTorrUrl();
-  // For single-file torrents (no episode selector), default to file 1.
-  const fileIndex = episode && episode.id != null ? String(episode.id) : "1";
-  const hash = cleanHash(episode?.torrentHash) || parseHashFromUrl(episode?.url) || streamHash(stream);
-  if (!hash || !/^[1-9]\d*$/.test(fileIndex)) throw backendError();
+function resolvePlaybackBase(stream, episode, cleanTorrUrl) {
+  const fileIndex = String(episode?.id ?? '');
+  const sourceHash = streamHash(stream);
+  const hash = cleanHash(episode?.torrentHash) || parseHashFromUrl(episode?.url) || sourceHash;
+  if (sourceHash && hash !== sourceHash) throw backendError();
+  if (!hash || !/^[1-9]\d*$/.test(fileIndex) || !cleanTorrUrl) throw backendError();
   const external = extractExternalQuery(episode && episode.url);
-  let hlsUrl = (cleanTorrUrl && fileIndex)
-    ? TorrentParser.buildHlsUrl(cleanTorrUrl, hash, fileIndex)
-    : ((episode && episode.url) || stream.url || stream.streamUrl || "");
+  let hlsUrl = TorrentParser.buildHlsUrl(cleanTorrUrl, hash, fileIndex);
   // The rebuilt url drops the query — re-attach the sidecar params so external dubs (?xa=) reach the HLS master
   // even on the resume / autoplay paths that reconstruct from episode.url.
   if (external.raw && cleanTorrUrl && fileIndex) {
@@ -140,6 +140,7 @@ async function fetchPlaybackMetadata(cleanTorrUrl, hash, fileIndex, xs) {
 // Returns INSTANTLY: everything is derived synchronously from the stream/episode (no /metadata probe), so the
 // player opens immediately with its waiting overlay. Subtitles + duration are DEFERRED to getPlaybackMetadata.
 function describe(stream, episode, context, hash, fileIndex, name) {
+  const fileOnly = !episode?.videoId && ['ambiguous','unresolved'].includes(episode?.resolutionState);
   const base = {
     videoId: episode?.videoId,
     mediaId: episode?.mediaId,
@@ -162,14 +163,15 @@ function describe(stream, episode, context, hash, fileIndex, name) {
     targets: episode?.targets || [],
     entryId: episode?.entryId || null,
     torrentHash: hash,
+    streamHash: hash,
     fileIndex,
     progressId: `${name === 'torrentgo' ? '' : `${name}:`}${hash}:${fileIndex}`,
   };
 
   if (context?.type === "tv") {
     const showTitle = context?.title || stream?.title || PotokSDK.i18n.t("potok-torrents:ui.serial");
-    const seasonNum = episode?.season;
-    const episodeNum = episode?.episode;
+    const seasonNum = fileOnly ? undefined : episode?.season;
+    const episodeNum = fileOnly ? undefined : episode?.episode;
     const coordinate = episode?.displayOrdinal
       ? [episode.groupTitle, episode.displayOrdinal].filter(Boolean).join(" · ")
       : seasonNum != null && episodeNum != null ? `S${seasonNum}E${episodeNum}` : "";
@@ -190,54 +192,82 @@ function describe(stream, episode, context, hash, fileIndex, name) {
 // Never serialize the raw search result or adapter context. Only an explicit
 // play/refresh may mint a URL; adjacent rows contain public identifiers only.
 export async function getPlaybackInfo({ stream, episode, context, episodes = [], activeEpisodeId }) {
+  stream = sourceForContext(stream,context);
   const name = await selectedBackend(stream);
-  const id = String(activeEpisodeId ?? episode?.id ?? '1');
+  const id = String(activeEpisodeId ?? episode?.id ?? (episodes.length === 1 ? episodes[0].id : ''));
+  if (!id) throw backendError();
   if (episode && String(episode.id) !== id) throw backendError();
   const index = episodes.findIndex(row => String(row.id) === id);
+  if (index < 0 && (episodes.length || !episode)) throw backendError();
+  if (index >= 0 && episodes.some((row,i)=>i !== index && String(row.id) === id)) throw backendError();
   const current = index < 0 ? episode : { ...episodes[index], ...episode };
-  if (name === 'torrentgo') {
-    const { hlsUrl, hasBackend, session, thumbnails, hash, fileIndex } = await resolvePlaybackBase(stream, current);
-    return {
-      ...describe(stream, current, context, hash, fileIndex, name),
-      streamUrl: hlsUrl, streamType: 'm3u8', session, thumbnails, requiresBuffering: hasBackend,
-      sourceStream: { backend: name, hash },
-    };
-  }
-  const hash = streamHash(stream);
+  const local = name === 'torrentgo';
+  const hash = local ? cleanHash(current.torrentHash) || parseHashFromUrl(current.url) || streamHash(stream) : streamHash(stream);
   if (!current || !hash || (current.torrentHash && current.torrentHash !== hash)) throw backendError();
   const sourceStream = { backend: name, hash };
   const start = Math.max(0, index - 3);
   const rows = index < 0 ? [current] : episodes.slice(start, index + 6);
   const playlistIndex = Math.max(0, index - start);
   rows[playlistIndex] = current;
+  const baseUrl = local ? await resolveTorrUrl() : '';
   const playlist = rows.map(row => {
     const fileIndex = String(row.id);
-    if (!fileIndex.startsWith(`${name}.`) || (row.torrentHash && row.torrentHash !== hash)) throw backendError();
+    if ((!local && !fileIndex.startsWith(`${name}.`)) || (row.torrentHash && row.torrentHash !== hash)) throw backendError();
+    let playback = {streamUrl:''};
+    if (local) {
+      const base = resolvePlaybackBase(stream,row,baseUrl);
+      if (base.hash !== hash) throw backendError();
+      playback = {streamUrl:base.hlsUrl,streamType:'m3u8',session:base.session,
+        thumbnails:base.thumbnails,requiresBuffering:base.hasBackend};
+    }
     return {
       ...describe(stream, row, context, hash, fileIndex, name),
       id: fileIndex, title: row.title, overview: row.overview, stillPath: row.stillPath,
-      airDate: row.airDate, streamUrl: '',
+      airDate: row.airDate, ...playback,
     };
   });
+  if (local) {
+    const {streamUrl,streamType,session,thumbnails,requiresBuffering} = playlist[playlistIndex];
+    return {...describe(stream,current,context,hash,id,name),streamUrl,streamType,session,thumbnails,
+      requiresBuffering,playlist,playlistIndex,sourceStream,playbackPolicy:{coWatch:'gateway',numericQueryKeys:['xa','xs']}};
+  }
   const { subtitles, ...resolved } = await resolveFile(name, stream, id);
   Object.assign(playlist[playlistIndex], resolved);
   return {
     ...describe(stream, current, context, hash, id, name),
     playlist, playlistIndex, sourceStream, subtitles,
+    playbackPolicy:{refresh:name === 'torrserver' ? 'same-origin' : 'https',coWatch:'disabled'},
   };
 }
 
+// Only an explicit resume re-inspects the release. Never fall back to a
+// different file when the stored selection disappeared.
+export async function resumePlayback({sourceStream, fileIndex, context}) {
+  const hash = cleanHash(sourceStream?.hash);
+  if (!hash || fileIndex == null) throw backendError();
+  const backend = await selectedBackend({backend:sourceStream.backend ?? 'torrentgo'});
+  const id = String(fileIndex);
+  if (backend === 'torrentgo' ? !/^[1-9]\d*$/.test(id) : !id.startsWith(`${backend}.`)) throw backendError();
+  const stream = {backend,hash};
+  const {episodes} = await getEpisodes(stream,context);
+  if (!episodes.some(row=>row.id === id && row.torrentHash === hash)) throw backendError();
+  return getPlaybackInfo({stream,episodes,context,activeEpisodeId:id});
+}
+
 export async function refreshStreamUrl({ sourceStream, fileIndex }) {
-  if (!sourceStream?.backend || !cleanHash(sourceStream.hash)) throw backendError();
+  const hash = cleanHash(sourceStream?.hash);
+  if (!sourceStream?.backend || !hash) throw backendError();
   const name = await selectedBackend(sourceStream);
   if (name === 'torrentgo') throw backendError();
-  return resolveFile(name, { hash: cleanHash(sourceStream.hash) }, fileIndex);
+  const resolved = await resolveFile(name, { hash }, fileIndex);
+  return {...resolved, streamHash:hash, fileIndex};
 }
 
 // Deferred slow half of the descriptor: probe TorrentGo /metadata for subtitle tracks + duration. The host
 // calls this right after opening the player, then merges the result into the live playback.
 export async function getPlaybackMetadata(stream, episode, context) {
+  stream = sourceForContext(stream,context);
   if (await selectedBackend(stream) !== 'torrentgo') return {};
-  const { cleanTorrUrl, fileIndex, hash, externalSubs } = await resolvePlaybackBase(stream, episode);
+  const { cleanTorrUrl, fileIndex, hash, externalSubs } = resolvePlaybackBase(stream, episode, await resolveTorrUrl());
   return fetchPlaybackMetadata(cleanTorrUrl, hash, fileIndex, externalSubs);
 }

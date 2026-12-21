@@ -40,7 +40,7 @@ function episodeKey(season, episode) {
 function parseEp(file, context, stream, seasons) {
   let filePath = file.path || file.title || '';
   if (!filePath.includes('/') && stream.title) filePath = `${stream.title}/${filePath}`;
-  return TorrentParser.parseEpisode(filePath, context.type, context.type === 'tv' ? seasons : undefined);
+  return TorrentParser.evidence(()=>TorrentParser.parseEpisode(filePath, context.type, context.type === 'tv' ? seasons : undefined));
 }
 
 // Attach matched external (sidecar) dub/subtitle torrent indices onto each video file as `externalTracks`
@@ -75,7 +75,7 @@ export function attachExternalTracks(cleanedFiles, audioFiles, subtitleFiles, co
     for (const f of files || []) {
       if (hasFractionalEpisode(f.path || f.title)) continue;
       const p = parseEp(f, context, stream, seasons);
-      if (p.episode === undefined) continue; // no confident episode → don't guess
+      if (!Number.isFinite(p.episode)) continue;
       const key = episodeKey(p.season, p.episode);
       let e = epIndex.get(key);
       if (!e) { e = { audio: [], subs: [] }; epIndex.set(key, e); }
