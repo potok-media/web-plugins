@@ -5,8 +5,7 @@
     "author": "potok",
     "description": "Каталог аниме: подборки, поиск и жанры.",
     "category": "catalog",
-    "url": "https://potok-media.github.io/web-plugins/shikimori-plugin",
-    "official": true
+    "url": "https://potok-media.github.io/web-plugins/shikimori-plugin"
   },
   {
     "id": "potok-torrents",
@@ -14,8 +13,7 @@
     "author": "potok",
     "description": "Источник раздач для встроенного плеера.",
     "category": "sources",
-    "url": "https://potok-media.github.io/web-plugins/torrents-plugin",
-    "official": true
+    "url": "https://potok-media.github.io/web-plugins/torrents-plugin"
   },
   {
     "id": "potok-online-balancers",
@@ -23,7 +21,6 @@
     "author": "potok",
     "description": "Онлайн источники для просмотра любимых произведений",
     "category": "sourced",
-    "url": "https://online.potok.rip/plugin",
-    "official": true
+    "url": "https://online.potok.rip/plugin"
   }
 ]
