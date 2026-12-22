@@ -51,7 +51,6 @@ export function badges(item) {
 }
 
 export function size(item, locale=PotokSDK.i18n.language) {
-  if (item.quality) return String(item.quality).toUpperCase();
   const value = bytes(item);
   if (!(value > 0)) return '';
   const n = Math.min(4,Math.floor(Math.log(value)/Math.log(1024)));
