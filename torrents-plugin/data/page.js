@@ -21,7 +21,7 @@ export function mediaContext(props) {
   });
 }
 
-export const tracker = item => item.provider || item.tracker || '';
+export const tracker = item => item.tracker || item.provider || '';
 const bytes = item => typeof item.size === 'number' ? item.size : item.sizeBytes || 0;
 export const seeds = item => item.seeds ?? item.seeders ?? 0;
 export const seasons = item => item.seasons?.length ? item.seasons : item.season ? [item.season] : [];
