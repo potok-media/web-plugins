@@ -35,6 +35,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("VkMovie authenticates anonymously and resolves full-length 4K movies", VkMovieContract),
     ("Redheadsound parses DLE search and ladoni HTTP player data", RedheadsoundContract),
     ("Eneyida parses DLE search and Ashdi Playerjs embeds", EneyidaContract),
+    ("Gencit resolves unpadded IMDb ids and ylitron player streams", GencitContract),
+    ("Lift parses zenithjs embed series and HLS streams", LiftContract),
+    ("AniMedia parses DLE search, vod links and HLS streams", AniMediaContract),
+    ("RuDub parses catalog, player context and vid.php streams", RuDubContract),
+    ("NinePeso resolves ChangeCDN embed and videobalanser HLS streams", NinePesoContract),
     ("RUTUBE finds full-length movies and resolves play options", RutubeMovieContract),
     ("RUTUBE accepts film queries without a release year", RutubeRelaxedMovieContract),
     ("RUTUBE falls back to the original movie title", RutubeOriginalTitleFallbackContract),
@@ -1268,6 +1273,177 @@ static async Task EneyidaContract()
     Equal("https://cdn.ashdi.test/s1e1/index.m3u8", playback.Url);
 }
 
+static async Task GencitContract()
+{
+    var http = FakeHttp.CreateResponse(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "malsed.site" && uri.AbsolutePath == "/api/tt0944947")
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        if (uri.Host == "malsed.site" && uri.AbsolutePath == "/api/tt944947")
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"playlist_id":2,"max_quality":1080,"title":"Игра престолов","title_original":"Game of Thrones","year":2011}""", Encoding.UTF8, "application/json"),
+            };
+        if (uri.Host == "ylitron.pro" && uri.AbsolutePath == "/lat/2")
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""<script>window.playerData = {"config":{"video":"https://cdn.gencit.test/fallback.m3u8"},"voices":{"6":"LostFilm"},"playlist":{"current":{"startSeason":1},"serial":{"list":[[{"num":1,"voices":[{"voice_id":6,"video_id":555}]}]]}}};</script>""", Encoding.UTF8, "text/html"),
+            };
+        if (uri.Host == "ylitron.pro" && uri.AbsolutePath == "/videos.php")
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"video":"https://cdn.gencit.test/s1e1.m3u8"}""", Encoding.UTF8, "application/json"),
+            };
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new GencitProvider(http, cache);
+    var query = new MediaQuery("tv", "Игра Престолов", "Game of Thrones", "tt0944947", 2011, 1399, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("2", source.SourceId);
+    Equal("tv", source.MediaType);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection("2", query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(1d, ep.Number);
+    Equal("LostFilm", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection("2", query, 1, 1, "LostFilm", ep.Locator), default);
+    Equal("https://cdn.gencit.test/s1e1.m3u8", playback.Url);
+}
+
+static async Task LiftContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        Equal("api.zenithjs.ws", request.RequestUri!.Host);
+        return """
+            <script>
+            makePlayer({
+              seasons: [{"season":1,"episodes":[{"episode":"1","hls":"https://cdn.lift.test/s1e1.m3u8","audio":{"names":["Дубляж"]}}]}],
+            });
+            </script>
+            """;
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new LiftProvider(http, cache);
+    var query = new MediaQuery("tv", "Игра Престолов", "Game of Thrones", "tt0944947", 2011, 1399, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("imdb:tt0944947", source.SourceId);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var ep = Single(episodes.Episodes);
+    Equal("Дубляж", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, null, ep.Locator), default);
+    Equal("https://cdn.lift.test/s1e1.m3u8", playback.Url);
+}
+
+static async Task AniMediaContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "amd.online" && uri.AbsolutePath == "/index.php")
+            return """
+                <article></article>
+                <div class="grid-item d-flex fd-column">
+                  <img src="/uploads/bleach.jpg" />
+                  <a href="https://amd.online/anime/bleach.html" class="poster__link"><h3 class="poster__title line-clamp">Блич</h3></a>
+                </div>
+                """;
+        if (uri.Host == "amd.online" && uri.AbsolutePath == "/anime/bleach.html")
+            return """
+                <div class="pmovie__main-info ws-nowrap">Season 2</div>
+                <div data-vid="1" data-vlnk="https://vod.amd.test/vod/123"></div>
+                """;
+        if (uri.Host == "vod.amd.test" && uri.AbsolutePath == "/vod/123")
+            return """<script>new Playerjs({file:"https://cdn.amd.test/s2e1.m3u8"});</script>""";
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new AniMediaProvider(http, cache);
+    var query = new MediaQuery("tv", "Блич", "Bleach", null, 2004, null, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("anime/bleach.html", source.SourceId);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(2, ep.Season);
+    Equal(1d, ep.Number);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 2, 1, null, ep.Locator), default);
+    Equal("https://cdn.amd.test/s2e1.m3u8", playback.Url);
+}
+
+static async Task RuDubContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "play26.ru-dub.xyz" && uri.AbsolutePath == "/catalogue.html")
+            return """<a href="https://play26.ru-dub.xyz/game-of-thrones/">Игра престолов<span>8</span></a>""";
+        if (uri.Host == "play26.ru-dub.xyz" && uri.AbsolutePath == "/game-of-thrones/")
+            return """<a href="https://play26.ru-dub.xyz/video/901"><span class="poster__meta">1 сезон, 1 серия</span></a>""";
+        if (uri.Host == "play26.ru-dub.xyz" && uri.AbsolutePath == "/video/901")
+            return """<iframe src="https://player.ladonyvesna2005.info/index.php?v=/s6/abc1234567"></iframe>""";
+        if (uri.Host == "player.ladonyvesna2005.info" && uri.AbsolutePath == "/index.php")
+            return """{"episodes":[{"link":"/s6/abc1234567","label":"1 серия"}]}""";
+        if (uri.Host == "player.ladonyvesna2005.info" && uri.AbsolutePath == "/vid.php")
+            return "https://cdn.rudub.test/s1e1/master.m3u8";
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new RuDubProvider(http, cache);
+    var query = new MediaQuery("tv", "Игра престолов", "Game of Thrones", "tt0944947", 2011, 1399, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("game-of-thrones", source.SourceId);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(1d, ep.Number);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, null, ep.Locator), default);
+    Equal("https://cdn.rudub.test/s1e1/master.m3u8", playback.Url);
+}
+
+static async Task NinePesoContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "231126.tartugi.name" && uri.AbsolutePath == "/CDN/ChangeCDN.php")
+            return """<iframe src="https://videobalanser.cc/embed/got123"></iframe>""";
+        if (uri.Host == "videobalanser.cc" && uri.AbsolutePath == "/embed/got123")
+            return """<script>var tvSeriesId=777;</script>""";
+        if (uri.Host == "videobalanser.cc" && uri.AbsolutePath == "/api/tv-series/777/")
+            return """{"id":777,"ru_title":"Игра престолов","orig_title":"Game of Thrones","released":"2011-04-17","seasons":[{"season_number":1,"episodes":[{"episode_number":1,"media":[{"id":9991,"translation":"LostFilm 1080p"}]}]}]}""";
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new NinePesoProvider(http, cache);
+    var query = new MediaQuery("tv", "Игра престолов", "Game of Thrones", "tt0944947", 2011, 1399, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("tv:777", source.SourceId);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(1d, ep.Number);
+    Equal("LostFilm", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, null, ep.Locator), default);
+    Equal("https://videobalanser.cc/api/stream/9991/hls.m3u8", playback.Url);
+}
+
 static async Task RutubeMovieContract()
 {
     var http = FakeHttp.Create(request => request.RequestUri!.AbsolutePath switch
@@ -2035,7 +2211,7 @@ static Task ProviderDiscoveryContract()
         .OrderBy(id => id, StringComparer.Ordinal)
         .ToArray();
 
-    Equal("alloha,anidub,aniliberty,animego,animelib,animeon,animevost,collaps,eneyida,filmix,hdvb,kinopub,kodik,lordfilm,redheadsound,rezka,rutubemovie,veoveo,videohub,vkmovie", string.Join(',', ids));
+    Equal("alloha,anidub,aniliberty,animedia,animego,animelib,animeon,animevost,collaps,eneyida,filmix,gencit,hdvb,kinopub,kodik,lift,lordfilm,ninepeso,redheadsound,rezka,rudub,rutubemovie,veoveo,videohub,vkmovie", string.Join(',', ids));
     return Task.CompletedTask;
 }
 

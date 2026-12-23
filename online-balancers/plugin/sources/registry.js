@@ -9,6 +9,11 @@ import { hdvb } from './hdvb.js';
 import { vkmovie } from './vkmovie.js';
 import { redheadsound } from './redheadsound.js';
 import { eneyida } from './eneyida.js';
+import { gencit } from './gencit.js';
+import { lift } from './lift.js';
+import { animedia } from './animedia.js';
+import { rudub } from './rudub.js';
+import { ninepeso } from './ninepeso.js';
 import { kodik } from './kodik.js';
 import { lordfilm } from './lordfilm.js';
 import { videohub } from './videohub.js';
@@ -53,6 +58,11 @@ export const sourceRegistry = createSourceRegistry([
   vkmovie,
   redheadsound,
   eneyida,
+  gencit,
+  lift,
+  animedia,
+  rudub,
+  ninepeso,
   alloha,
   filmix,
   kinopub,

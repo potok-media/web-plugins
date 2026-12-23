@@ -13,6 +13,11 @@
 #   proxy: false   — ходить напрямую, игнорируя defaultProxy
 #   proxy: { enabled: true, urls: ["socks5://..."] } — inline-список (старый формат)
 #   host: "http://filmixapp.vip" — переопределить API-хост (поддерживается для filmix)
+# Доступные ID балансеров для секции balancers:
+#   alloha, anidub, aniliberty, animedia, animego, animelib, animeon, animevost,
+#   collaps, eneyida, filmix, gencit, hdvb, kinopub, kodik, lift, lordfilm,
+#   ninepeso, redheadsound, rezka, rudub, rutubemovie, veoveo, videohub, vkmovie
+#
 # balancers:
 #   redheadsound:
 #     proxy: ru

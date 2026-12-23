@@ -1,22 +1,32 @@
 # Potok Online Balancers
 
-Самодостаточный плагин Potok и лёгкий ASP.NET Core Minimal API для онлайн-источников фильмов, сериалов и аниме:
+Самодостаточный плагин Potok и лёгкий ASP.NET Core Minimal API для онлайн-источников фильмов, сериалов и аниме (в скобках — ID для `cfg.yaml`):
 
-- AniDUB;
-- AniLiberty;
-- Animevost;
-- Kodik;
-- LordFilm;
-- AnimeGo;
-- AnimeON (украинский сервис, geo-hide RU/BY);
-- VideoHUB;
-- RUTUBE (полнометражные фильмы);
-- VeoVeo;
-- Alloha (аккаунт пользователя);
-- Filmix (аккаунт пользователя, device-code flow);
-- KinoWatch (KinoPub, аккаунт пользователя);
-- Rezka (аккаунт пользователя);
-- AnimeLib (**18+**, adult-контент).
+- AniDUB (`anidub`);
+- AniLiberty (`aniliberty`);
+- AniMedia (`animedia`);
+- Animevost (`animevost`);
+- Kodik (`kodik`);
+- LordFilm (`lordfilm`);
+- AnimeGo (`animego`);
+- AnimeON (`animeon`, украинский сервис, geo-hide RU/BY);
+- Eneyida (`eneyida`, украинский сервис, geo-hide RU/BY);
+- VideoHUB (`videohub`);
+- Collaps (`collaps`);
+- Lift (`lift`);
+- Gencit (`gencit`, сериалы);
+- HDVB (`hdvb`);
+- NinePeso (`ninepeso`);
+- RuDub (`rudub`, сериалы);
+- RedHeadSound (`redheadsound`, плеер ladoni, для работы вне РФ нужен RU-прокси);
+- RUTUBE (`rutubemovie`, полнометражные фильмы);
+- VK Video (`vkmovie`, полнометражные фильмы);
+- VeoVeo (`veoveo`);
+- Alloha (`alloha`, аккаунт пользователя);
+- Filmix (`filmix`, аккаунт пользователя, device-code flow);
+- KinoWatch (`kinopub`, KinoPub, аккаунт пользователя);
+- Rezka (`rezka`, аккаунт пользователя);
+- AnimeLib (`animelib`, **18+**, adult-контент).
 
 Сервис ищет релизы, собирает серии и возвращает готовые ссылки для каждой озвучки и качества. AniLibria и Kodik (включая Kodik внутри AnimeGo) отдают HTTPS-ссылки напрямую. У RUTUBE основной плейлист проходит через сервис, а вложенные плейлисты на поддоменах `rtbcdn.ru` и `rutube.ru` клиент загружает сам. Остальные потоки, включая AniBoom и CVH, идут через `/stream/`. При закреплённом SOCKS5 или дополнительных заголовках помимо `Referer` сервис сохраняет полное проксирование.
 

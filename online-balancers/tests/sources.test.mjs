@@ -22,6 +22,11 @@ test('source registry exposes each backend source as an independent descriptor',
     'vkmovie',
     'redheadsound',
     'eneyida',
+    'gencit',
+    'lift',
+    'animedia',
+    'rudub',
+    'ninepeso',
     'alloha',
     'filmix',
     'kinopub',
@@ -34,7 +39,7 @@ test('source registry exposes each backend source as an independent descriptor',
   // HTML scrapers ride the slow batch; API-backed sources are fast.
   assert.deepEqual(
     sourceRegistry.ids.filter(id => sourceRegistry.get(id).slow),
-    ['anidub', 'animevost', 'lordfilm', 'animego', 'redheadsound', 'eneyida'],
+    ['anidub', 'animevost', 'lordfilm', 'animego', 'redheadsound', 'eneyida', 'animedia', 'rudub'],
   );
   assert.equal(sourceRegistry.get('kodik').slow, false);
   assert.equal(sourceRegistry.get('aniliberty').slow, false);
