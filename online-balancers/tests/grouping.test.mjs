@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { groupSources, normalizeGroupTitle, visibleGroups } from '../plugin/search/grouping.js';
+import { identifySource } from '../plugin/search/mediaParts.js';
 
 test('search variants are grouped by normalized aliases, type and compatible year', () => {
   const groups = groupSources([
@@ -63,4 +64,37 @@ test('a resolved movie keeps its part identity and movie type', () => {
 
   assert.equal(group.mediaType, 'movie');
   assert.equal(group.mediaId, 'mugen-movie');
+});
+
+test('catalog metadata poster and backdrop override balancer artwork', () => {
+  const media = {
+    titleId: 'tmdb:1399',
+    mediaId: 'part:got',
+    type: 'series',
+    parts: [{
+      id: 'part:got',
+      mediaType: 'series',
+      title: 'Игра престолов',
+      year: 2011,
+      posterSrc: 'https://meta.potok.test/poster.jpg',
+      backdropSrc: 'https://meta.potok.test/backdrop.jpg',
+      info: { originalTitle: 'Game of Thrones' },
+    }],
+  };
+  const identified = identifySource({
+    id: 'filmix:112983',
+    providerId: 'filmix',
+    provider: 'Filmix',
+    title: 'Игра престолов',
+    originalTitle: 'Game of Thrones',
+    year: 2011,
+    mediaType: 'tv',
+    poster: 'http://thumbs.filmixapp.cyou/broken.jpg',
+  }, media);
+  const [group] = groupSources([identified], media);
+
+  assert.equal(identified.poster, 'https://meta.potok.test/poster.jpg');
+  assert.equal(identified.backdrop, 'https://meta.potok.test/backdrop.jpg');
+  assert.equal(group.poster, 'https://meta.potok.test/poster.jpg');
+  assert.equal(group.backdrop, 'https://meta.potok.test/backdrop.jpg');
 });

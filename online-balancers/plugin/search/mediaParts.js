@@ -85,6 +85,10 @@ export function identifySource(source, media) {
   return {
     ...source, mediaId: part.id, titleId: media.titleId,
     partTitle: part.title, partOriginalTitle: part.info?.originalTitle,
+    partPoster: part.posterSrc || null,
+    partBackdrop: part.backdropSrc || null,
+    poster: part.posterSrc || source.poster,
+    backdrop: part.backdropSrc || source.backdrop || null,
     partIndex: media.parts.indexOf(part), mediaType: providerType(part.mediaType),
   };
 }

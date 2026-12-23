@@ -88,7 +88,8 @@ export function groupSources(items, media) {
         title: item.partTitle || item.title,
         originalTitle: item.partOriginalTitle || item.originalTitle,
         year: item.year,
-        poster: item.poster,
+        poster: item.partPoster || item.poster,
+        backdrop: item.partBackdrop || item.backdrop || null,
         mediaType,
         mediaId: item.mediaId,
         titleId: item.titleId,
@@ -100,7 +101,10 @@ export function groupSources(items, media) {
     }
 
     aliases.forEach(alias => group.aliases.add(alias));
-    group.poster ||= item.poster;
+    if (item.partPoster) group.poster = item.partPoster;
+    else group.poster ||= item.poster;
+    if (item.partBackdrop) group.backdrop = item.partBackdrop;
+    else group.backdrop ||= item.backdrop || null;
     group.year ||= item.year;
     group.originalTitle ||= item.originalTitle;
     group.variants.push(item);

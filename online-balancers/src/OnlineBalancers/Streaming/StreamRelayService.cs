@@ -40,7 +40,7 @@ public sealed partial class StreamRelayService(
         CopyResponseHeader(response, outgoing, "Last-Modified");
 
         var mediaType = response.Content.Headers.ContentType?.MediaType;
-        var isManifest = IsManifest(ticket.Target, mediaType);
+        var isManifest = response.IsSuccessStatusCode && IsManifest(ticket.Target, mediaType);
         if (!isManifest)
         {
             if (response.Content.Headers.ContentType is not null)

@@ -711,7 +711,7 @@ static async Task FilmixContract()
     Equal("tv", sources[1].MediaType);
 
     // Movie: one pseudo-episode, per-translation audios, single-bracket mp4 link expanded
-    // to the best quality and rewritten to the Filmix HLS endpoint preserving extra query.
+    // to the best quality preserving extra query.
     var movie = await provider.GetEpisodesAsync(new SourceSelection("55", query), context, default);
     var movieEpisode = Single(movie.Episodes);
     Equal("Фильм", movieEpisode.Title);
@@ -719,7 +719,7 @@ static async Task FilmixContract()
         new PlaybackSelection("55", query, null, null, null, null),
         context,
         default);
-    Equal("https://s.test/hls/dir/movie_1080.mp4/index.m3u8?hash=hash55&vs4-origin", playback.Url);
+    Equal("https://s.test/s/hash55/dir/movie_1080.mp4?vs4-origin", playback.Url);
     Equal("1080p", playback.Quality);
     Equal("Дубляж", playback.Voice);
 
@@ -733,7 +733,7 @@ static async Task FilmixContract()
         new PlaybackSelection("56", query, 1, 1, "Дубляж", episode.Audios[0].Locator),
         context,
         default);
-    Equal("https://s.test/hls/dir/ep_720.mp4/index.m3u8?hash=hash56", seriesPlayback.Url);
+    Equal("https://s.test/s/hash56/dir/ep_720.mp4", seriesPlayback.Url);
     Equal("720p", seriesPlayback.Quality);
 }
 
@@ -1621,6 +1621,26 @@ static async Task StreamRelayContract()
         .ToArray();
     Equal(2, nestedTokens.Length);
     Equal(true, nestedTokens.All(nested => tickets.TryGet(nested, out var ticket) && ticket?.Proxy?.Key == proxy.Key));
+
+    // Upstream error responses on .m3u8 URLs must never be rewritten as HLS manifests.
+    var forbiddenHttp = FakeHttp.CreateResponse(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
+    {
+        Content = new StringContent("<html>\n<body>403 Forbidden</body>\n</html>", Encoding.UTF8, "text/html"),
+    });
+    var forbiddenRelay = new StreamRelayService(new StubHttpClientFactory(forbiddenHttp), tickets);
+    var forbiddenUrl = tickets.Issue("https://plugin.test", "https://vd.test/path/denied.m3u8", null);
+    var forbiddenToken = new Uri(forbiddenUrl).Segments[^1];
+    var forbiddenContext = new DefaultHttpContext();
+    forbiddenContext.Request.Scheme = "https";
+    forbiddenContext.Request.Host = new HostString("plugin.test");
+    forbiddenContext.Response.Body = new MemoryStream();
+
+    await forbiddenRelay.RelayAsync(forbiddenToken, forbiddenContext.Request, forbiddenContext.Response, default);
+
+    Equal(StatusCodes.Status403Forbidden, forbiddenContext.Response.StatusCode);
+    forbiddenContext.Response.Body.Position = 0;
+    var forbiddenBody = await new StreamReader(forbiddenContext.Response.Body).ReadToEndAsync();
+    Equal("<html>\n<body>403 Forbidden</body>\n</html>", forbiddenBody);
 }
 
 static Task ProxyRoutingContract()

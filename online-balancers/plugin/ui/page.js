@@ -1,4 +1,5 @@
 import { groupSources } from '../search/grouping.js';
+import { partById, sdkMedia } from '../search/mediaParts.js';
 import { buildFilters } from './filters.js';
 import { loadingGrid, resultList } from './results.js';
 import { accountsButton, accountsModal } from './accounts.js';
@@ -195,7 +196,14 @@ export function buildPage({ state, actions, registry }) {
     const stage = InlinePlayer()
       .style('online-playback-workspace')
       .onClose(actions.restoreResults);
-    if (state.selectedStream?.poster) stage.backdropSrc(state.selectedStream.poster);
+    const media = sdkMedia(state.context);
+    const selectedPart = partById(media, state.selectedStream.mediaId)
+      || partById(media, media?.mediaId);
+    const backdrop = selectedPart?.backdropSrc
+      || state.selectedStream.backdrop
+      || selectedPart?.posterSrc
+      || state.selectedStream.poster;
+    if (backdrop) stage.backdropSrc(backdrop);
     // While the episode resolves upstream (playVideo not dispatched yet) the host shows a
     // centered loading state in the stage instead of a black screen.
     stage.loading(state.playbackPending === true);

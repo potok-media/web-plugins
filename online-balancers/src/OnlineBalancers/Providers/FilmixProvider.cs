@@ -10,7 +10,7 @@ namespace OnlineBalancers.Providers;
 /// <c>user_dev_token</c>; every request carries the device-args envelope (a stable random
 /// device id per token, as the FX app does). Search is the app search with the api.filmix.tv
 /// api-fx fallback; playback extracts the quality ladder from the post's player_links and
-/// rewrites plain mp4 links to the Filmix HLS endpoint.
+/// expands the signed mp4 templates.
 /// </summary>
 public sealed record FilmixOptions(string ApiHost);
 
@@ -224,11 +224,11 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
         var url = ApplyQuality(locator.Link, quality);
 
         return new ResolvedPlayback(
-            ToHls(url),
+            url,
             $"{quality}p",
             locator.Translation,
             Variants: orderedQualities
-                .Select(candidate => new PlaybackVariant(ToHls(ApplyQuality(locator.Link, candidate)), $"{candidate}p"))
+                .Select(candidate => new PlaybackVariant(ApplyQuality(locator.Link, candidate), $"{candidate}p"))
                 .ToArray());
     }
 
@@ -311,23 +311,6 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
     {
         var deviceId = DeviceIds.GetOrAdd(token, _ => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant());
         return string.Format(DeviceArgsFormat, deviceId, Uri.EscapeDataString(token));
-    }
-
-    /// <summary>
-    /// Filmix serves mp4 under /s/{hash}/…; the HLS endpoint serves the same asset as a
-    /// master manifest (lampac's hls rewrite).
-    /// </summary>
-    private static string ToHls(string url)
-    {
-        var match = System.Text.RegularExpressions.Regex.Match(
-            url, @"^(https?://[^/]+)/s/([^/]+)/([^?]+)(?:\?(.*))?$");
-        if (!match.Success || url.Contains("/HDR", StringComparison.OrdinalIgnoreCase) ||
-            url.Contains("/HEVC", StringComparison.OrdinalIgnoreCase))
-            return url;
-        var extraQuery = match.Groups[4].Success && !string.IsNullOrEmpty(match.Groups[4].Value)
-            ? $"&{match.Groups[4].Value}"
-            : string.Empty;
-        return $"{match.Groups[1].Value}/hls/{match.Groups[3].Value}/index.m3u8?hash={match.Groups[2].Value}{extraQuery}";
     }
 
     private static IReadOnlyList<(double Number, FilmixMovie Movie)> ReadSeasonItems(JsonElement value) =>
