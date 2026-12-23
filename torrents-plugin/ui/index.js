@@ -47,7 +47,19 @@ function panelItem(file) {
   const {id,title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
     stillPath,airDate,displayOrdinal,resolutionState} = file;
   return {id:String(id),title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
-    stillPath,airDate,displayOrdinal,resolutionState};
+    stillPath,...(stillPath ? {stillSrc:stillPath} : {}),airDate,displayOrdinal,resolutionState};
+}
+
+function episodeSourceFor(context, stream) {
+  const media = context?.media;
+  return {
+    ...(media?.titleId ? {titleId:media.titleId} : {}),
+    ...(media?.mediaId ? {mediaId:media.mediaId} : {}),
+    ...(context?.tmdbId ? {tmdbId:context.tmdbId} : {}),
+    title:context?.title || stream?.title,
+    ...(context?.originalTitle ? {originalTitle:context.originalTitle} : {}),
+    ...(context?.year ? {year:context.year} : {}),
+  };
 }
 
 const inspectingFiles = s => s.busy === 'inspect' || (s.busy === 'play' && s.files.length === 1 && !s.playing);
@@ -130,12 +142,34 @@ function createPage(provider, pageId, context, access, skipSearch) {
 
   function close(stop = true) {
     generation++;
-    if (s.playing) {
-      void ui.dismissEpisodes();
-      if (stop) void ui.stopVideo();
+    if (s.playing || s.tvPanelOpen) {
+      void ui.dismissEpisodes?.();
+      if (stop && s.playing) void ui.stopVideo?.();
     }
     change({busy:null,editor:null,editing:false,stream:null,data:null,files:[],menu:null,
-      playing:false,panelReorder:false,active:null,error:null,fileLimit:40});
+      playing:false,tvPanelOpen:false,panelReorder:false,active:null,error:null,fileLimit:40});
+  }
+
+  async function presentTvEpisodes(request, selected, files) {
+    if (!isTv() || typeof ui.presentEpisodes !== 'function') return false;
+    s.tvPanelOpen = true;
+    await ui.presentEpisodes({
+      title:context?.title || selected.title,
+      ...(context?.backdropSrc ? {backdropSrc:context.backdropSrc} : {}),
+      episodeSource:episodeSourceFor(context, selected),
+      episodes:files.map(panelItem),
+      canReorder:false,
+      closePlaybackOnDismiss:false,
+      onPlay:item => {
+        if (!current(request) || s.stream !== selected) return;
+        const next = s.files.find(f => String(f.id) === String(item.id));
+        if (next) return play(next);
+      },
+      onClose:() => {
+        if (current(request) && s.stream === selected) close();
+      },
+    });
+    return true;
   }
 
   async function inspect(stream) {
@@ -166,6 +200,7 @@ function createPage(provider, pageId, context, access, skipSearch) {
       // Only a release click reaches this branch. Refreshing bindings never
       // implies consent to start a newly single-file release.
       if (s.files.length === 1 && s.access.canPlay) await play(file);
+      else if (isTv() && s.files.length > 1 && await presentTvEpisodes(request, stream, s.files)) emit();
       else emit();
     } catch {
       if (current(request)) change({busy:null,error:t('inspectError')});
@@ -186,10 +221,13 @@ function createPage(provider, pageId, context, access, skipSearch) {
       if (!info?.playlist?.[info.playlistIndex]?.streamUrl) throw Error('Missing selected stream');
       change({playing:true,active:id});
       const panelReorder = canPresentOrder(s,info);
-      if (s.files.length > 1) {
+      if (s.files.length > 1 && !s.tvPanelOpen) {
         const selected = s.stream;
         await ui.presentEpisodes({
-          title:selected.title, episodes:s.files.map(panelItem), canReorder:panelReorder, closePlaybackOnDismiss:true,
+          title:isTv() ? (context?.title || selected.title) : selected.title,
+          ...(isTv() && context?.backdropSrc ? {backdropSrc:context.backdropSrc} : {}),
+          ...(isTv() ? {episodeSource:episodeSourceFor(context, selected)} : {}),
+          episodes:s.files.map(panelItem), canReorder:panelReorder, closePlaybackOnDismiss:true,
           onPlay:item => {
             if (!current(request) || s.stream !== selected) return;
             const next = s.files.find(f => String(f.id) === String(item.id));
@@ -337,7 +375,7 @@ function createPage(provider, pageId, context, access, skipSearch) {
       disposed = true;
       clearInterval(timer);
       clearCancelTimer();
-      if (s.playing) void ui.dismissEpisodes();
+      if (s.playing || s.tvPanelOpen) void ui.dismissEpisodes?.();
     },
   };
 }
