@@ -30,6 +30,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("VideoHUB falls back from an unresolved Alloha TMDB lookup to IMDb", VideoHubImdbFallbackContract),
     ("VideoHUB degrades to no result when Alloha is unavailable", VideoHubAllohaFailureContract),
     ("VeoVeo accepts an IMDb identifier from the identifier set", VeoVeoIdentifierContract),
+    ("Collaps parses embed series/movies and resolves HLS streams", CollapsContract),
+    ("HDVB maps videos, serial episodes and iframe playlist streams", HdvbContract),
+    ("VkMovie authenticates anonymously and resolves full-length 4K movies", VkMovieContract),
+    ("Redheadsound parses DLE search and ladoni HTTP player data", RedheadsoundContract),
+    ("Eneyida parses DLE search and Ashdi Playerjs embeds", EneyidaContract),
     ("RUTUBE finds full-length movies and resolves play options", RutubeMovieContract),
     ("RUTUBE accepts film queries without a release year", RutubeRelaxedMovieContract),
     ("RUTUBE falls back to the original movie title", RutubeOriginalTitleFallbackContract),
@@ -1078,6 +1083,191 @@ static async Task VeoVeoIdentifierContract()
     Equal("imdb=tt0816692", call!.Query.TrimStart('?'));
 }
 
+static async Task CollapsContract()
+{
+    var http = FakeHttp.Create(request => request.RequestUri!.AbsolutePath switch
+    {
+        "/embed/imdb/tt0944947" => """
+            <script>
+            makePlayer({
+              seasons: [{"season":1,"episodes":[{"episode":"1","hls":"https://cdn.test/s1e1.m3u8?a=1\u0026b=2","audio":{"names":["LostFilm","HDRezka"]}}]}],
+            });
+            </script>
+            """,
+        "/embed/kp/258687" => """
+            <script>
+            makePlayer({
+              hls: "https://cdn.test/movie.m3u8",
+              audio: {"names":["Дубляж"]}
+            });
+            </script>
+            """,
+        _ => throw new InvalidOperationException(request.RequestUri.ToString()),
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new CollapsProvider(http, cache);
+
+    var tvQuery = new MediaQuery("tv", "Игра Престолов", "Game of Thrones", "tt0944947", 2011, 1399, null);
+    var tvSource = Single(await provider.SearchAsync(tvQuery, default));
+    Equal("imdb:tt0944947", tvSource.SourceId);
+    Equal("tv", tvSource.MediaType);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(tvSource.SourceId, tvQuery), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(1d, ep.Number);
+    Equal("LostFilm, HDRezka", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(tvSource.SourceId, tvQuery, 1, 1, null, ep.Locator), default);
+    Equal("https://cdn.test/s1e1.m3u8?a=1&b=2", playback.Url);
+    Equal("https://kinokrad.my", playback.Headers!["Origin"]);
+
+    var movieQuery = new MediaQuery("movie", "Интерстеллар", "Interstellar", null, 2014, null, 258687);
+    var movieSource = Single(await provider.SearchAsync(movieQuery, default));
+    Equal("kp:258687", movieSource.SourceId);
+    Equal("movie", movieSource.MediaType);
+    var moviePlayback = await provider.ResolveAsync(new PlaybackSelection(movieSource.SourceId, movieQuery, null, null, null, null), default);
+    Equal("https://cdn.test/movie.m3u8", moviePlayback.Url);
+    Equal("Дубляж", moviePlayback.Voice);
+}
+
+static async Task HdvbContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "apivb.com")
+            return """
+                [{"title_ru":"Игра престолов","title_en":"Game of Thrones","year":2011,"kinopoisk_id":464963,"translator":"LostFilm","type":"serial","iframe_url":"https://old.example/serial/abc/iframe","serial_episodes":[{"season_number":1,"episodes":[1]}]}]
+                """;
+        if (uri.Host == "vid1733431681.entouaedon.com" && uri.AbsolutePath == "/serial/abc/iframe")
+            return """
+                <script>{"file":"\/playlist\/root.txt","key":"csrf-123","href":"cdn.test"}</script>
+                """;
+        if (uri.Host == "vid11.cdn.test" && uri.AbsolutePath == "/playlist/root.txt")
+            return """
+                [{"id":"1","folder":[{"episode":"1","folder":[{"title":"LostFilm","file":"/playlist/ep1.txt"}]}]}]
+                """;
+        if (uri.Host == "vid11.cdn.test" && uri.AbsolutePath == "/playlist/ep1.txt")
+            return "https://stream.cdn.test/s1e1/index.m3u8";
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new HdvbProvider(http, cache);
+    var query = new MediaQuery("tv", "Игра престолов", "Game of Thrones", "tt0944947", 2011, 1399, 464963);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("464963", source.SourceId);
+    Equal("tv", source.MediaType);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection("464963", query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(1d, ep.Number);
+    Equal("LostFilm", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection("464963", query, 1, 1, "LostFilm", ep.Locator), default);
+    Equal("https://stream.cdn.test/s1e1/index.m3u8", playback.Url);
+}
+
+static async Task VkMovieContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "login.vk.com")
+            return """{"data":{"access_token":"anon-vk-token","expires":4102444800}}""";
+        if (uri.Host == "api.vkvideo.ru")
+            return """
+                {"response":{"catalog_videos":[
+                  {"video":{"id":10,"owner_id":-22,"title":"Интерстеллар 2014 трейлер","duration":120,"files":{"mp4_1080":"https://vk.test/trailer.mp4"}}},
+                  {"video":{"id":20,"owner_id":-22,"title":"Интерстеллар (2014) 4K","duration":10140,"files":{"mp4_2160":"https://vk.test/2160.mp4","mp4_1080":"https://vk.test/1080.mp4"}}}
+                ]}}
+                """;
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new VkMovieProvider(http, cache);
+    var query = new MediaQuery("movie", "Интерстеллар", "Interstellar", null, 2014, null, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("-22_20", source.SourceId);
+    Equal("2160p", source.Quality);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection("-22_20", query, null, null, null, null), default);
+    Equal("https://vk.test/2160.mp4", playback.Url);
+    Equal("2160p", playback.Quality);
+    Equal(2, playback.Variants!.Count);
+}
+
+static async Task RedheadsoundContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "redheadsound3.top" && uri.AbsolutePath == "/index.php")
+            return """<a href="https://redheadsound3.top/777-dune-2026.html">Дюна (2026)</a>""";
+        if (uri.Host == "redheadsound3.top" && uri.AbsolutePath == "/777-dune-2026.html")
+            return """<iframe src="https://ladoni.pro/lat/9001"></iframe>""";
+        if (uri.Host == "ladoni.pro" && uri.AbsolutePath == "/lat/9001")
+            return """<script>window.playerData = {"config":{"video":"https://cdn.ladoni.test/dune.m3u8"},"voices":{"1":"Red Head Sound"}};</script>""";
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new RedheadsoundProvider(http, cache);
+    var query = new MediaQuery("movie", "Дюна", "Dune", null, 2026, null, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("Дюна (2026)", source.Title);
+    Equal(2026, source.Year);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var ep = Single(episodes.Episodes);
+    Equal("Red Head Sound", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, null, ep.Locator), default);
+    Equal("https://cdn.ladoni.test/dune.m3u8", playback.Url);
+}
+
+static async Task EneyidaContract()
+{
+    var http = FakeHttp.Create(request =>
+    {
+        var uri = request.RequestUri!;
+        if (uri.Host == "eneyida.tv" && uri.AbsolutePath == "/index.php")
+            return """
+                <article class="short">
+                  <a href="https://eneyida.tv/101-game-of-thrones.html" id="short_title">Гра престолів</a>
+                  <div class="short_subtitle"><a href="https://eneyida.tv/xfsearch/year/2011/">2011</a> &bull; Game of Thrones</div>
+                  <img data-src="/uploads/got.jpg" />
+                </article>
+                """;
+        if (uri.Host == "eneyida.tv" && uri.AbsolutePath == "/101-game-of-thrones.html")
+            return """<iframe width="100%" height="400" src="https://ashdi.vip/serial/500"></iframe>""";
+        if (uri.Host == "ashdi.vip" && uri.AbsolutePath == "/serial/500")
+            return """
+                <script>new Playerjs({id:"player", file:'[{"title":"Озвучка UA","folder":[{"title":"Сезон 1","folder":[{"title":"Серія 1","file":"https://cdn.ashdi.test/s1e1/index.m3u8"}]}]}]',});</script>
+                """;
+        throw new InvalidOperationException(uri.ToString());
+    });
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var provider = new EneyidaProvider(http, cache);
+    var query = new MediaQuery("tv", "Игра престолов", "Game of Thrones", "tt0944947", 2011, 1399, null);
+
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("101-game-of-thrones.html", source.SourceId);
+    Equal(2011, source.Year);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(1d, ep.Number);
+    Equal("Озвучка UA", ep.Voice);
+
+    var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, null, ep.Locator), default);
+    Equal("https://cdn.ashdi.test/s1e1/index.m3u8", playback.Url);
+}
+
 static async Task RutubeMovieContract()
 {
     var http = FakeHttp.Create(request => request.RequestUri!.AbsolutePath switch
@@ -1320,6 +1510,27 @@ static async Task ProviderSearchRelevanceContract()
         null,
         default);
     Equal(1, typoResponse.Items.Count);
+
+    // Single-word originalTitle ("House") must not pull unrelated multi-word titles containing "House".
+    var houseCoordinator = new ProviderSearchCoordinator(new ProviderRegistry([
+        new StubProvider("catalog", items:
+        [
+            new("catalog", "Catalog", "shadows-house", "Дом теней / Shadows House", "Shadows House", 2021, null, "1080p", null, "tv"),
+            new("catalog", "Catalog", "momochi", "Принц демонов дома Момоти / The Demon Prince of Momochi House", "The Demon Prince of Momochi House", 2024, null, "1080p", null, "tv"),
+            new("catalog", "Catalog", "keion", "Кэйон! Лайв Хаус / K-ON! Live House!", "K-ON! Live House!", 2010, null, "1080p", null, "tv"),
+            new("catalog", "Catalog", "dragon-house", "Дракон в поисках дома / Dragon Goes House-Hunting", "Dragon Goes House-Hunting", 2021, null, "1080p", null, "tv"),
+            new("catalog", "Catalog", "five-leaves", "Дом Пяти Листьев / House of Five Leaves", "House of Five Leaves", 2010, null, "1080p", null, "tv"),
+            new("catalog", "Catalog", "real-house", "Доктор Хаус", "House", 2004, null, "1080p", null, "tv"),
+            new("catalog", "Catalog", "house-md", "House M.D.", "House MD", 2004, null, "1080p", null, "tv"),
+        ]),
+    ]));
+    var houseResponse = await houseCoordinator.SearchAsync(
+        new MediaQuery("tv", "Доктор Хаус", "House", "tt0412142", 2004, 1408, null),
+        null,
+        default);
+    Equal(2, houseResponse.Items.Count);
+    Equal("real-house", houseResponse.Items[0].SourceId);
+    Equal("house-md", houseResponse.Items[1].SourceId);
 }
 
 static async Task ProviderSearchConcurrencyContract()
@@ -1674,6 +1885,49 @@ static Task ProxyRoutingContract()
         .Distinct(StringComparer.Ordinal)
         .Count();
     Equal(3, used);
+
+    // Named pools, defaultProxy, explicit direct override (false), inline override and balancer host.
+    const string pooledYaml = """
+        proxies:
+          eu:
+            - "socks5://eu-user:eu-pass@127.0.0.1:8101"
+          ru:
+            - "socks5://ru-user:ru-pass@127.0.0.1:8102"
+        defaultProxy: eu
+        balancers:
+          redheadsound:
+            proxy: ru
+          aniliberty:
+            proxy: false
+          filmix:
+            host: "http://filmixapp.vip"
+          kodik:
+            proxy:
+              enabled: true
+              urls:
+                - "socks5://custom@127.0.0.1:8103"
+        """;
+    var pooledCatalog = BalancerProxyCatalog.Parse(pooledYaml);
+    Equal(8101, Single(pooledCatalog.Endpoints("collaps")).ProxyUri.Port);
+    Equal(8101, Single(pooledCatalog.Endpoints("filmix")).ProxyUri.Port);
+    Equal(8102, Single(pooledCatalog.Endpoints("redheadsound")).ProxyUri.Port);
+    Equal(0, pooledCatalog.Endpoints("aniliberty").Count);
+    Equal(8103, Single(pooledCatalog.Endpoints("kodik")).ProxyUri.Port);
+    Equal(3, pooledCatalog.AllEndpoints.Count);
+    Equal("http://filmixapp.vip", pooledCatalog.Host("filmix"));
+    Equal<string?>(null, pooledCatalog.Host("collaps"));
+
+    var unknownPoolFailed = false;
+    try
+    {
+        BalancerProxyCatalog.Parse("defaultProxy: missing");
+    }
+    catch (InvalidOperationException)
+    {
+        unknownPoolFailed = true;
+    }
+    Equal(true, unknownPoolFailed);
+
     return Task.CompletedTask;
 }
 
@@ -1781,7 +2035,7 @@ static Task ProviderDiscoveryContract()
         .OrderBy(id => id, StringComparer.Ordinal)
         .ToArray();
 
-    Equal("alloha,anidub,aniliberty,animego,animelib,animeon,animevost,filmix,kinopub,kodik,lordfilm,rezka,rutubemovie,veoveo,videohub", string.Join(',', ids));
+    Equal("alloha,anidub,aniliberty,animego,animelib,animeon,animevost,collaps,eneyida,filmix,hdvb,kinopub,kodik,lordfilm,redheadsound,rezka,rutubemovie,veoveo,videohub,vkmovie", string.Join(',', ids));
     return Task.CompletedTask;
 }
 

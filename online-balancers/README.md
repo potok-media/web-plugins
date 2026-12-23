@@ -85,22 +85,25 @@ http://SERVER:8090/plugin
 
 ## Прокси для балансеров
 
-Прокси настраиваются в `cfg.yaml` отдельно для каждого балансера. Отсутствующий
-балансер или `enabled: false` означает прямое подключение:
+Прокси настраиваются в `cfg.yaml` через именованные пулы `proxies`, общий `defaultProxy`
+и точечные переопределения в `balancers` (поддерживается и старый формат с `enabled`/`urls`):
 
 ```yaml
-balancers:
-  kodik:
-    proxy:
-      enabled: true
-      urls:
-        - "socks5://USER:PASSWORD@HOST:PORT"
-        - "socks5://USER:PASSWORD@HOST:PORT"
+proxies:
+  eu:
+    - "socks5://USER:PASSWORD@EU-HOST:PORT"
+  ru:
+    - "socks5://USER:PASSWORD@RU-HOST:PORT"
 
+defaultProxy: eu
+
+balancers:
+  redheadsound:
+    proxy: ru          # отдельный пул из proxies
   aniliberty:
-    proxy:
-      enabled: false
-      urls: []
+    proxy: false       # напрямую, игнорируя defaultProxy
+  filmix:
+    host: "http://filmixapp.cyou"
 ```
 
 При каждом открытии страницы плагин создаёт новый случайный идентификатор и

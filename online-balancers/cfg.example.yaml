@@ -1,75 +1,22 @@
-balancers:
-  alloha:
-    proxy:
-      enabled: false
-      urls: []
+# Именованные пулы SOCKS5-прокси (описываются один раз).
+# proxies:
+#   eu:
+#     - "socks5://USER:PASSWORD@EU-HOST:PORT"
+#   ru:
+#     - "socks5://USER:PASSWORD@RU-HOST:PORT"
 
-  anidub:
-    proxy:
-      enabled: false
-      urls: []
+# Пул по умолчанию для всех балансеров. Если не задан — прямое подключение.
+# defaultProxy: eu
 
-  aniliberty:
-    proxy:
-      enabled: false
-      urls: []
-
-  animego:
-    proxy:
-      enabled: false
-      urls: []
-
-  animelib:
-    proxy:
-      enabled: false
-      urls: []
-
-  animeon:
-    proxy:
-      enabled: false
-      urls: []
-
-  animevost:
-    proxy:
-      enabled: false
-      urls: []
-
-  filmix:
-    proxy:
-      enabled: false
-      urls: []
-
-  kinopub:
-    proxy:
-      enabled: false
-      urls: []
-
-  kodik:
-    proxy:
-      enabled: false
-      urls: []
-
-  lordfilm:
-    proxy:
-      enabled: false
-      urls: []
-
-  rezka:
-    proxy:
-      enabled: false
-      urls: []
-
-  rutubemovie:
-    proxy:
-      enabled: false
-      urls: []
-
-  veoveo:
-    proxy:
-      enabled: false
-      urls: []
-
-  videohub:
-    proxy:
-      enabled: false
-      urls: []
+# Точечные переопределения по балансерам:
+#   proxy: ru      — использовать именованный пул из proxies
+#   proxy: false   — ходить напрямую, игнорируя defaultProxy
+#   proxy: { enabled: true, urls: ["socks5://..."] } — inline-список (старый формат)
+#   host: "http://filmixapp.vip" — переопределить API-хост (поддерживается для filmix)
+# balancers:
+#   redheadsound:
+#     proxy: ru
+#   aniliberty:
+#     proxy: false
+#   filmix:
+#     host: "http://filmixapp.cyou"

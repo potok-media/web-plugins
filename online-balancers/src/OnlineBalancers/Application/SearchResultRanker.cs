@@ -69,11 +69,26 @@ internal static class SearchResultRanker
         if (intersection == 0)
             return 0;
 
-        if (intersection == query.Tokens.Count)
-            return 90 + query.Bonus + item.Bonus;
-
         var queryCoverage = (double)intersection / query.Tokens.Count;
         var itemCoverage = (double)intersection / item.Tokens.Count;
+
+        // A single-word alias (e.g. "House", "Dark", "Lost") must not match multi-word
+        // unrelated titles like "Shadows House" or "House of Five Leaves". Allow only
+        // exact/near-exact matches above or a bare trailing year/season qualifier.
+        if (query.Tokens.Count == 1)
+        {
+            if (item.Tokens.Count == 2
+                && item.Value.StartsWith(query.Value + " ", StringComparison.Ordinal)
+                && IsQualifierToken(item.Value[(query.Value.Length + 1)..]))
+            {
+                return 85 + query.Bonus + item.Bonus;
+            }
+            return 0;
+        }
+
+        if (intersection == query.Tokens.Count && itemCoverage >= 0.50)
+            return 90 + query.Bonus + item.Bonus;
+
         if (intersection >= Math.Min(2, query.Tokens.Count)
             && queryCoverage >= 0.75
             && itemCoverage >= 0.60)
@@ -83,6 +98,10 @@ internal static class SearchResultRanker
 
         return 0;
     }
+
+    private static bool IsQualifierToken(string token) =>
+        token.Length == 4 && int.TryParse(token, out var year) && year is >= 1900 and <= 2100
+        || token is "md" or "tv" or "ova";
 
     private static IReadOnlyList<TitleAlias> Aliases(
         string? title,

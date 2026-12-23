@@ -4,6 +4,11 @@ import { animevost } from './animevost.js';
 import { animego } from './animego.js';
 import { animeon } from './animeon.js';
 import { animelib } from './animelib.js';
+import { collaps } from './collaps.js';
+import { hdvb } from './hdvb.js';
+import { vkmovie } from './vkmovie.js';
+import { redheadsound } from './redheadsound.js';
+import { eneyida } from './eneyida.js';
 import { kodik } from './kodik.js';
 import { lordfilm } from './lordfilm.js';
 import { videohub } from './videohub.js';
@@ -43,6 +48,11 @@ export const sourceRegistry = createSourceRegistry([
   animeon,
   animelib,
   veoveo,
+  collaps,
+  hdvb,
+  vkmovie,
+  redheadsound,
+  eneyida,
   alloha,
   filmix,
   kinopub,

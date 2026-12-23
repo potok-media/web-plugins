@@ -43,7 +43,7 @@ public static class ServiceRegistration
 
         services.AddSingleton(new FilmixOptions(
             FilmixProvider.NormalizeApiHost(
-                configuration?["FILMIX_HOST"] ?? configuration?["Filmix:Host"])));
+                configuration?["FILMIX_HOST"] ?? configuration?["Filmix:Host"] ?? proxyCatalog.Host("filmix"))));
 
         services.AddSingleton<IMediaResolverService>(serviceProvider => new MediaResolverService(
             serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient("upstream"),
