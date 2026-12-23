@@ -45,20 +45,45 @@ function summary(stream) {
 
 function panelItem(file) {
   const {id,title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
-    stillPath,airDate,displayOrdinal,resolutionState} = file;
-  return {id:String(id),title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
-    stillPath,...(stillPath ? {stillSrc:stillPath} : {}),airDate,displayOrdinal,resolutionState};
+    overview,runtime,durationMinutes,stillPath,airDate,displayOrdinal,resolutionState} = file;
+  return {
+    id:String(id),title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
+    ...(overview ? {overview} : {}),
+    ...(runtime ? {runtime} : {}),
+    ...(durationMinutes ? {durationMinutes} : {}),
+    stillPath,...(stillPath ? {stillSrc:stillPath} : {}),airDate,displayOrdinal,resolutionState,
+  };
 }
 
-function episodeSourceFor(context, stream) {
+function targetMediaId(context, files) {
+  const resolved = [...new Set((files || []).map(f => f?.mediaId).filter(Boolean))];
+  if (resolved.length === 1) return resolved[0];
+  const parts = context?.media?.parts;
+  const seasons = [...new Set((files || []).map(f => f?.season).filter(s => Number.isInteger(s) && s > 0))];
+  if (Array.isArray(parts) && seasons.length === 1) {
+    const season = seasons[0];
+    const matching = parts.filter(part =>
+      part?.id && (
+        part.tmdbSeason?.number === season ||
+        (Array.isArray(part.videos) && part.videos.some(v => v.tmdbSeason === season || v.season === season))
+      ),
+    );
+    if (matching.length === 1) return matching[0].id;
+  }
+  return context?.media?.mediaId;
+}
+
+function episodeSourceFor(context, stream, files) {
   const media = context?.media;
+  const mediaId = targetMediaId(context, files);
+  const part = mediaId ? media?.parts?.find(p => p?.id === mediaId) : null;
   return {
     ...(media?.titleId ? {titleId:media.titleId} : {}),
-    ...(media?.mediaId ? {mediaId:media.mediaId} : {}),
+    ...(mediaId ? {mediaId} : {}),
     ...(context?.tmdbId ? {tmdbId:context.tmdbId} : {}),
-    title:context?.title || stream?.title,
-    ...(context?.originalTitle ? {originalTitle:context.originalTitle} : {}),
-    ...(context?.year ? {year:context.year} : {}),
+    title:part?.title || context?.title || stream?.title,
+    ...(part?.info?.originalTitle || context?.originalTitle ? {originalTitle:part?.info?.originalTitle || context?.originalTitle} : {}),
+    ...(part?.year ?? context?.year ? {year:part?.year ?? context?.year} : {}),
   };
 }
 
@@ -156,7 +181,7 @@ function createPage(provider, pageId, context, access, skipSearch) {
     await ui.presentEpisodes({
       title:context?.title || selected.title,
       ...(context?.backdropSrc ? {backdropSrc:context.backdropSrc} : {}),
-      episodeSource:episodeSourceFor(context, selected),
+      episodeSource:episodeSourceFor(context, selected, files),
       episodes:files.map(panelItem),
       canReorder:false,
       closePlaybackOnDismiss:false,
@@ -226,7 +251,7 @@ function createPage(provider, pageId, context, access, skipSearch) {
         await ui.presentEpisodes({
           title:isTv() ? (context?.title || selected.title) : selected.title,
           ...(isTv() && context?.backdropSrc ? {backdropSrc:context.backdropSrc} : {}),
-          ...(isTv() ? {episodeSource:episodeSourceFor(context, selected)} : {}),
+          ...(isTv() ? {episodeSource:episodeSourceFor(context, selected, s.files)} : {}),
           episodes:s.files.map(panelItem), canReorder:panelReorder, closePlaybackOnDismiss:true,
           onPlay:item => {
             if (!current(request) || s.stream !== selected) return;

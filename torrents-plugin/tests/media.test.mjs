@@ -76,3 +76,25 @@ test('stale pins, duplicate coordinates and joined ranges cannot select a single
     assert.equal(result.filler, undefined);
   }
 });
+
+test('binds multi-season MAL sequel via group.tmdbSeason even when per-video tmdbSeason is absent', () => {
+  const s1Part = {
+    id: 'mal:52991', title: 'Frieren', externalIds: { tmdb: '209867' }, tmdbSeason: { number: 1 },
+    videos: [{ id: 's1:1', season: 1, episode: 1, title: 'Конец приключений', thumbnail: 's1.jpg' }],
+  };
+  const s2Part = {
+    id: 'mal:59978', title: 'Frieren 2nd Season', externalIds: { tmdb: '209867' }, tmdbSeason: { number: 2 },
+    videos: [{ id: 's2:1', season: 1, episode: 1, title: 'Новый путь', overview: 'Описание 2 сезона', runtime: '24min', thumbnail: 's2.jpg' }],
+  };
+  const multiMedia = { titleId: 'mal:52991', mediaId: 'mal:52991', parts: [s1Part, s2Part] };
+  const layout = mediaLayout(multiMedia);
+  const files = [{ id: '0', season: 2, episode: 1, fileName: 'Sousou no Frieren S2 - 01.mkv', url: 'u' }];
+  const [mapped] = bindFiles(files, { type: 'tv', tmdbId: 209867, media: multiMedia }, layout, 'Sousou no Frieren S2', {}, []);
+  assert.equal(mapped.resolutionState, 'resolved');
+  assert.equal(mapped.mediaId, 'mal:59978');
+  assert.equal(mapped.videoId, 's2:1');
+  assert.equal(mapped.title, 'Новый путь');
+  assert.equal(mapped.overview, 'Описание 2 сезона');
+  assert.equal(mapped.runtime, '24min');
+  assert.equal(mapped.stillPath, 's2.jpg');
+});

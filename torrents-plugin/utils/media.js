@@ -62,10 +62,19 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
         if (!byCoordinate.has(key)) byCoordinate.set(key,placement);
         else if (byCoordinate.get(key) !== placement) byCoordinate.set(key,null);
       }
-      if (group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId) && confirmedCoordinate(video)) {
-        add(video.tmdbSeason,video.tmdbEpisode);
+      if (group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId)) {
+        if (confirmedCoordinate(video)) {
+          add(video.tmdbSeason, video.tmdbEpisode);
+        } else if (Number.isInteger(group.tmdbSeason) && group.tmdbSeason > 0 && video.season !== 0) {
+          add(group.tmdbSeason, video.episode);
+        }
       }
-      if (hint === group.id || layout.groups.length === 1) add(video.season,video.episode);
+      if (hint === group.id || layout.groups.length === 1) {
+        add(video.season, video.episode);
+        if (Number.isInteger(group.tmdbSeason) && group.tmdbSeason > 0 && video.season !== 0) {
+          add(group.tmdbSeason, video.episode);
+        }
+      }
     }
   }
   const only = layout?.groups.length === 1 ? layout.groups[0] : null;
@@ -85,7 +94,7 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
     return {...file, mediaId:group.id, videoId:video.id, entryId:group.id,
       tmdbId:positiveId(group.tmdbShow), tmdbSeason:video.tmdbSeason, tmdbEpisode:video.tmdbEpisode,
       season:tmdb ? video.tmdbSeason : file.season, episode:tmdb ? video.tmdbEpisode : file.episode,
-      title:video.title || file.title, overview:video.overview, stillPath:video.thumbnail,
+      title:video.title || file.title, overview:video.overview, runtime:video.runtime, stillPath:video.thumbnail,
       airDate:video.released?.slice(0,10), displayOrdinal:String(video.episode ?? ''),
       groupTitle:group.title,groupKind:video.season === 0 ? 'specials' : 'season',
       episodeKind:video.episodeKind,segments:video.segments,
