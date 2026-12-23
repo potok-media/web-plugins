@@ -5,13 +5,20 @@ import { button, col, heading } from './nodes.js';
 import { browser } from './releases.js';
 import { bindingLayout, buildEpisodeBindingOverride, defaults, mediaContext } from '../data/page.js';
 import { loading, sourceSeason, workspace } from './files.js';
+import { tvTree } from './tv.js';
 import { streamHash } from '../utils/hash.js';
 import { canPresentOrder, movedFiles, presentedOrder, reorderMode, supportsMove } from './reorder.js';
 
 const ui = PotokSDK.ui;
 const path = value => typeof value === 'string' && /^\/(?!\/)/.test(value) && !/[\\\r\n]/.test(value) ? value : null;
-const compatible = () => ['node','render','injectHostCss','playVideo','presentEpisodes','dismissEpisodes','stopVideo','navigateTo']
-  .every(key => typeof ui[key] === 'function') && !!ui.components.InlinePlayer;
+const isTv = () => Boolean(PotokSDK.platform?.isTV);
+const compatible = () => {
+  if (isTv()) {
+    return ['node', 'render', 'playVideo', 'navigateTo'].every(key => typeof ui[key] === 'function');
+  }
+  return ['node','render','injectHostCss','playVideo','presentEpisodes','dismissEpisodes','stopVideo','navigateTo']
+    .every(key => typeof ui[key] === 'function') && !!ui.components.InlinePlayer;
+};
 
 function contextFor(props, previous) {
   const q = props.query || {};
@@ -46,6 +53,7 @@ function panelItem(file) {
 const inspectingFiles = s => s.busy === 'inspect' || (s.busy === 'play' && s.files.length === 1 && !s.playing);
 
 function tree(s,a) {
+  if (isTv()) return tvTree(s, a);
   if (!s.context) return col('potok-torrent-page',col('media-not-found-container',
     heading('media-not-found-title',t('unavailable'),2),button('back','streams-back',t('back'),a.back)));
   // Without a rail the host sizes the player from its width. The torrent
@@ -201,8 +209,13 @@ function createPage(provider, pageId, context, access, skipSearch) {
         if (current(request)) change({playing:wasPlaying,busy:null});
         return;
       }
-      await ui.playVideo({...info,mount:'inline',titleId:context.media.titleId,
-        posterSrc:context.posterSrc,backdropSrc:context.backdropSrc});
+      await ui.playVideo({
+        ...info,
+        ...(isTv() ? {} : { mount: 'inline' }),
+        titleId: context.media.titleId,
+        posterSrc: context.posterSrc,
+        backdropSrc: context.backdropSrc,
+      });
       if (!current(request)) return;
       change({busy:null,panelReorder,last:s.stream});
       const saved = summary(s.stream);
@@ -351,7 +364,7 @@ export function registerTorrentUI(provider) {
           page?.dispose();
           key = next;
           route = target;
-          void Promise.resolve(ui.injectHostCss('torrent-page',torrentPageCss)).catch(() => undefined);
+          if (!isTv()) void Promise.resolve(ui.injectHostCss('torrent-page',torrentPageCss)).catch(() => undefined);
           page = createPage(provider,pageId,context,access,skipSearch);
         }
         return {label:PotokSDK.i18n.t('potok-torrents:manifest.name'),layout:page.render(access)};
