@@ -32,12 +32,12 @@ function mediaSidebar(context) {
     ? context.media.genres.filter(Boolean).join(', ')
     : (typeof context.media?.genres === 'string' ? context.media.genres : '');
 
-  return tvNode('VStack', { weight: 0.24, scroll: 'reading', fillHeight: true, spacing: 10 }, [
+  return tvNode('VStack', { weight: 0.24, fillHeight: true, spacing: 10 }, [
     context.posterSrc && tvNode('Image', { src: context.posterSrc, aspectRatio: '2:3', maxWidth: 160 }),
     tvNode('Heading', { text: context.title || '', size: 21 }),
     metaParts.length > 0 && tvNode('HStack', { spacing: 8 }, metaParts),
     genres && tvNode('Text', { text: genres, variant: 'secondary', size: 14, lines: 3 }),
-    context.overview && tvNode('Text', { text: context.overview, size: 14, lines: 12 }),
+    context.overview && tvNode('Text', { text: context.overview, size: 14, lines: 8 }),
   ]);
 }
 
