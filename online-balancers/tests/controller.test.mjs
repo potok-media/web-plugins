@@ -208,7 +208,7 @@ test('reorder re-presents episodes to the host panel', async () => {
   assert.deepEqual(presented[1].episodes.map(item => item.id), ['2', '1']);
 });
 
-test('a single playable item autoplays without presenting a fake episode selector', async () => {
+test('a single playable item with one audio autoplays without presenting a fake episode selector', async () => {
   const group = {
     id: 'movie',
     title: 'Heart of the Beast',
@@ -219,7 +219,7 @@ test('a single playable item autoplays without presenting a fake episode selecto
     id: 'movie:1',
     season: 1,
     episode: 1,
-    audios: [{ id: 'voice-1' }, { id: 'voice-2' }],
+    audios: [{ id: 'voice-1', providerId: 'a', voice: 'Dub' }],
   }];
   const { controller, presented, dismissed, playCalls } = createController({
     episodeService: { fetchGroupedEpisodes: async () => ({ episodes }) },
@@ -233,6 +233,48 @@ test('a single playable item autoplays without presenting a fake episode selecto
   assert.equal(playCalls().length, 1);
   assert.equal(playCalls()[0][1].season, null);
   assert.equal(playCalls()[0][1].episode, null);
+});
+
+test('a source with multiple voices waits for balancer and voice selection before resolving playback', async () => {
+  const group = {
+    id: 'movie',
+    title: 'Heart of the Beast',
+    mediaType: 'movie',
+    variants: [{ providerId: 'aladin', sourceId: '1' }, { providerId: 'hdvb', sourceId: '2' }],
+  };
+  const episodes = [{
+    id: 'movie:1',
+    season: 1,
+    episode: 1,
+    audios: [
+      { id: 'aladin:1', providerId: 'aladin', provider: 'Aladin', voice: 'Дублированный' },
+      { id: 'aladin:2', providerId: 'aladin', provider: 'Aladin', voice: 'LostFilm' },
+      { id: 'hdvb:1', providerId: 'hdvb', provider: 'HDVB', voice: 'Amedia' },
+    ],
+  }];
+  const { controller, state, playCalls } = createController({
+    episodeService: { fetchGroupedEpisodes: async () => ({ episodes }) },
+  });
+
+  controller.applyRoute({ query: { q: 'Heart of the Beast', type: 'movie' } });
+  await controller.actions.openSource(group);
+
+  assert.equal(state.episodeSelectorOpen, true);
+  assert.equal(state.playbackStarted, false);
+  assert.equal(playCalls().length, 0);
+
+  // Picking a balancer with multiple voices waits for the voice pick.
+  controller.actions.selectPlaybackBalancer('aladin');
+  assert.equal(state.selectedBalancer, 'aladin');
+  assert.equal(playCalls().length, 0);
+
+  // Picking a voice resolves ONLY that selected voice.
+  controller.actions.selectPlaybackAudio('aladin:2');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.selectedAudioId, 'aladin:2');
+  assert.equal(state.playbackStarted, true);
+  assert.equal(playCalls().length, 1);
+  assert.equal(playCalls()[0][1].voice, 'LostFilm');
 });
 
 test('opening a streamed card uses the already identified group without another lookup', async () => {

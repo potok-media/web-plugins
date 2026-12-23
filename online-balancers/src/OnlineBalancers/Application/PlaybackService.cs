@@ -166,8 +166,14 @@ public sealed class PlaybackService
         ProxyEndpoint? proxy)
     {
         var provider = providerId.ToLowerInvariant();
+        var routedUrls = new Dictionary<(string Url, string? Player, IReadOnlyDictionary<string, string>? Headers), string>();
         string Route(string url, string? player, IReadOnlyDictionary<string, string>? headers)
         {
+            var routeKey = (url, player, headers);
+            if (routedUrls.TryGetValue(routeKey, out var existing))
+                return existing;
+
+            string routed;
             // Only streams verified in a browser can leave the pinned server route.
             if (proxy is null && (headers is null || headers.Keys.All(key =>
                     key.Equals("Referer", StringComparison.OrdinalIgnoreCase))))
@@ -176,12 +182,22 @@ public sealed class PlaybackService
                 if (target.Scheme == "https")
                 {
                     if (provider is "aniliberty" or "kodik" || (provider == "animego" && player == "kodik"))
-                        return url;
+                    {
+                        routed = url;
+                        routedUrls[routeKey] = routed;
+                        return routed;
+                    }
                     if (provider == "rutubemovie")
-                        return _streamTickets.Issue(publicOrigin, url, headers, directRutubeVariants: true);
+                    {
+                        routed = _streamTickets.Issue(publicOrigin, url, headers, directRutubeVariants: true);
+                        routedUrls[routeKey] = routed;
+                        return routed;
+                    }
                 }
             }
-            return _streamTickets.Issue(publicOrigin, url, headers, proxy);
+            routed = _streamTickets.Issue(publicOrigin, url, headers, proxy);
+            routedUrls[routeKey] = routed;
+            return routed;
         }
 
         var streamType = StreamType(resolved.Url);

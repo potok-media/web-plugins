@@ -118,14 +118,14 @@ test('playback payload resolves playlist episodes that only carry a pseudo strea
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/s1e1.m3u8');
   assert.deepEqual(currentItem(payload).headers, streamHeaders);
   assert.equal(payload.playlist.length, 3);
-  // Blocking "everything ready" contract: the anchor item carries the primary URL, the
-  // pseudo-URL episode is resolved inside the window, real URLs are untouched.
+  // Single-candidate on-demand contract: only the anchor item is resolved upfront;
+  // pseudo-URL episodes stay lazy until clicked, real URLs are untouched.
   assert.equal(payload.playlist[0].streamUrl, 'https://cdn.test/s1e1.m3u8');
-  assert.equal(payload.playlist[1].streamUrl, 'https://cdn.test/s1e2.m3u8');
+  assert.equal(payload.playlist[1].streamUrl, pseudoUrl);
   assert.equal(payload.playlist[2].streamUrl, 'https://cdn.test/direct.m3u8');
   assert.deepEqual(payload.sourceStream.query, kodikStream.query);
 
-  // A repeat navigation is served from the window cache — same stream, no extra work.
+  // Navigating to episode 2 resolves it on demand and returns its ready stream.
   const replay = await service.resolvePlayback(
     kodikStream,
     episodes[1],
@@ -138,7 +138,8 @@ test('playback payload resolves playlist episodes that only carry a pseudo strea
 });
 
 for (const mode of ['separate sources', 'shared player', 'separate players', 'player-only voices']) {
-  test(`selected dub owns the URL and voice on both sides of the playlist anchor: ${mode}`, async () => {
+  test(`selected dub resolves only the active anchor episode: ${mode}`, async () => {
+    const calls = [];
     const episodes = [1, 2, 3].map(episode => ({
       id: `1:${episode}`, season: 1, episode,
       audios: mode === 'player-only voices' ? [] : ['A', 'B'].map(voice => ({
@@ -150,7 +151,9 @@ for (const mode of ['separate sources', 'shared player', 'separate players', 'pl
     const service = createPlaybackService({
       sessionStore: createSessionStore(), translate: key => key, switchCurrentItemSource() {},
       client: {
-        async resolvePlayback({ sourceId, episode }) {
+        async resolvePlayback(selection) {
+          calls.push(selection);
+          const { sourceId, episode } = selection;
           const names = sourceId === 'shared' || mode === 'player-only voices' ? ['A', 'B'] : [sourceId];
           const voices = names.map(name => ({
             id: name, name, qualities: [{ id: '720p', streamUrl: `https://cdn.test/${episode}-${name}` }],
@@ -166,11 +169,10 @@ for (const mode of ['separate sources', 'shared player', 'separate players', 'pl
       ? { ...episodes[1], selectedAudioId: '2-B' }
       : { ...episodes[1], voice: 'B' };
     const payload = await service.resolvePlayback(kodikStream, selected, {}, episodes, selected.id);
-    assert.deepEqual(payload.playlist.map(row => [row.voice, row.streamUrl]), [
-      ['B', 'https://cdn.test/1-B'],
-      ['B', 'https://cdn.test/2-B'],
-      ['B', 'https://cdn.test/3-B'],
-    ]);
+    assert.equal(calls.length, 1);
+    assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/2-B');
+    assert.ok(!payload.playlist[0].streamUrl);
+    assert.ok(!payload.playlist[2].streamUrl);
   });
 }
 
@@ -327,16 +329,14 @@ test('a host-forwarded episode without audio ids keeps its voice via name matchi
     '1:1',
   );
 
-  // Both candidates are filled upfront (the payload leaves complete), but because the host
-  // stripped their semantic voice ids they describe the same upstream request and are resolved
-  // once. The voice is still matched by NAME and every menu entry receives that ready URL.
+  // Only the matched candidate (Dub B) is resolved upstream.
   assert.equal(playbackCalls, 1);
   assert.equal(payload.voice, 'Dub B');
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/s1e1.m3u8');
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.label), ['Dub A', 'Dub B']);
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.name), ['Dub A', 'Dub B']);
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.voice), [null, null]);
-  assert.ok(currentItem(payload).audios.every(audio => audio.url === 'https://cdn.test/s1e1.m3u8'));
+  assert.deepEqual(currentItem(payload).audios.map(audio => audio.url), ['', 'https://cdn.test/s1e1.m3u8']);
 });
 
 
@@ -427,7 +427,7 @@ test('legacy voice hints affect local ordering but are never sent to playback AP
   // its own provider (calls[0]), not selected via a `?audio=N` suffix.
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/s1e1.m3u8');
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.name), ['Кодик', 'Анилибрия', 'SHIZA']);
-  assert.ok(currentItem(payload).audios.every(audio => audio.url === 'https://cdn.test/s1e1.m3u8'));
+  assert.deepEqual(currentItem(payload).audios.map(audio => audio.url), ['', 'https://cdn.test/s1e1.m3u8', '']);
 });
 
 test('a requested voice that matches no candidate rejects without any upstream resolution', async () => {
@@ -611,28 +611,26 @@ test('a cross-provider merged episode preserves per-candidate identity and re-re
   assert.equal(calls[0].sourceId, '42');
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/aniliberty-s1e1.m3u8');
   assert.equal(payload.voice, 'AniLiberty');
-  // Top-level audios carry the FULL "Voice · Quality · Provider" label as the canonical name
-  // (plus each candidate's OWN provider identity) and READY urls — both candidates were
-  // resolved upfront, so the player switches voices locally.
+  // Only the selected candidate (AniLiberty) is resolved upstream; Kodik stays unresolved.
+  assert.equal(calls.length, 1);
   assert.deepEqual(
     currentItem(payload).audios.map(audio => ({ name: audio.name, voice: audio.voice, providerId: audio.providerId, sourceId: audio.sourceId, url: audio.url })),
     [
-      { name: 'AniDUB · 720p · Kodik', voice: 'AniDUB', providerId: 'kodik', sourceId: 'serial-4898', url: 'https://cdn.test/kodik-s1e1.m3u8' },
+      { name: 'AniDUB · 720p · Kodik', voice: 'AniDUB', providerId: 'kodik', sourceId: 'serial-4898', url: '' },
       { name: 'AniLiberty · 1080p · AniLiberty', voice: 'AniLiberty', providerId: 'aniliberty', sourceId: '42', url: 'https://cdn.test/aniliberty-s1e1.m3u8' },
     ],
   );
-  // Playlist items carry the same per-candidate identity with ready urls.
   assert.deepEqual(
     payload.playlist[0].audios.map(audio => ({ name: audio.name, providerId: audio.providerId, sourceId: audio.sourceId, url: audio.url })),
     [
-      { name: 'AniDUB · 720p · Kodik', providerId: 'kodik', sourceId: 'serial-4898', url: 'https://cdn.test/kodik-s1e1.m3u8' },
+      { name: 'AniDUB · 720p · Kodik', providerId: 'kodik', sourceId: 'serial-4898', url: '' },
       { name: 'AniLiberty · 1080p · AniLiberty', providerId: 'aniliberty', sourceId: '42', url: 'https://cdn.test/aniliberty-s1e1.m3u8' },
     ],
   );
 });
 
 
-test('playlist resolution is a sliding window: 3 before the selected episode, 5 after', async () => {
+test('playlist resolution resolves only the selected episode on demand without pre-resolving neighbors', async () => {
   const calls = [];
   const client = {
     async resolvePlayback(selection) {
@@ -669,30 +667,34 @@ test('playlist resolution is a sliding window: 3 before the selected episode, 5 
     selected.id,
   );
 
-  // Blocking "everything ready" contract: the payload returns with the window resolved.
   assert.equal(payload.playlist.length, 10);
-  // Episode 1 (index 0) is OUTSIDE the window — it keeps the pseudo handle for click-time
-  // resolve; everything inside the window (including the anchor item) has a ready streamUrl.
   assert.equal(payload.playlist[0].streamUrl, pseudoUrl);
   assert.equal(payload.playlist[4].streamUrl, 'https://cdn.test/s1e5.m3u8');
-  assert.equal(payload.playlist[9].streamUrl, 'https://cdn.test/s1e10.m3u8');
+  assert.equal(payload.playlist[9].streamUrl, pseudoUrl);
+  assert.equal(calls.length, 1);
 
-  // Window = indices 1..9 (episodes 2..10), minus the just-resolved anchor: 8 window calls
-  // + the primary = 9 upstream resolutions total.
-  assert.equal(calls.length, 9);
-  // Episodes inside the window are cached — a repeat navigation costs no upstream call.
-  const repeat = await service.resolvePlayback(
+  const ep10 = await service.resolvePlayback(
     kodikStream,
     episodes[9],
     { type: 'tv', title: 'Serial', tmdbId: 1 },
     episodes,
     episodes[9].id,
   );
-  assert.equal(currentItem(repeat).streamUrl, 'https://cdn.test/s1e10.m3u8');
-  assert.equal(calls.length, 9);
+  assert.equal(currentItem(ep10).streamUrl, 'https://cdn.test/s1e10.m3u8');
+  assert.equal(calls.length, 2);
+
+  const repeatEp5 = await service.resolvePlayback(
+    kodikStream,
+    episodes[4],
+    { type: 'tv', title: 'Serial', tmdbId: 1 },
+    episodes,
+    episodes[4].id,
+  );
+  assert.equal(currentItem(repeatEp5).streamUrl, 'https://cdn.test/s1e5.m3u8');
+  assert.equal(calls.length, 2);
 });
 
-test('a window anchored at the first episode has no "before" part and a far jump re-windows', async () => {
+test('navigating across episodes resolves each episode once and caches it', async () => {
   const calls = [];
   const client = {
     async resolvePlayback(selection) {
@@ -720,8 +722,6 @@ test('a window anchored at the first episode has no "before" part and a far jump
     url: pseudoUrl,
   }));
 
-  // Anchor at index 0 → window is exactly episodes 2..6 (5 after) — resolved before the
-  // payload returns; the anchor item itself carries the primary URL.
   const first = await service.resolvePlayback(
     kodikStream,
     episodes[0],
@@ -730,12 +730,9 @@ test('a window anchored at the first episode has no "before" part and a far jump
     '1:1',
   );
   assert.equal(first.playlist[0].streamUrl, 'https://cdn.test/s1e1.m3u8');
-  assert.equal(first.playlist[5].streamUrl, 'https://cdn.test/s1e6.m3u8');
-  assert.equal(first.playlist[6].streamUrl, pseudoUrl);
-  assert.equal(calls.length, 6);
+  assert.equal(first.playlist[5].streamUrl, pseudoUrl);
+  assert.equal(calls.length, 1);
 
-  // Far jump to episode 12: the primary resolves live, the new window's "before" slice
-  // (9, 10, 11) resolves with it — 6 + 1 + 3 = 10 upstream calls total.
   const jumped = await service.resolvePlayback(
     kodikStream,
     episodes[11],
@@ -744,25 +741,22 @@ test('a window anchored at the first episode has no "before" part and a far jump
     '1:12',
   );
   assert.equal(currentItem(jumped).streamUrl, 'https://cdn.test/s1e12.m3u8');
-  assert.equal(jumped.playlist[10].streamUrl, 'https://cdn.test/s1e11.m3u8');
-  assert.equal(jumped.playlist[7].streamUrl, pseudoUrl);
-  assert.equal(calls.length, 10);
-  // The window cache serves a back-navigation to episode 11 without a new primary call;
-  // the re-window around ep11 resolves the one still-missing episode (ep8).
+  assert.equal(jumped.playlist[10].streamUrl, pseudoUrl);
+  assert.equal(calls.length, 2);
+
   const back = await service.resolvePlayback(
     kodikStream,
-    episodes[10],
+    episodes[0],
     { type: 'tv', title: 'Serial', tmdbId: 1 },
     episodes,
-    '1:11',
+    '1:1',
   );
-  assert.equal(currentItem(back).streamUrl, 'https://cdn.test/s1e11.m3u8');
-  assert.equal(calls.length, 11);
+  assert.equal(currentItem(back).streamUrl, 'https://cdn.test/s1e1.m3u8');
+  assert.equal(calls.length, 2);
 });
 
-test('cross-provider player trees merge into one local source control', async () => {
+test('cross-provider playback resolves only the selected provider without fan-out', async () => {
   const calls = [];
-  const switches = [];
   const client = {
     async resolvePlayback(selection) {
       calls.push(selection);
@@ -799,7 +793,6 @@ test('cross-provider player trees merge into one local source control', async ()
     pluginId: 'online-balancers',
     translate: key => key,
     playVideo: () => {},
-    switchCurrentItemSource: update => switches.push(update),
   });
 
   const stream = { id: 'aniliberty:42', title: 'Anime', mediaType: 'tv', providerId: 'aniliberty', sourceId: '42', query: { tmdbId: 1 } };
@@ -821,29 +814,10 @@ test('cross-provider player trees merge into one local source control', async ()
     episodes,
     '1:1',
   );
-  assert.ok(calls.every(call => !Object.hasOwn(call, 'voice')));
-  const sourceSetting = currentItem(first).settings.find(setting => setting.id === 'online-source');
-  assert.deepEqual(sourceSetting.options.map(option => option.id), ['aniliberty', 'kodik']);
-  assert.ok(sourceSetting.options.every(option => option.disabled !== true));
-  const callsBeforeSwitch = calls.length;
-  sourceSetting.onChange('kodik', {
-    playlistIndex: first.playlistIndex,
-    episodeId: null,
-    positionSec: 75,
-    quality: '1080p',
-  });
-  assert.equal(calls.length, callsBeforeSwitch);
-  assert.equal(switches[0].streamUrl, 'https://cdn.test/kodik-s1e1.m3u8');
-  assert.equal(switches[0].startAt, 75);
-  assert.equal(switches[0].episodeId, currentItem(first).id);
-  switches[0].settings[0].onChange('aniliberty', {
-    playlistIndex: first.playlistIndex, episodeId: null, positionSec: 301, quality: '720p',
-  });
-  assert.equal(switches[1].episodeId, currentItem(first).id);
-  assert.equal(switches[1].startAt, 301);
-  for (const update of switches) {
-    assert.deepEqual([update.tmdbId,update.tmdbSeason,update.tmdbEpisode],[1,2,41]);
-  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].provider, 'aniliberty');
+  assert.equal(currentItem(first).streamUrl, 'https://cdn.test/aniliberty-s1e1.m3u8');
+  assert.ok(!first.playlist[1].streamUrl);
 });
 
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {

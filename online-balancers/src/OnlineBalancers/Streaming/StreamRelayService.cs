@@ -28,41 +28,77 @@ public sealed partial class StreamRelayService(
         foreach (var (name, value) in ticket.Headers)
             request.Headers.TryAddWithoutValidation(name, value);
 
-        using var response = await clients.CreateClient("stream").SendAsync(
-            request,
-            HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken);
-        outgoing.StatusCode = (int)response.StatusCode;
-        CopyResponseHeader(response, outgoing, "Accept-Ranges");
-        CopyResponseHeader(response, outgoing, "Cache-Control");
-        CopyResponseHeader(response, outgoing, "Content-Range");
-        CopyResponseHeader(response, outgoing, "ETag");
-        CopyResponseHeader(response, outgoing, "Last-Modified");
-
-        var mediaType = response.Content.Headers.ContentType?.MediaType;
-        var isManifest = response.IsSuccessStatusCode && IsManifest(ticket.Target, mediaType);
-        if (!isManifest)
+        HttpResponseMessage response;
+        try
         {
-            if (response.Content.Headers.ContentType is not null)
-                outgoing.ContentType = response.Content.Headers.ContentType.ToString();
-            if (response.Content.Headers.ContentLength is { } contentLength)
-                outgoing.ContentLength = contentLength;
-            await response.Content.CopyToAsync(outgoing.Body, cancellationToken);
+            response = await clients.CreateClient("stream").SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (TaskCanceledException)
+        {
+            if (!outgoing.HasStarted)
+                outgoing.StatusCode = StatusCodes.Status504GatewayTimeout;
+            return;
+        }
+        catch (HttpRequestException)
+        {
+            if (!outgoing.HasStarted)
+                outgoing.StatusCode = StatusCodes.Status502BadGateway;
             return;
         }
 
-        var manifest = await response.Content.ReadAsStringAsync(cancellationToken);
-        var rewritten = RewriteManifest(
-            manifest,
-            response.RequestMessage?.RequestUri ?? ticket.Target,
-            ticket.Headers,
-            PublicUrl.Origin(incoming),
-            ticket.Proxy,
-            ticket.DirectRutubeVariants);
-        outgoing.ContentType = "application/vnd.apple.mpegurl";
-        var bytes = Encoding.UTF8.GetBytes(rewritten);
-        outgoing.ContentLength = bytes.Length;
-        await outgoing.Body.WriteAsync(bytes, cancellationToken);
+        using (response)
+        {
+            outgoing.StatusCode = (int)response.StatusCode;
+            CopyResponseHeader(response, outgoing, "Accept-Ranges");
+            CopyResponseHeader(response, outgoing, "Cache-Control");
+            CopyResponseHeader(response, outgoing, "Content-Range");
+            CopyResponseHeader(response, outgoing, "ETag");
+            CopyResponseHeader(response, outgoing, "Last-Modified");
+
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            var isManifest = response.IsSuccessStatusCode && IsManifest(ticket.Target, mediaType);
+            try
+            {
+                if (!isManifest)
+                {
+                    if (response.Content.Headers.ContentType is not null)
+                        outgoing.ContentType = response.Content.Headers.ContentType.ToString();
+                    if (response.Content.Headers.ContentLength is { } contentLength)
+                        outgoing.ContentLength = contentLength;
+                    await response.Content.CopyToAsync(outgoing.Body, cancellationToken);
+                    return;
+                }
+
+                var manifest = await response.Content.ReadAsStringAsync(cancellationToken);
+                var rewritten = RewriteManifest(
+                    manifest,
+                    response.RequestMessage?.RequestUri ?? ticket.Target,
+                    ticket.Headers,
+                    PublicUrl.Origin(incoming),
+                    ticket.Proxy,
+                    ticket.DirectRutubeVariants);
+                outgoing.ContentType = "application/vnd.apple.mpegurl";
+                var bytes = Encoding.UTF8.GetBytes(rewritten);
+                outgoing.ContentLength = bytes.Length;
+                await outgoing.Body.WriteAsync(bytes, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException)
+            {
+                if (!outgoing.HasStarted)
+                    outgoing.StatusCode = StatusCodes.Status502BadGateway;
+            }
+        }
     }
 
     internal string RewriteManifest(

@@ -12,8 +12,9 @@ import {
   Icon,
   InlinePlayer,
   Page,
-  PotokSDK,
   ProgressBar,
+  Select,
+  PotokSDK,
   Text,
   VStack,
   t,
@@ -187,11 +188,85 @@ function pageContent({ state, actions, registry, groups }) {
   return VStack().spacing(16).children(children);
 }
 
+function playbackPickerBar({ state, actions }) {
+  const episode = state.selectedEpisodes.find(ep => String(ep?.id || '') === state.activeEpisodeId)
+    || state.selectedEpisodes[0]
+    || null;
+  const audios = Array.isArray(episode?.audios) ? episode.audios : [];
+
+  const balancers = [];
+  const seenBalancers = new Set();
+  for (const audio of audios) {
+    const id = audio?.providerId || '';
+    if (!id || seenBalancers.has(id)) continue;
+    seenBalancers.add(id);
+    const label = [audio.provider || id, audio.quality].filter(Boolean).join(' · ');
+    balancers.push({ value: id, label });
+  }
+
+  const voices = audios
+    .filter(audio => !state.selectedBalancer || audio?.providerId === state.selectedBalancer)
+    .map((audio, index) => ({
+      value: audio.id,
+      label: audio.voice || audio.name || t('playback.voiceNumber', { number: index + 1 }),
+    }));
+
+  const controls = [
+    Button(t('playback.back'))
+      .variant('ghost')
+      .icon('arrow-left')
+      .style('online-playback-back')
+      .onClick(actions.closeEpisodeSelector),
+    Text(state.playbackStarted
+      ? (episode?.title || state.selectedStream?.title || '')
+      : t('playback.pickPrompt'))
+      .style(`online-playback-prompt${state.playbackStarted ? '' : ' online-playback-prompt-pending'}`),
+  ];
+
+  if (balancers.length > 0) {
+    controls.push(
+      HStack().spacing(8).style('online-playback-control').children([
+        Text(t('playback.balancer')).style('online-filter-label'),
+        Select('online-playback-balancer')
+          .variant('glass')
+          .options([{ value: '', label: t('playback.chooseBalancer') }, ...balancers])
+          .value(state.selectedBalancer || '')
+          .style('online-playback-select')
+          .onChange(next => {
+            const val = typeof next === 'object' && next ? next.id : next;
+            actions.selectPlaybackBalancer(val || '');
+          }),
+      ]),
+    );
+  }
+
+  if (state.selectedBalancer && voices.length > 0) {
+    controls.push(
+      HStack().spacing(8).style('online-playback-control').children([
+        Text(t('playback.voice')).style('online-filter-label'),
+        Select('online-playback-voice')
+          .variant('glass')
+          .options([{ value: '', label: t('playback.chooseVoice') }, ...voices])
+          .value(state.selectedAudioId || '')
+          .style('online-playback-select')
+          .onChange(next => {
+            const val = typeof next === 'object' && next ? next.id : next;
+            if (val) actions.selectPlaybackAudio(val);
+          }),
+      ]),
+    );
+  }
+
+  return HStack()
+    .spacing(12)
+    .style('online-playback-bar')
+    .children(controls);
+}
+
 export function buildPage({ state, actions, registry }) {
   // The episode panel is the host's job: while a source with episodes is open the plugin renders the
-  // playback stage only, and the host fills the stage rail from the episodes presented by the
-  // controller (ui.presentEpisodes). The InlinePlayer itself is host-rendered into the stage while
-  // the playback opened with mount='inline' (see playbackController).
+  // playback stage with an inline balancer/voice bar above it, and the host fills the stage rail from
+  // the episodes presented by the controller (ui.presentEpisodes).
   if (state.episodeSelectorOpen && state.selectedStream) {
     const stage = InlinePlayer()
       .style('online-playback-workspace')
@@ -207,7 +282,10 @@ export function buildPage({ state, actions, registry }) {
     // While the episode resolves upstream (playVideo not dispatched yet) the host shows a
     // centered loading state in the stage instead of a black screen.
     stage.loading(state.playbackPending === true);
-    return stage;
+    return VStack()
+      .spacing(0)
+      .style('online-playback-shell')
+      .children([playbackPickerBar({ state, actions }), stage]);
   }
   const props = { state, actions, registry, groups: groupSources(state.items, state.context?.media) };
   const content = PotokSDK.platform?.select({

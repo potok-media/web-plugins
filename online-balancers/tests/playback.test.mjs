@@ -184,7 +184,8 @@ test('playback payload leaves complete: window episodes carry ready streamUrls a
     query: { tmdbId: 1 },
   }));
 
-  // Blocking contract: the payload returns with the window ALREADY resolved.
+  // Single-candidate on-demand contract: only the selected episode is resolved upstream;
+  // neighboring episodes stay lazy (`online-balancers://...`) until the user navigates to them.
   const payload = await service.resolvePlayback(
     { id: 'stream-1', title: 'Anime', mediaType: 'tv', providerId: 'aniliberty', sourceId: 'src-1', query: { tmdbId: 1 } },
     { id: '1:5', season: 1, episode: 5, voice: 'AniDUB', providerId: 'aniliberty', sourceId: 'src-1' },
@@ -195,43 +196,30 @@ test('playback payload leaves complete: window episodes carry ready streamUrls a
 
   assert.equal('streamUrl' in payload, false);
   assert.equal(payload.playlist[payload.playlistIndex].streamUrl, 'https://cdn.test/ep5.m3u8');
-  // Window: anchor ep5 (index 4) → indices 1..9 (eps 2..10). The anchor item itself
-  // carries the primary URL; every in-window item has a ready streamUrl; ep1 is outside.
   assert.ok(!payload.playlist[0].streamUrl);
-  assert.equal(payload.playlist[1].streamUrl, 'https://cdn.test/ep2.m3u8');
+  assert.ok(!payload.playlist[1].streamUrl);
   assert.equal(payload.playlist[4].streamUrl, 'https://cdn.test/ep5.m3u8');
-  assert.equal(payload.playlist[9].streamUrl, 'https://cdn.test/ep10.m3u8');
+  assert.ok(!payload.playlist[9].streamUrl);
 
-  // The primary itself cached ep5; the window cached the rest.
-  for (const ep of [2, 3, 5, 6, 7, 8, 9, 10]) {
-    const hit = sessionStore.getResolution('aniliberty', 'src-1', 1, ep, 'AniDUB');
-    assert.ok(hit, `episode ${ep} should be cached`);
-    assert.equal(hit.streamUrl, `https://cdn.test/ep${ep}.m3u8`);
-  }
-  // Episode 1 is outside the window — it was never requested.
-  assert.equal(sessionStore.getResolution('aniliberty', 'src-1', 1, 1, 'AniDUB'), null);
-  // UI selections are local and do not split the backend resolution cache.
-  assert.ok(sessionStore.getResolution('aniliberty', 'src-1', 1, 5));
+  const hit = sessionStore.getResolution('aniliberty', 'src-1', 1, 5);
+  assert.ok(hit, 'selected episode should be cached');
+  assert.equal(hit.streamUrl, 'https://cdn.test/ep5.m3u8');
+  assert.equal(sessionStore.getResolution('aniliberty', 'src-1', 1, 6), null);
 });
 
-test('playback prepares the complete window through one backend batch request', async () => {
-  const batchCalls = [];
+test('playback resolves only the selected episode via one single-item backend request', async () => {
+  const singleCalls = [];
   const client = {
-    resolvePlayback: async () => {
-      throw new Error('single playback transport must not be used');
-    },
-    resolvePlaybacks: async (items, accounts) => {
-      batchCalls.push({ items, accounts });
+    resolvePlayback: async (item) => {
+      singleCalls.push(item);
       return {
-        items: items.map(item => ({
-          id: item.id,
-          playback: {
-            streamUrl: `https://cdn.test/ep${item.episode}.m3u8`,
-            streamType: 'm3u8',
-            voice: item.voice,
-          },
-        })),
+        streamUrl: `https://cdn.test/ep${item.episode}.m3u8`,
+        streamType: 'm3u8',
+        voice: 'AniDUB',
       };
+    },
+    resolvePlaybacks: async () => {
+      throw new Error('batch fan-out must not be used for single-candidate playback');
     },
   };
   const service = createPlaybackService({
@@ -260,10 +248,9 @@ test('playback prepares the complete window through one backend batch request', 
     '1:5',
   );
 
-  assert.equal(batchCalls.length, 1);
-  assert.equal(batchCalls[0].items.length, 9);
-  assert.deepEqual(batchCalls[0].accounts, {});
-  assert.ok(batchCalls[0].items.every(item => !Object.hasOwn(item, 'voice')));
+  assert.equal(singleCalls.length, 1);
+  assert.equal(singleCalls[0].episode, 5);
+  assert.equal(Object.hasOwn(singleCalls[0], 'voice'), false);
   assert.equal(payload.playlist[payload.playlistIndex].streamUrl, 'https://cdn.test/ep5.m3u8');
-  assert.equal(payload.playlist[9].streamUrl, 'https://cdn.test/ep10.m3u8');
+  assert.ok(!payload.playlist[9].streamUrl);
 });

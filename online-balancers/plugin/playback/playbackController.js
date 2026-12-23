@@ -235,12 +235,10 @@ export function createPlaybackService({
       });
     }
 
-    // Build the complete current-episode + sliding-window resolution plan first. The browser
-    // sends this plan as ONE request; fan-out, deduplication, throttling and shared caching live
-    // on the backend. The host still receives the same ready-made playlist as before.
+    // Resolve ONLY the selected candidate on demand (1 request instead of a batch across all
+    // voices and neighboring episodes). Other episodes in the playlist keep their
+    // `online-balancers://` handle and resolve on demand when the user navigates to them.
     const allPlaylistEpisodes = episodes || [];
-    const WINDOW_BEFORE = 3;
-    const WINDOW_AFTER = 5;
     const selectedSeason = selected?.season ?? context?.season ?? null;
     const selectedEpisode = selected?.episode ?? context?.episode ?? null;
     let windowAnchor = activeEpisodeId != null
@@ -255,141 +253,27 @@ export function createPlaybackService({
     }
     if (windowAnchor < 0) windowAnchor = 0;
     const anchorEpisodeId = allPlaylistEpisodes[windowAnchor]?.id ?? null;
-    const windowStart = Math.max(0, windowAnchor - WINDOW_BEFORE);
-    const windowEnd = Math.min(allPlaylistEpisodes.length, windowAnchor + WINDOW_AFTER + 1);
-    const playlistEpisodes = allPlaylistEpisodes
-      .slice(windowStart, windowEnd)
-      .filter(ep => String(ep.id) !== String(anchorEpisodeId));
 
-    const planned = new Map();
-    const resolvedByKey = new Map();
-    let nextRequestId = 0;
-    const planResolution = ({ provider, source, query, season, episode, locator = null }) => {
-      const descriptor = {
+    const resolveCandidateStream = async ({ provider, source, query, season, episode, locator = null }) => {
+      const cached = sessionStore.getResolution(provider, source, season, episode, locator);
+      if (cached) return cached;
+
+      const account = provider && accountVault
+        ? await accountVault.getAccount(provider)
+        : null;
+      const response = await client.resolvePlayback({
         provider,
         sourceId: source,
         query,
         season: season ?? null,
         episode: episode ?? null,
         locator: locator || null,
-      };
-      const key = resolutionKey(descriptor);
-      if (resolvedByKey.has(key) || planned.has(key)) return descriptor;
-      const cached = sessionStore.getResolution(provider, source, season, episode);
-      if (cached) {
-        resolvedByKey.set(key, { playback: cached, error: null });
-        return descriptor;
-      }
-      planned.set(key, { id: `playback-${nextRequestId++}`, ...descriptor });
-      return descriptor;
-    };
-
-    const currentDescriptors = candidateOrder
-      .map(index => candidates[index])
-      .filter(candidate => !isLocatorMissing(candidate))
-      .map(candidate => {
-        const target = {
-          ...selected,
-          ...candidate,
-          voice: candidate?.voice || selected?.voice || stream?.voice || '',
-        };
-        return planResolution({
-          provider: (typeof target?.providerId === 'string' && target.providerId
-            ? target.providerId
-            : null) || providerId(stream),
-          source: (typeof target?.sourceId === 'string' && target.sourceId
-            ? target.sourceId
-            : null) || sourceId(stream),
-          query: sourceQuery(target, context),
-          season: target?.season ?? context?.season ?? null,
-          episode: target?.episode ?? context?.episode ?? null,
-          locator: target?.locator || null,
-        });
+        ...(account ? { account: providerAccountEnvelope(provider, account) } : {}),
       });
-    const fallbackDescriptors = currentDescriptors.length > 0
-      ? currentDescriptors
-      : [{
-          provider: providerId(stream),
-          sourceId: sourceId(stream),
-          query: sourceQuery(selected, context),
-        }];
-
-    for (const ep of playlistEpisodes) {
-      if (isPlayableUrl(ep?.streamUrl ?? ep?.url)) continue;
-      const epSeason = ep.season ?? context?.season ?? null;
-      const epNumber = ep.episode ?? context?.episode ?? null;
-      const candidateList = Array.isArray(ep?.audios) ? ep.audios : [];
-      const variants = candidateList.length > 0 ? candidateList : [ep];
-      for (const candidate of variants) {
-        if (isLocatorMissing(candidate)) continue;
-        const explicitProvider = candidate?.providerId || ep?.providerId || null;
-        const explicitSource = candidate?.sourceId || ep?.sourceId || null;
-        const fallbacks = explicitProvider && explicitSource ? [fallbackDescriptors[0]] : fallbackDescriptors;
-        for (const fallback of fallbacks) {
-          planResolution({
-            provider: explicitProvider || fallback.provider,
-            source: explicitSource || fallback.sourceId,
-            query: candidateList.length > 0
-              ? (candidate?.query || sourceQuery(ep, context))
-              : sourceQuery(ep, context),
-            season: candidate.season ?? epSeason,
-            episode: candidate.episode ?? epNumber,
-            locator: candidate?.locator || ep?.locator || null,
-          });
-        }
+      if (response?.streamUrl) {
+        sessionStore.setResolution(provider, source, season, episode, response, locator);
       }
-    }
-
-    const pendingItems = [...planned.values()];
-    if (pendingItems.length > 0) {
-      const accountEntries = await Promise.all([...new Set(pendingItems.map(item => item.provider))]
-        .map(async provider => {
-          const account = provider && accountVault ? await accountVault.getAccount(provider) : null;
-          return account ? [provider, providerAccountEnvelope(provider, account)] : null;
-        }));
-      const accounts = Object.fromEntries(accountEntries.filter(Boolean));
-      let batch;
-      if (typeof client.resolvePlaybacks === 'function') {
-        batch = await client.resolvePlaybacks(pendingItems, accounts);
-      } else {
-        // Compatibility for old embedded clients and focused unit-test stubs. Production uses
-        // resolvePlaybacks and therefore performs exactly one browser request.
-        batch = {
-          items: await Promise.all(pendingItems.map(async item => {
-            try {
-              const playback = await client.resolvePlayback({
-                ...item,
-                ...(accounts[item.provider] ? { account: accounts[item.provider] } : {}),
-              });
-              return { id: item.id, playback };
-            } catch (error) {
-              return { id: item.id, error: error instanceof Error ? error.message : String(error) };
-            }
-          })),
-        };
-      }
-      const byId = new Map((batch?.items || []).map(item => [item.id, item]));
-      for (const [key, item] of planned) {
-        const result = byId.get(item.id) || { error: 'Playback batch returned no result.' };
-        resolvedByKey.set(key, result);
-        const response = result.playback;
-        if (response?.streamUrl) {
-          sessionStore.setResolution(
-            item.provider,
-            item.sourceId,
-            item.season,
-            item.episode,
-            response,
-          );
-        }
-      }
-    }
-
-    const resolveCandidateStream = async ({ provider, source, query, season, episode, locator = null }) => {
-      const key = resolutionKey({ provider, sourceId: source, query, season, episode, locator });
-      const result = resolvedByKey.get(key);
-      if (result?.playback) return result.playback;
-      throw new Error(result?.error || 'Playback was not included in the batch plan.');
+      return response;
     };
 
     // Resolve the primary: the selected candidate first, then the remaining ones in order.
@@ -479,181 +363,23 @@ export function createPlaybackService({
         ? primary.target.sourceId
         : null) || sourceId(stream);
 
-    // Remaining voice candidates of the CURRENT episode — resolved so the player's audio
-    // menu holds ready URLs (a voice switch is a local swap, not a re-resolve). Failures
-    // leave the candidate's url blank; the primary above is the only hard requirement.
+    // Only the selected candidate is resolved upstream — no fan-out across other voices or
+    // neighboring episodes. The user switches balancer/voice via the inline bar above the player.
     const candidateUrls = new Map([[primaryCandidateIndex, {
       url: primaryResponse.streamUrl,
       headers: primaryResponse.headers,
     }]]);
     const candidatePlaybacks = new Map([[primaryCandidateIndex, primaryResponse]]);
-    await Promise.all(candidates.map(async (candidate, index) => {
-      if (index === primaryCandidateIndex) return;
-      // Host callbacks can strip the candidate's semantic voice while retaining only its
-      // display name. Planning deliberately falls back to the selected voice in that case;
-      // use the same descriptor here so the already-resolved batch entry is found.
-      if (isLocatorMissing(candidate)) return;
-      try {
-        const response = await resolveCandidateStream({
-          provider: candidate?.providerId || providerId(stream),
-          source: candidate?.sourceId || sourceId(stream),
-          query: sourceQuery({ ...selected, ...candidate }, context),
-          season: candidate.season ?? primarySeason,
-          episode: candidate.episode ?? primaryEpisode,
-          locator: candidate?.locator || null,
-        });
-        if (response?.streamUrl) {
-          candidateUrls.set(index, { url: response.streamUrl, headers: response.headers });
-          candidatePlaybacks.set(index, response);
-        }
-      } catch (error) {
-        PotokSDK.logging.warn('[Playback] candidate voice resolve failed', {
-          voice: candidate?.voice || selected?.voice || stream?.voice || null,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }));
-
-    // Resolve a sliding window around the selected episode — 3 before, 5 after. EVERY voice
-    // candidate of EVERY window episode is resolved (through the candidate's OWN provider),
-    // so the payload leaves complete: playlist items carry ready streamUrls and ready
-    // per-candidate audios; the player never resolves anything. Episodes outside the window
-    // keep their pseudo `online-balancers://` handle — the plugin re-windows on a far-jump
-    // click via replacePlaylist. Episodes with a real http(s) URL are skipped.
-    const windowResults = await Promise.all(playlistEpisodes.map(async (ep) => {
-      const existingUrl = ep?.streamUrl ?? ep?.url;
-      if (isPlayableUrl(existingUrl)) {
-        return { episodeId: ep.id, streamUrl: existingUrl, headers: ep.headers, audios: null, skip: true };
-      }
-      const epSeason = ep.season ?? context?.season ?? null;
-      const epNumber = ep.episode ?? context?.episode ?? null;
-      const candidateList = Array.isArray(ep?.audios) ? ep.audios : [];
-
-      // Episodes without candidate metadata: one legacy resolution through the stream's
-      // provider with the episode's own voice.
-      if (candidateList.length === 0) {
-        if (isLocatorMissing(ep)) {
-          return { episodeId: ep.id, streamUrl: null, headers: null, audios: null };
-        }
-        try {
-          const response = await resolveCandidateStream({
-            provider: ep.providerId || primary.providerId,
-            source: ep.sourceId || primarySourceId,
-            query: sourceQuery(ep, context),
-            season: epSeason,
-            episode: epNumber,
-            locator: ep?.locator || null,
-          });
-          return {
-            episodeId: ep.id,
-            streamUrl: response?.streamUrl ?? null,
-            headers: response?.headers ?? null,
-            audios: null,
-            playbacks: response?.streamUrl ? [response] : [],
-          };
-        } catch (error) {
-          PotokSDK.logging.warn('[Playback] window episode resolve failed', {
-            episodeId: ep.id,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-          return { episodeId: ep.id, streamUrl: null, headers: null, audios: null };
-        }
-      }
-
-      // Full candidate set: resolve every voice variant so the player's menu is ready-made.
-      const resolvedAudios = [];
-      await Promise.all(candidateList.map(async (candidate, index) => {
-        if (isLocatorMissing(candidate)) return;
-        try {
-          const response = await resolveCandidateStream({
-            provider: candidate?.providerId || ep.providerId || primary.providerId,
-            source: candidate?.sourceId || ep.sourceId || primarySourceId,
-            query: candidate?.query || sourceQuery(ep, context),
-            season: candidate.season ?? epSeason,
-            episode: candidate.episode ?? epNumber,
-            locator: candidate?.locator || ep?.locator || null,
-          });
-          if (response?.streamUrl) {
-            resolvedAudios[index] = {
-              url: response.streamUrl,
-              headers: response.headers,
-              playback: response,
-            };
-          }
-        } catch (error) {
-          PotokSDK.logging.warn('[Playback] window candidate resolve failed', {
-            episodeId: ep.id,
-            voice: candidate?.voice || null,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }));
-
-      // The item's streamUrl follows the voice being listened to (the matched candidate),
-      // falling back to the episode's default voice, then any resolved variant. Match on the
-      // plain voice segment — the remembered voice may arrive as a short label or a full
-      // "Voice · Quality · Provider" form.
-      const matchIndex = (voice) => {
-        const wanted = normalizeVoice(voice);
-        const wantedPlain = plainVoice(voice);
-        if (wanted == null) return -1;
-        return candidateList.findIndex((candidate, index) => {
-          if (!resolvedAudios[index]?.url) return false;
-          return normalizeVoice(candidate?.voice) === wanted
-            || normalizeVoice(candidate?.name) === wanted
-            || plainVoice(candidate?.voice) === wantedPlain
-            || plainVoice(candidate?.name) === wantedPlain;
-        });
-      };
-      let chosenIndex = matchIndex(primaryVoice || primaryResponse.voice || requestedVoice);
-      if (chosenIndex < 0) chosenIndex = matchIndex(ep.voice);
-      if (chosenIndex < 0) chosenIndex = resolvedAudios.findIndex(entry => entry?.url);
-      const chosen = chosenIndex >= 0 ? resolvedAudios[chosenIndex] : null;
-      const audio = candidateList[chosenIndex];
-      return {
-        episodeId: ep.id,
-        voice: audio?.voice || chosen?.playback.voice || audio?.name,
-        streamUrl: chosen?.url ?? null,
-        headers: chosen?.headers ?? null,
-        audios: resolvedAudios,
-        // The player tree uses the first response as its default source.
-        playbacks: chosen
-          ? [chosen.playback, ...resolvedAudios.filter(entry => entry !== chosen).map(entry => entry.playback)]
-          : [],
-      };
-    }));
 
     const resolvedUrlMap = new Map();
-    let windowResolved = 0;
-    for (const result of windowResults) {
-      if (result.streamUrl) {
-        resolvedUrlMap.set(result.episodeId, {
-          streamUrl: result.streamUrl,
-          voice: result.voice,
-          headers: result.headers,
-          audios: result.audios,
-          playbacks: result.playbacks,
-        });
-        windowResolved += 1;
-      }
-    }
-    // The anchor itself is resolved (it IS the primary) — publish its ready urls into the
-    // playlist item too, so every item of the payload is complete.
-    if (anchorEpisodeId != null && !resolvedUrlMap.has(anchorEpisodeId)) {
+    if (anchorEpisodeId != null) {
       resolvedUrlMap.set(anchorEpisodeId, {
         streamUrl: primaryResponse.streamUrl,
         headers: primaryResponse.headers,
         audios: candidates.map((candidate, index) => candidateUrls.get(index) ?? null),
-        playbacks: [...candidatePlaybacks.values()],
+        playbacks: [primaryResponse],
       });
     }
-    PotokSDK.logging.log('[Playback] playlist window resolved', {
-      total: allPlaylistEpisodes.length,
-      window: playlistEpisodes.length,
-      windowStart,
-      windowAnchor,
-      resolved: windowResolved,
-    });
 
     return createPlaybackPayload({
       client,

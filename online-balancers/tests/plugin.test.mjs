@@ -265,8 +265,8 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.equal(playback.providerId, 'potok-online-balancers');
   // Streaming search: ONE request carrying every free provider.
   assert.equal(calls[0].body.providers.length, 22);
-  assert.equal(calls[2].body.items[0].season, 1);
-  assert.equal(calls[2].body.items[0].episode, 1);
+  assert.equal(calls[2].body.season, 1);
+  assert.equal(calls[2].body.episode, 1);
 
   const directPlayback = await provider.getPlaybackInfo({ stream: streams[0], episode: undefined, context: { type: 'movie', title: 'Anime' } });
   assert.equal(directPlayback.playlist[directPlayback.playlistIndex].episode, 1);
@@ -280,7 +280,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.deepEqual(calls.map(call => new URL(call.url).pathname), [
     '/api/v1/search',
     '/api/v1/episodes',
-      '/api/v1/playback/batch',
+    '/api/v1/playback',
     '/api/v1/episodes',
     '/api/v1/refresh',
   ]);
@@ -365,11 +365,12 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // The hit button opens the source.
   const hit = firstCard.childrenList.find(child => child.styleValue === 'online-grid-hit');
   await hit.click();
-  // The plugin renders the playback stage only — the episode panel is the host's job now, fed with
-  // the episodes presented below (ui.presentEpisodes).
+  // The plugin renders the playback shell: inline balancer/voice picker bar + InlinePlayer stage.
   const selectorWorkspace = rendered.at(-1).layout;
-  assert.equal(selectorWorkspace.type, 'InlinePlayer');
-  assert.equal(selectorWorkspace.childrenList.length, 0);
+  assert.equal(selectorWorkspace.type, 'VStack');
+  assert.equal(selectorWorkspace.styleValue, 'online-playback-shell');
+  assert.equal(selectorWorkspace.childrenList[0].styleValue, 'online-playback-bar');
+  assert.equal(selectorWorkspace.childrenList[1].type, 'InlinePlayer');
   assert.equal(presented.length, 1);
   const panel = presented[0];
   assert.equal(panel.title, 'Anime');
@@ -385,20 +386,21 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.equal(presented.length, 2);
   assert.deepEqual(presented[1].episodes.map(episode => episode.id), ['1:2', '1:1']);
 
-  presented[1].onPlay(presented[1].episodes[1]);
-  assert.equal(rendered.at(-1).layout.type, 'InlinePlayer');
-  assert.equal(rendered.at(-1).layout.loadingValue, true);
+  // Picking a specific audio resolves ONLY that candidate and starts inline playback.
+  const ep1 = presented[1].episodes[1];
+  presented[1].onPlay(ep1, ep1.audios[0].id);
+  assert.equal(rendered.at(-1).layout.childrenList[1].type, 'InlinePlayer');
+  assert.equal(rendered.at(-1).layout.childrenList[1].loadingValue, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(played.length, 1);
-  // Once the host owns the real player, the plugin must publish loading=false. Otherwise the
-  // stale loading schema is revealed as soon as the host closes the inline player.
-  assert.equal(rendered.at(-1).layout.loadingValue, false);
+  // Once the host owns the real player, the plugin must publish loading=false.
+  assert.equal(rendered.at(-1).layout.childrenList[1].loadingValue, false);
   assert.equal(played[0].mount, 'inline');
   assert.equal(played[0].voice, 'AniLiberty');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamType, 'm3u8');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamUrl, 'https://api.test/stream/42.m3u8');
-  assert.equal(typeof rendered.at(-1).layout.close, 'function');
-  rendered.at(-1).layout.close();
+  assert.equal(typeof rendered.at(-1).layout.childrenList[1].close, 'function');
+  rendered.at(-1).layout.childrenList[1].close();
   assert.equal(rendered.at(-1).layout.type, 'Page');
   assert.equal(rendered.at(-1).layout.childrenList[0].childrenList[0].childrenList[0].styleValue, 'online-header');
   // One upstream resolution, but the descriptor carries every voice variant of the episode.
@@ -424,14 +426,12 @@ test('plugin registers the online-balancers source and delegates the complete fl
       url: 'https://api.test/playback?sourceId=44&ep=1',
     },
   ]);
-  const groupedPlaybackCalls = calls.filter(call => new URL(call.url).pathname === '/api/v1/playback/batch');
-  // The test performs two distinct playback actions. Each action owns one browser request;
-  // source 42 is already hot in the plugin session cache, so the second batch only carries
-  // the two unresolved Kodik candidates.
-  assert.equal(groupedPlaybackCalls.length, 2);
-  const mergedPlaybackCall = groupedPlaybackCalls.at(-1);
-  assert.deepEqual(mergedPlaybackCall.body.items.map(item => item.sourceId), ['43', '44']);
-  // The first source has no declared dub, so neither its selected request nor the warm-up request
-  // invents a provider-name voice. Real AniDUB and SHIZA candidates are resolved upfront.
-  assert.equal('voice' in groupedPlaybackCalls[0].body.items[0], false);
+  const playbackCalls = calls.filter(call => new URL(call.url).pathname === '/api/v1/playback');
+  const batchPlaybackCalls = calls.filter(call => new URL(call.url).pathname === '/api/v1/playback/batch');
+  // Single-candidate on-demand resolution: source 42 was resolved once and reused from cache,
+  // while unselected candidates (43, 44) are NOT pre-resolved in a batch.
+  assert.equal(batchPlaybackCalls.length, 0);
+  assert.equal(playbackCalls.length, 1);
+  assert.equal(playbackCalls[0].body.sourceId, '42');
+  assert.equal('voice' in playbackCalls[0].body, false);
 });

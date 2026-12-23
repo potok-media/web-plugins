@@ -7,12 +7,13 @@ export function createSessionStore() {
   // The playlist pre-resolves every episode at once; without a bound the cache grows per title forever.
   const MAX_RESOLUTION_ENTRIES = 200;
 
-  function cacheKey(providerId, sourceId, season, episode) {
+  function cacheKey(providerId, sourceId, season, episode, locator = null) {
     const p = String(providerId ?? '');
     const src = String(sourceId ?? '');
     const s = String(season ?? '');
     const e = String(episode ?? '');
-    return p ? `${p}:${src}:${s}:${e}` : null;
+    if (!p) return null;
+    return locator ? `${p}:${src}:${s}:${e}:${locator}` : `${p}:${src}:${s}:${e}`;
   }
 
   function evictIfNeeded() {
@@ -29,8 +30,8 @@ export function createSessionStore() {
       active = value ? { session: value, providerId } : null;
     },
     clear() { active = null; resolutionCache.clear(); },
-    getResolution(providerId, sourceId, season, episode) {
-      const key = cacheKey(providerId, sourceId, season, episode);
+    getResolution(providerId, sourceId, season, episode, locator = null) {
+      const key = cacheKey(providerId, sourceId, season, episode, locator);
       if (!key) return null;
       const entry = resolutionCache.get(key);
       if (!entry) return null;
@@ -41,8 +42,8 @@ export function createSessionStore() {
       // Defensive copy — callers must not mutate cached state.
       return { ...entry.resolution };
     },
-    setResolution(providerId, sourceId, season, episode, resolution) {
-      const key = cacheKey(providerId, sourceId, season, episode);
+    setResolution(providerId, sourceId, season, episode, resolution, locator = null) {
+      const key = cacheKey(providerId, sourceId, season, episode, locator);
       if (!key || !resolution?.streamUrl) return;
       evictIfNeeded();
       // Re-inserting refreshes position, so frequently reused entries survive eviction longest.
