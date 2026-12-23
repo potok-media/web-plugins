@@ -257,6 +257,7 @@ export function createAppController({
       episodeSource: state.selectedStream.episodeSource || episodeSource(state.selectedStream.variants[0], state.context),
       title: state.selectedStream.title || state.context.title || '',
       subtitle: sourceSubtitle(state.selectedStream, translate),
+      ...(state.context?.backdropSrc ? { backdropSrc: state.context.backdropSrc } : {}),
       episodes: state.selectedEpisodes,
       canReorder: true,
       closePlaybackOnDismiss: true,
