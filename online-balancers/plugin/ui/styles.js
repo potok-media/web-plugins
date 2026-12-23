@@ -455,41 +455,6 @@ export function installStyles() {
       }
       .online-page .online-progress-pill-error { color: var(--warning, #d9a03f); }
 
-      /* Inline playback stage with balancer/voice picker bar above the player. */
-      .online-playback-shell {
-        width: 100%;
-        gap: var(--space-m) !important;
-      }
-      .online-playback-shell .sdk-inline-player {
-        margin-top: 0 !important;
-      }
-      .online-playback-bar {
-        width: 100%;
-        flex-wrap: wrap !important;
-        align-items: center !important;
-        gap: var(--space-s) var(--space-m) !important;
-        padding: 0.625rem 0.875rem;
-        border-radius: var(--radius-m, 0.75rem);
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-      }
-      .online-playback-prompt {
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--text-primary);
-        margin-right: auto;
-      }
-      .online-playback-prompt-pending {
-        color: var(--accent, #5ea1ff);
-      }
-      .online-playback-control {
-        align-items: center !important;
-        flex: 0 0 auto;
-      }
-      .online-playback-select {
-        min-width: 11rem;
-      }
-
     @media (max-width: 720px) {
       .online-page .online-results-heading { min-width: 100%; }
 

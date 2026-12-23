@@ -216,3 +216,141 @@ export function createPlaybackSettings({
 
   return settings;
 }
+
+export function createLazyPlaybackSettings({
+  candidates,
+  selectedCandidateIndex,
+  defaultProviderId = null,
+  defaultProviderName = null,
+  itemId,
+  identity,
+  resolveCandidate,
+  switchCurrentItemSource,
+  translate,
+}) {
+  if (!Array.isArray(candidates) || candidates.length === 0 || typeof switchCurrentItemSource !== 'function') {
+    return [];
+  }
+
+  const candidateKey = (candidate, index) => candidate?.id || `candidate-${index}`;
+  const providerOf = (candidate) => text(candidate?.providerId) || text(defaultProviderId) || '';
+  const providerLabelOf = (candidate) => text(candidate?.provider) || text(defaultProviderName) || providerOf(candidate);
+  const current = selectedCandidateIndex >= 0 ? candidates[selectedCandidateIndex] : null;
+  const currentProviderId = current ? providerOf(current) : '';
+  const currentVoice = text(current?.voice) || text(current?.name) || '';
+
+  const balancers = [];
+  const seenBalancers = new Set();
+  for (const candidate of candidates) {
+    const providerId = providerOf(candidate);
+    if (!providerId || seenBalancers.has(providerId)) continue;
+    seenBalancers.add(providerId);
+    balancers.push({ id: providerId, label: providerLabelOf(candidate) });
+  }
+
+  const voiceEntries = candidates
+    .map((candidate, index) => ({ candidate, index, id: candidateKey(candidate, index) }))
+    .filter(({ candidate }) => !currentProviderId || providerOf(candidate) === currentProviderId);
+
+  const performSwitch = async (nextIndex, context) => {
+    if (nextIndex < 0 || nextIndex >= candidates.length) return;
+    const candidate = candidates[nextIndex];
+    try {
+      const response = await resolveCandidate(nextIndex, candidate);
+      if (!response?.streamUrl) return;
+      const players = mergePlaybackPlayers([response]);
+      const selection = selectionForResponses(
+        players,
+        [response],
+        candidate?.voice || response.voice,
+      );
+      const variants = selection
+        ? playbackVariants(selection.voice)
+        : (Array.isArray(response.variants) && response.variants.length > 0 ? response.variants : undefined);
+      const quality = selection
+        ? (selection.quality.name || selection.quality.id)
+        : response.quality;
+      const voice = text(candidate?.voice) || text(response.voice) || text(candidate?.name) || undefined;
+      switchCurrentItemSource({
+        ...identity,
+        playlistIndex: context?.playlistIndex ?? 0,
+        episodeId: context?.episodeId ?? itemId ?? null,
+        startAt: Number.isFinite(context?.positionSec) ? context.positionSec : 0,
+        streamUrl: selection?.quality?.streamUrl || response.streamUrl,
+        streamType: selection?.quality?.streamType || response.streamType || 'm3u8',
+        voice,
+        quality,
+        variants,
+        audios: [],
+        settings: createLazyPlaybackSettings({
+          candidates,
+          selectedCandidateIndex: nextIndex,
+          defaultProviderId,
+          defaultProviderName,
+          itemId,
+          identity,
+          resolveCandidate,
+          switchCurrentItemSource,
+          translate,
+        }),
+      });
+    } catch {
+      // Errors are surfaced by resolveCandidate / HUD; keep current playback alive.
+    }
+  };
+
+  const settings = [];
+  if (balancers.length > 0) {
+    const sourceDisabled = balancers.length <= 1 && Boolean(currentProviderId);
+    settings.push({
+      id: 'online-source',
+      type: 'select',
+      role: 'source',
+      label: translate('filters.source'),
+      selectedId: currentProviderId || translate('playback.chooseBalancer'),
+      options: balancers.map(balancer => ({
+        id: balancer.id,
+        label: balancer.label,
+        ...(sourceDisabled ? { disabled: true } : {}),
+      })),
+      onChange(providerId, context) {
+        if (sourceDisabled) return;
+        const matching = candidates
+          .map((candidate, index) => ({ candidate, index }))
+          .filter(({ candidate }) => text(candidate?.providerId) === providerId);
+        if (!matching.length) return;
+        const sameVoice = currentVoice
+          ? matching.find(({ candidate }) => same(candidate?.voice, currentVoice) || same(candidate?.name, currentVoice))
+          : null;
+        const chosen = sameVoice || matching[0];
+        void performSwitch(chosen.index, context);
+      },
+    });
+  }
+
+  if (voiceEntries.length > 0) {
+    const voiceDisabled = voiceEntries.length <= 1 && Boolean(current);
+    settings.push({
+      id: 'online-voice',
+      type: 'select',
+      role: 'audio',
+      label: translate('filters.voice'),
+      selectedId: current ? candidateKey(current, selectedCandidateIndex) : translate('playback.chooseVoice'),
+      options: voiceEntries.map(({ candidate, index, id }) => ({
+        id,
+        label: currentProviderId
+          ? (text(candidate?.voice) || text(candidate?.name) || translate('playback.voiceNumber', { number: index + 1 }))
+          : (text(candidate?.name) || text(candidate?.voice) || translate('playback.voiceNumber', { number: index + 1 })),
+        ...(voiceDisabled ? { disabled: true } : {}),
+      })),
+      onChange(optionId, context) {
+        if (voiceDisabled) return;
+        const matched = voiceEntries.find(entry => entry.id === optionId);
+        if (!matched) return;
+        void performSwitch(matched.index, context);
+      },
+    });
+  }
+
+  return settings;
+}

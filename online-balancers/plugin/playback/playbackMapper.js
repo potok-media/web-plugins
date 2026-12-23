@@ -48,6 +48,8 @@ export function createPlaybackPayload({
   candidateUrls,
   candidatePlaybacks,
   switchCurrentItemSource,
+  lazySettings,
+  preloadPrompt,
 }) {
   const title = context?.title || stream?.sourceTitle || stream?.title
     || translate('playback.fallbackMediaTitle');
@@ -153,7 +155,15 @@ export function createPlaybackPayload({
     };
     const playbackResponses = resolved?.playbacks
       || (isActive ? [...(candidatePlaybacks?.values() || [])] : []);
-    return withPlaybackOptions(item, playbackResponses);
+    const built = withPlaybackOptions(item, playbackResponses);
+    if (isActive && (preloadPrompt || (Array.isArray(lazySettings) && lazySettings.length > 0))) {
+      return {
+        ...built,
+        ...(Array.isArray(lazySettings) && lazySettings.length > 0 ? { settings: lazySettings } : {}),
+        ...(preloadPrompt ? { preloadPrompt } : {}),
+      };
+    }
+    return built;
   });
   const playlistIndex = playlist.length > 0
     ? playlist.findIndex((item) => String(item.id) === String(activeEpisodeId))
@@ -162,7 +172,7 @@ export function createPlaybackPayload({
   // Single-file / movie flow: no episode list at all → the playlist is exactly ONE item built
   // from the primary response (R3: a movie is a one-item playlist).
   if (playlist.length === 0) {
-    playlist.push(withPlaybackOptions({
+    const singleItem = withPlaybackOptions({
       id: selected?.id,
       season: selected?.season ?? context?.season,
       episode: selected?.episode ?? context?.episode,
@@ -175,7 +185,14 @@ export function createPlaybackPayload({
       voice: primary.target.voice || primary.response.voice || undefined,
       quality: primary.response.quality,
       variants: primary.response.variants || undefined,
-    }, [...(candidatePlaybacks?.values() || [primary.response])]));
+    }, [...(candidatePlaybacks?.values() || [primary.response])]);
+    playlist.push(preloadPrompt || (Array.isArray(lazySettings) && lazySettings.length > 0)
+      ? {
+          ...singleItem,
+          ...(Array.isArray(lazySettings) && lazySettings.length > 0 ? { settings: lazySettings } : {}),
+          ...(preloadPrompt ? { preloadPrompt } : {}),
+        }
+      : singleItem);
   }
   const resolvedPlaylistIndex = playlistIndex !== -1 ? playlistIndex : 0;
   const active = playlist[resolvedPlaylistIndex];

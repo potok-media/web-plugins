@@ -263,35 +263,10 @@ export function createAppController({
     });
   }
 
-  function activeEpisode() {
-    if (!state.selectedEpisodes.length) return null;
-    if (state.activeEpisodeId) {
-      const match = state.selectedEpisodes.find(ep => String(ep?.id || '') === state.activeEpisodeId);
-      if (match) return match;
-    }
-    return state.selectedEpisodes[0];
-  }
-
-  function findMatchingAudio(episode, balancerId, voice) {
-    const audios = Array.isArray(episode?.audios) ? episode.audios : [];
-    if (!audios.length || !balancerId) return null;
-    const byBalancer = audios.filter(audio => audio?.providerId === balancerId);
-    if (!byBalancer.length) return null;
-    if (voice) {
-      const wanted = String(voice).trim().toLowerCase();
-      const exact = byBalancer.find(audio =>
-        String(audio?.voice || '').trim().toLowerCase() === wanted
-        || String(audio?.name || '').trim().toLowerCase() === wanted);
-      if (exact) return exact;
-    }
-    return byBalancer.length === 1 ? byBalancer[0] : null;
-  }
-
   async function playEpisode(group, episode, audioId = null) {
     try {
       ui.showHUD('info', translate('playback.opening'), 1200);
       state.playbackPending = true;
-      state.playbackStarted = true;
       emit();
       const selected = selectAudio(episode, audioId);
       const stream = group.variants.find(item =>
@@ -319,19 +294,30 @@ export function createAppController({
     }
   }
 
+  function openPendingEpisode(group, episode) {
+    const stream = group.variants[0];
+    const playbackEpisode = group.mediaType === 'movie'
+      ? { ...episode, season: null, episode: null }
+      : episode;
+    playbackService.openPending?.(
+      stream,
+      playbackEpisode,
+      state.context,
+      group.mediaType === 'movie' ? undefined : state.selectedEpisodes,
+      group.mediaType === 'movie' ? undefined : String(episode?.id || ''),
+    );
+  }
+
   async function openSource(group) {
     const routeKey = state.routeKey;
     state.selectedId = group.id;
     state.selectedStream = group;
     state.selectedEpisodes = [];
     state.activeEpisodeId = '';
-    state.selectedBalancer = '';
-    state.selectedVoice = '';
-    state.selectedAudioId = '';
-    state.playbackStarted = false;
     state.episodeSelectorOpen = false;
     state.episodeStatus = 'loading';
     state.episodeError = '';
+    playbackService.clearRememberedSelection?.();
     ui.dismissEpisodes?.();
     emit();
     try {
@@ -349,14 +335,13 @@ export function createAppController({
       state.activeEpisodeId = String(first.id || '');
       const firstAudios = Array.isArray(first?.audios) ? first.audios : [];
       const shouldAutoplay = result.episodes.length === 1 && firstAudios.length <= 1;
-      if (shouldAutoplay && firstAudios.length === 1) {
-        state.selectedBalancer = firstAudios[0].providerId || '';
-        state.selectedVoice = firstAudios[0].voice || firstAudios[0].name || '';
-        state.selectedAudioId = firstAudios[0].id || '';
-      }
       presentSelectedEpisodes();
       emit();
-      if (shouldAutoplay) await playEpisode(state.selectedStream, first, firstAudios[0]?.id ?? null);
+      if (shouldAutoplay) {
+        await playEpisode(state.selectedStream, first, firstAudios[0]?.id ?? null);
+      } else if (result.episodes.length === 1 && typeof playbackService.openPending === 'function') {
+        openPendingEpisode(state.selectedStream, first);
+      }
     } catch (error) {
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
       state.episodeStatus = 'error';
@@ -419,65 +404,23 @@ export function createAppController({
       if (!state.selectedStream) return;
       state.activeEpisodeId = String(episode?.id || '');
       const audios = Array.isArray(episode?.audios) ? episode.audios : [];
-      if (audioId) {
-        const picked = audios.find(item => item?.id === audioId);
-        if (picked) {
-          state.selectedBalancer = picked.providerId || state.selectedBalancer;
-          state.selectedVoice = picked.voice || picked.name || '';
-          state.selectedAudioId = picked.id || '';
-        }
+      if (audioId || audios.length <= 1) {
         emit();
-        void playEpisode(state.selectedStream, episode, audioId);
+        void playEpisode(state.selectedStream, episode, audioId ?? audios[0]?.id ?? null);
         return;
       }
-      if (audios.length <= 1) {
-        const only = audios[0] || null;
-        state.selectedBalancer = only?.providerId || '';
-        state.selectedVoice = only?.voice || only?.name || '';
-        state.selectedAudioId = only?.id || '';
+      const remembered = playbackService.findRememberedCandidate?.(episode);
+      if (remembered) {
         emit();
-        void playEpisode(state.selectedStream, episode, only?.id ?? null);
-        return;
-      }
-      const matched = findMatchingAudio(episode, state.selectedBalancer, state.selectedVoice);
-      if (matched) {
-        state.selectedAudioId = matched.id || '';
-        emit();
-        void playEpisode(state.selectedStream, episode, matched.id);
-        return;
-      }
-      state.selectedAudioId = '';
-      state.playbackStarted = false;
-      emit();
-    },
-    selectPlaybackBalancer(providerId) {
-      const value = typeof providerId === 'object' && providerId ? providerId.id : providerId;
-      state.selectedBalancer = String(value || '');
-      state.selectedVoice = '';
-      state.selectedAudioId = '';
-      const episode = activeEpisode();
-      const audios = (Array.isArray(episode?.audios) ? episode.audios : [])
-        .filter(audio => audio?.providerId === state.selectedBalancer);
-      if (audios.length === 1 && state.selectedStream && episode) {
-        state.selectedVoice = audios[0].voice || audios[0].name || '';
-        state.selectedAudioId = audios[0].id || '';
-        emit();
-        void playEpisode(state.selectedStream, episode, audios[0].id);
+        void playEpisode(state.selectedStream, episode, remembered.id);
         return;
       }
       emit();
-    },
-    selectPlaybackAudio(audioId) {
-      const value = typeof audioId === 'object' && audioId ? audioId.id : audioId;
-      const episode = activeEpisode();
-      const audios = Array.isArray(episode?.audios) ? episode.audios : [];
-      const picked = audios.find(audio => audio?.id === value);
-      if (!picked || !state.selectedStream || !episode) return;
-      state.selectedBalancer = picked.providerId || state.selectedBalancer;
-      state.selectedVoice = picked.voice || picked.name || '';
-      state.selectedAudioId = picked.id || '';
-      emit();
-      void playEpisode(state.selectedStream, episode, picked.id);
+      if (typeof playbackService.openPending === 'function') {
+        openPendingEpisode(state.selectedStream, episode);
+      } else {
+        void playEpisode(state.selectedStream, episode, null);
+      }
     },
     setProvider(value) {
       const providerId = value || 'all';

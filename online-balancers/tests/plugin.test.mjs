@@ -365,12 +365,10 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // The hit button opens the source.
   const hit = firstCard.childrenList.find(child => child.styleValue === 'online-grid-hit');
   await hit.click();
-  // The plugin renders the playback shell: inline balancer/voice picker bar + InlinePlayer stage.
+  // The plugin renders pure InlinePlayer — no extra top bar; source/voice live in player settings.
   const selectorWorkspace = rendered.at(-1).layout;
-  assert.equal(selectorWorkspace.type, 'VStack');
-  assert.equal(selectorWorkspace.styleValue, 'online-playback-shell');
-  assert.equal(selectorWorkspace.childrenList[0].styleValue, 'online-playback-bar');
-  assert.equal(selectorWorkspace.childrenList[1].type, 'InlinePlayer');
+  assert.equal(selectorWorkspace.type, 'InlinePlayer');
+  assert.equal(selectorWorkspace.childrenList.length, 0);
   assert.equal(presented.length, 1);
   const panel = presented[0];
   assert.equal(panel.title, 'Anime');
@@ -389,18 +387,18 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // Picking a specific audio resolves ONLY that candidate and starts inline playback.
   const ep1 = presented[1].episodes[1];
   presented[1].onPlay(ep1, ep1.audios[0].id);
-  assert.equal(rendered.at(-1).layout.childrenList[1].type, 'InlinePlayer');
-  assert.equal(rendered.at(-1).layout.childrenList[1].loadingValue, true);
+  assert.equal(rendered.at(-1).layout.type, 'InlinePlayer');
+  assert.equal(rendered.at(-1).layout.loadingValue, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(played.length, 1);
   // Once the host owns the real player, the plugin must publish loading=false.
-  assert.equal(rendered.at(-1).layout.childrenList[1].loadingValue, false);
+  assert.equal(rendered.at(-1).layout.loadingValue, false);
   assert.equal(played[0].mount, 'inline');
   assert.equal(played[0].voice, 'AniLiberty');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamType, 'm3u8');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamUrl, 'https://api.test/stream/42.m3u8');
-  assert.equal(typeof rendered.at(-1).layout.childrenList[1].close, 'function');
-  rendered.at(-1).layout.childrenList[1].close();
+  assert.equal(typeof rendered.at(-1).layout.close, 'function');
+  rendered.at(-1).layout.close();
   assert.equal(rendered.at(-1).layout.type, 'Page');
   assert.equal(rendered.at(-1).layout.childrenList[0].childrenList[0].childrenList[0].styleValue, 'online-header');
   // One upstream resolution, but the descriptor carries every voice variant of the episode.

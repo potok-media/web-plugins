@@ -1,5 +1,6 @@
 import { providerId, sourceId, sourceQuery, isPlayableUrl } from '../search/searchController.js';
 import { createPlaybackPayload } from './playbackMapper.js';
+import { createLazyPlaybackSettings } from './playbackOptions.js';
 import { providerAccountEnvelope } from '../accounts/accountVault.js';
 import { PLUGIN_ID } from '../constants.js';
 import { PotokSDK } from 'potok-sdk';
@@ -60,6 +61,62 @@ export function createPlaybackService({
   switchCurrentItemSource = null,
   accountVault = null,
 }) {
+
+  const rememberedSelection = { providerId: null, voice: null };
+
+  const normalizeVoiceKey = (value) =>
+    (typeof value === 'string' && value.trim()) ? value.trim().toLowerCase() : null;
+
+  function rememberCandidate(candidate, fallbackProviderId = null) {
+    rememberedSelection.providerId = candidate?.providerId || fallbackProviderId || rememberedSelection.providerId;
+    const voice = candidate?.voice || candidate?.name || null;
+    if (voice) rememberedSelection.voice = voice;
+  }
+
+  function hasRememberedSelection() {
+    return Boolean(rememberedSelection.providerId);
+  }
+
+  function clearRememberedSelection() {
+    rememberedSelection.providerId = null;
+    rememberedSelection.voice = null;
+  }
+
+  function findRememberedCandidate(episode) {
+    if (!rememberedSelection.providerId) return null;
+    const audios = Array.isArray(episode?.audios) ? episode.audios : [];
+    const byProvider = audios.filter(audio => audio?.providerId === rememberedSelection.providerId);
+    if (!byProvider.length) return null;
+    if (rememberedSelection.voice) {
+      const wanted = normalizeVoiceKey(rememberedSelection.voice);
+      const exact = byProvider.find(audio =>
+        normalizeVoiceKey(audio?.voice) === wanted || normalizeVoiceKey(audio?.name) === wanted);
+      if (exact) return exact;
+    }
+    return byProvider[0];
+  }
+
+  async function resolveSingleDescriptor({ provider, source, query, season, episode, locator = null }) {
+    const cached = sessionStore.getResolution(provider, source, season, episode, locator);
+    if (cached) return cached;
+
+    const account = provider && accountVault
+      ? await accountVault.getAccount(provider)
+      : null;
+    const response = await client.resolvePlayback({
+      provider,
+      sourceId: source,
+      query,
+      season: season ?? null,
+      episode: episode ?? null,
+      locator: locator || null,
+      ...(account ? { account: providerAccountEnvelope(provider, account) } : {}),
+    });
+    if (response?.streamUrl) {
+      sessionStore.setResolution(provider, source, season, episode, response, locator);
+    }
+    return response;
+  }
 
   async function resolvePlayback(stream, episode, context, episodes, activeEpisodeId) {
     let selected = episode || stream;
@@ -254,27 +311,7 @@ export function createPlaybackService({
     if (windowAnchor < 0) windowAnchor = 0;
     const anchorEpisodeId = allPlaylistEpisodes[windowAnchor]?.id ?? null;
 
-    const resolveCandidateStream = async ({ provider, source, query, season, episode, locator = null }) => {
-      const cached = sessionStore.getResolution(provider, source, season, episode, locator);
-      if (cached) return cached;
-
-      const account = provider && accountVault
-        ? await accountVault.getAccount(provider)
-        : null;
-      const response = await client.resolvePlayback({
-        provider,
-        sourceId: source,
-        query,
-        season: season ?? null,
-        episode: episode ?? null,
-        locator: locator || null,
-        ...(account ? { account: providerAccountEnvelope(provider, account) } : {}),
-      });
-      if (response?.streamUrl) {
-        sessionStore.setResolution(provider, source, season, episode, response, locator);
-      }
-      return response;
-    };
+    const resolveCandidateStream = resolveSingleDescriptor;
 
     // Resolve the primary: the selected candidate first, then the remaining ones in order.
     // A saved/selected voice whose provider cannot resolve (AnimeLib without its playback
@@ -381,6 +418,52 @@ export function createPlaybackService({
       });
     }
 
+    rememberCandidate(primaryTarget, primaryProvider);
+    const resolvedActiveId = activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null;
+    const activeItemMeta = (episodes || []).find(ep => String(ep?.id) === String(resolvedActiveId)) || selected || {};
+    const responseVoiceCount = (primaryResponse?.players || [])
+      .reduce((sum, player) => sum + (player?.voices?.length || 0), 0);
+    const distinctProviders = new Set(candidates.map(c => c?.providerId || primaryProvider).filter(Boolean));
+    const needsLazySettings = candidates.length > 1
+      && (distinctProviders.size > 1 || responseVoiceCount < candidates.length);
+    const lazySettings = needsLazySettings && typeof switchCurrentItemSource === 'function'
+      ? createLazyPlaybackSettings({
+          candidates,
+          selectedCandidateIndex: primaryCandidateIndex,
+          defaultProviderId: primaryProvider,
+          defaultProviderName: stream?.provider || primaryProvider,
+          itemId: resolvedActiveId,
+          identity: {
+            mediaId: activeItemMeta.mediaId,
+            videoId: activeItemMeta.videoId,
+            tmdbId: activeItemMeta.tmdbId,
+            tmdbSeason: activeItemMeta.tmdbSeason,
+            tmdbEpisode: activeItemMeta.tmdbEpisode,
+          },
+          resolveCandidate: async (_nextIndex, candidate) => {
+            const nextTarget = { ...selected, ...candidate };
+            const nextProvider = (typeof nextTarget?.providerId === 'string' && nextTarget.providerId
+              ? nextTarget.providerId
+              : null) || providerId(stream);
+            const nextSource = (typeof nextTarget?.sourceId === 'string' && nextTarget.sourceId
+              ? nextTarget.sourceId
+              : null) || sourceId(stream);
+            const response = await resolveSingleDescriptor({
+              provider: nextProvider,
+              source: nextSource,
+              query: sourceQuery(nextTarget, context),
+              season: nextTarget?.season ?? context?.season ?? null,
+              episode: nextTarget?.episode ?? context?.episode ?? null,
+              locator: nextTarget?.locator || null,
+            });
+            rememberCandidate(candidate, nextProvider);
+            return response;
+          },
+          switchCurrentItemSource,
+          translate,
+        })
+      : null;
+
     return createPlaybackPayload({
       client,
       primary,
@@ -396,12 +479,91 @@ export function createPlaybackService({
       // The payload index must anchor on the actually-resolved episode even when the caller
       // did not name it (older hosts) — otherwise the payload points at playlist[0] and the
       // player mounts the wrong, unresolved item.
-      activeEpisodeId: activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null,
+      activeEpisodeId: resolvedActiveId,
       resolvedUrlMap,
       candidateUrls,
       candidatePlaybacks,
       switchCurrentItemSource,
+      lazySettings,
     });
+  }
+
+  function openPending(stream, episode, context, episodes = undefined, activeEpisodeId = undefined) {
+    if (typeof playVideo !== 'function') throw new Error(translate('playback.failed'));
+    const selected = episode || {};
+    const candidates = Array.isArray(selected?.audios) && selected.audios.length > 0
+      ? selected.audios
+      : [];
+    const resolvedActiveId = activeEpisodeId ?? selected?.id ?? episodes?.[0]?.id ?? null;
+    const activeItemMeta = (episodes || []).find(ep => String(ep?.id) === String(resolvedActiveId)) || selected;
+    const lazySettings = createLazyPlaybackSettings({
+      candidates,
+      selectedCandidateIndex: -1,
+      itemId: resolvedActiveId,
+      identity: {
+        mediaId: activeItemMeta.mediaId,
+        videoId: activeItemMeta.videoId,
+        tmdbId: activeItemMeta.tmdbId,
+        tmdbSeason: activeItemMeta.tmdbSeason,
+        tmdbEpisode: activeItemMeta.tmdbEpisode,
+      },
+      resolveCandidate: async (_nextIndex, candidate) => {
+        const nextTarget = { ...selected, ...candidate };
+        const nextProvider = (typeof nextTarget?.providerId === 'string' && nextTarget.providerId
+          ? nextTarget.providerId
+          : null) || providerId(stream);
+        const nextSource = (typeof nextTarget?.sourceId === 'string' && nextTarget.sourceId
+          ? nextTarget.sourceId
+          : null) || sourceId(stream);
+        const response = await resolveSingleDescriptor({
+          provider: nextProvider,
+          source: nextSource,
+          query: sourceQuery(nextTarget, context),
+          season: nextTarget?.season ?? context?.season ?? null,
+          episode: nextTarget?.episode ?? context?.episode ?? null,
+          locator: nextTarget?.locator || null,
+        });
+        rememberCandidate(candidate, nextProvider);
+        return response;
+      },
+      switchCurrentItemSource,
+      translate,
+    });
+
+    const payload = createPlaybackPayload({
+      client,
+      primary: {
+        candidateIndex: -1,
+        target: selected,
+        response: { streamUrl: '', streamType: 'm3u8' },
+        providerId: providerId(stream),
+      },
+      primaryIndex: 0,
+      resolved: [],
+      candidates,
+      stream,
+      selected,
+      context,
+      pluginId,
+      translate,
+      episodes,
+      activeEpisodeId: resolvedActiveId,
+      resolvedUrlMap: new Map(resolvedActiveId != null
+        ? [[resolvedActiveId, { streamUrl: '', streamType: 'm3u8', audios: [], playbacks: [] }]]
+        : []),
+      candidateUrls: new Map(),
+      candidatePlaybacks: new Map(),
+      switchCurrentItemSource,
+      lazySettings,
+      preloadPrompt: {
+        message: translate('playback.pickPrompt'),
+        actionLabel: translate('playback.chooseVoice'),
+      },
+    });
+
+    const inlinePayload = { ...payload, mount: 'inline' };
+    playVideo(inlinePayload);
+    return inlinePayload;
   }
 
   async function refresh(payload) {
@@ -447,5 +609,13 @@ export function createPlaybackService({
     return payload;
   }
 
-  return Object.freeze({ resolvePlayback, play, refresh });
+  return Object.freeze({
+    resolvePlayback,
+    play,
+    openPending,
+    refresh,
+    hasRememberedSelection,
+    clearRememberedSelection,
+    findRememberedCandidate,
+  });
 }

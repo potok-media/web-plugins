@@ -235,7 +235,7 @@ test('a single playable item with one audio autoplays without presenting a fake 
   assert.equal(playCalls()[0][1].episode, null);
 });
 
-test('a source with multiple voices waits for balancer and voice selection before resolving playback', async () => {
+test('a source with multiple voices opens pending inline player instead of resolving eagerly', async () => {
   const group = {
     id: 'movie',
     title: 'Heart of the Beast',
@@ -252,29 +252,24 @@ test('a source with multiple voices waits for balancer and voice selection befor
       { id: 'hdvb:1', providerId: 'hdvb', provider: 'HDVB', voice: 'Amedia' },
     ],
   }];
-  const { controller, state, playCalls } = createController({
+  const pendingCalls = [];
+  const playCalls = [];
+  const { controller, state } = createController({
     episodeService: { fetchGroupedEpisodes: async () => ({ episodes }) },
+    playbackService: {
+      play: async (...args) => { playCalls.push(args); return { streamUrl: 'stream' }; },
+      openPending: (...args) => { pendingCalls.push(args); return { streamUrl: '' }; },
+      clearRememberedSelection() {},
+    },
   });
 
   controller.applyRoute({ query: { q: 'Heart of the Beast', type: 'movie' } });
   await controller.actions.openSource(group);
 
   assert.equal(state.episodeSelectorOpen, true);
-  assert.equal(state.playbackStarted, false);
-  assert.equal(playCalls().length, 0);
-
-  // Picking a balancer with multiple voices waits for the voice pick.
-  controller.actions.selectPlaybackBalancer('aladin');
-  assert.equal(state.selectedBalancer, 'aladin');
-  assert.equal(playCalls().length, 0);
-
-  // Picking a voice resolves ONLY that selected voice.
-  controller.actions.selectPlaybackAudio('aladin:2');
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(state.selectedAudioId, 'aladin:2');
-  assert.equal(state.playbackStarted, true);
-  assert.equal(playCalls().length, 1);
-  assert.equal(playCalls()[0][1].voice, 'LostFilm');
+  assert.equal(playCalls.length, 0);
+  assert.equal(pendingCalls.length, 1);
+  assert.equal(pendingCalls[0][1].audios.length, 3);
 });
 
 test('opening a streamed card uses the already identified group without another lookup', async () => {

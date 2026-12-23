@@ -21,10 +21,6 @@ export function createPageState() {
     selectedStream: null,
     selectedEpisodes: [],
     activeEpisodeId: '',
-    selectedBalancer: '',
-    selectedVoice: '',
-    selectedAudioId: '',
-    playbackStarted: false,
     episodeSelectorOpen: false,
     episodeStatus: 'idle',
     episodeError: '',
@@ -52,10 +48,6 @@ export function resetPageSelection(state) {
   state.selectedStream = null;
   state.selectedEpisodes = [];
   state.activeEpisodeId = '';
-  state.selectedBalancer = '';
-  state.selectedVoice = '';
-  state.selectedAudioId = '';
-  state.playbackStarted = false;
   state.episodeSelectorOpen = false;
   state.episodeStatus = 'idle';
   state.episodeError = '';
