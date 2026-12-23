@@ -675,20 +675,26 @@ static async Task FilmixContract()
     var http = FakeHttp.Create(request =>
     {
         Equal("http://filmixapp.cyou", request.RequestUri!.GetLeftPart(UriPartial.Authority));
+        Equal("okhttp/4.12.0", request.Headers.UserAgent.ToString());
         return request.RequestUri.AbsolutePath switch
         {
             "/api/v2/search" => """
-                [{"id":55,"title":"Тест","original_title":"Original","poster":"https://img.test/p.jpg","year":2025}]
+                [
+                  {"id":"55","section":"0","title":"Тест","original_title":"Original","poster":"https://img.test/p.jpg","year":"2025"},
+                  {"id":56,"section":7,"title":"Тест","original_title":"Original","poster":"https://img.test/s.jpg","year":2025}
+                ]
                 """,
             "/api/v2/post/55" => """
-                {"player_links":{"movie":[{"link":"https://s.test/s/hash55/dir/movie_[[1080,720]].mp4","translation":"Дубляж"}]}}
+                {"player_links":{"movie":[{"link":"https://s.test/s/hash55/dir/movie_[,,1080,720,480,].mp4?vs4-origin","translation":"Дубляж"}],"playlist":[]}}
                 """,
             "/api/v2/post/56" => """
-                {"player_links":{"playlist":{"1":{"Дубляж":{"1":{"link":"https://s.test/s/hash56/dir/ep_%s.mp4","qualities":[720,480]}}}}}}
+                {"player_links":{"playlist":{"-1":{"Дубляж ":{"1":{"link":"https://s.test/s/hash56/dir/ep_%s.mp4","qualities":[720,480]}}}}}}
                 """,
             _ => throw new InvalidOperationException(request.RequestUri.ToString()),
         };
     });
+    http.DefaultRequestHeaders.UserAgent.ParseAdd(
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
     using var cache = new MemoryCache(new MemoryCacheOptions());
     var provider = new FilmixProvider(http, cache);
     var context = ProviderRequestContext.For(provider, new ProviderAccount("filmix",
@@ -696,13 +702,16 @@ static async Task FilmixContract()
     var query = new MediaQuery("movie", "Тест", "Original", null, 2025, null, null);
 
     var sources = await provider.SearchAsync(query, context, default);
-    var source = Single(sources);
-    Equal("55", source.SourceId);
-    Equal("Тест / Original", source.Title);
-    Equal(2025, source.Year);
+    Equal(2, sources.Count);
+    Equal("55", sources[0].SourceId);
+    Equal("movie", sources[0].MediaType);
+    Equal("Тест / Original", sources[0].Title);
+    Equal(2025, sources[0].Year);
+    Equal("56", sources[1].SourceId);
+    Equal("tv", sources[1].MediaType);
 
-    // Movie: one pseudo-episode, per-translation audios, mp4 link expanded to the best
-    // quality and rewritten to the Filmix HLS endpoint.
+    // Movie: one pseudo-episode, per-translation audios, single-bracket mp4 link expanded
+    // to the best quality and rewritten to the Filmix HLS endpoint preserving extra query.
     var movie = await provider.GetEpisodesAsync(new SourceSelection("55", query), context, default);
     var movieEpisode = Single(movie.Episodes);
     Equal("Фильм", movieEpisode.Title);
@@ -710,11 +719,11 @@ static async Task FilmixContract()
         new PlaybackSelection("55", query, null, null, null, null),
         context,
         default);
-    Equal("https://s.test/hls/dir/movie_1080.mp4/index.m3u8?hash=hash55", playback.Url);
+    Equal("https://s.test/hls/dir/movie_1080.mp4/index.m3u8?hash=hash55&vs4-origin", playback.Url);
     Equal("1080p", playback.Quality);
     Equal("Дубляж", playback.Voice);
 
-    // Series: season/voice playlist parsed from the post payload.
+    // Series: season/voice playlist parsed from the post payload (-1 season -> 1, trimmed voice).
     var series = await provider.GetEpisodesAsync(new SourceSelection("56", new MediaQuery("tv", "Тест", null, null, null, null, null)), context, default);
     var episode = Single(series.Episodes);
     Equal(1, episode.Season);

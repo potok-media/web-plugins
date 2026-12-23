@@ -18,6 +18,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
     : ProviderBase(http, cache), IOnlineProvider
 {
     public const string DefaultApiHost = "http://filmixapp.cyou";
+    internal const string ApiUserAgent = "okhttp/4.12.0";
     private const string FallbackSearchHost = "https://api.filmix.tv";
     private const string DeviceArgsFormat =
         "app_lang=ru_RU&user_dev_apk=2.2.13&user_dev_id={0}&user_dev_name=Xiaomi+24069PC21G&user_dev_os=12&user_dev_token={1}&user_dev_vendor=Xiaomi";
@@ -78,7 +79,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
                     items ??= await SearchFallbackAsync(query.OriginalTitle, token, cancellationToken);
                 }
 
-                var mediaType = string.Equals(query.Type, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
+                var fallbackMediaType = string.Equals(query.Type, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv";
                 return (items ?? [])
                     .Select(item => new SourceItem(
                         Id,
@@ -90,7 +91,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
                         item.Poster,
                         string.Empty,
                         null,
-                        mediaType))
+                        MediaTypeFromSection(item.Section, fallbackMediaType)))
                     .ToArray();
             });
     }
@@ -139,10 +140,12 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
         var episodes = new Dictionary<(int Season, double Number), (EpisodeItem Template, List<AudioItem> Audios)>();
         foreach (var season in links.Playlist)
         {
-            var seasonNumber = (int)(ParseNumber(season.Key) ?? 1);
+            var parsedSeason = (int)(ParseNumber(season.Key) ?? 1);
+            var seasonNumber = parsedSeason > 0 ? parsedSeason : 1;
             foreach (var voice in season.Value)
             {
-                var voiceName = string.IsNullOrWhiteSpace(voice.Key) ? "Основной поток" : voice.Key;
+                var trimmedVoice = voice.Key.Trim();
+                var voiceName = string.IsNullOrWhiteSpace(trimmedVoice) ? "Основной поток" : trimmedVoice;
                 var items = ReadSeasonItems(voice.Value);
                 foreach (var (number, movie) in items)
                 {
@@ -191,8 +194,13 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
             var post = await LoadPostAsync(postId, token, cancellationToken)
                 ?? throw new ProviderException("Filmix did not return the title's player data.");
             var movie = post.PlayerLinks?.Movie?
-                .FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate.Link))
-                ?? throw new ProviderException("Filmix playback locator is missing for a series.");
+                .FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate.Link));
+            if (movie is null)
+            {
+                throw new ProviderException(post.PlayerLinks?.Playlist is { Count: > 0 }
+                    ? "Filmix playback locator is missing for a series."
+                    : "Filmix did not return a playable movie stream.");
+            }
             locator = new FilmixLocator(postId, movie.Translation, movie.Link, movie.Qualities ?? []);
         }
         if (string.IsNullOrWhiteSpace(locator.Link))
@@ -200,7 +208,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
 
         var qualities = locator.Qualities.Length > 0
             ? locator.Qualities
-            : System.Text.RegularExpressions.Regex.Match(locator.Link, @"_\[\[([0-9,]+)\]\]")
+            : System.Text.RegularExpressions.Regex.Match(locator.Link, @"_\[+([0-9,]+)\]+")
                 .Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(value => int.TryParse(value, out var parsed) ? parsed : 0)
                 .Where(quality => quality > 0)
@@ -213,24 +221,14 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
         var quality = orderedQualities.FirstOrDefault();
         if (quality <= 0)
             throw new ProviderException("Filmix did not return a playable quality.");
-        var url = locator.Link.Contains("_%s.mp4", StringComparison.Ordinal)
-            ? locator.Link.Replace("_%s.mp4", $"_{quality}.mp4", StringComparison.Ordinal)
-            : System.Text.RegularExpressions.Regex.Replace(
-                locator.Link, @"_\[\[[0-9,]+\]\]\.mp4", $"_{quality}.mp4");
+        var url = ApplyQuality(locator.Link, quality);
 
         return new ResolvedPlayback(
             ToHls(url),
             $"{quality}p",
             locator.Translation,
             Variants: orderedQualities
-                .Select(candidate =>
-                {
-                    var variantUrl = locator.Link.Contains("_%s.mp4", StringComparison.Ordinal)
-                        ? locator.Link.Replace("_%s.mp4", $"_{candidate}.mp4", StringComparison.Ordinal)
-                        : System.Text.RegularExpressions.Regex.Replace(
-                            locator.Link, @"_\[\[[0-9,]+\]\]\.mp4", $"_{candidate}.mp4");
-                    return new PlaybackVariant(ToHls(variantUrl), $"{candidate}p");
-                })
+                .Select(candidate => new PlaybackVariant(ToHls(ApplyQuality(locator.Link, candidate)), $"{candidate}p"))
                 .ToArray());
     }
 
@@ -238,7 +236,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
         string story, string token, CancellationToken cancellationToken)
     {
         var url = $"{_apiHost}/api/v2/search?story={Uri.EscapeDataString(story)}&{DeviceArgs(token)}";
-        using var root = await GetJsonAsync<JsonDocument>(Get(url), cancellationToken);
+        using var root = await GetJsonAsync<JsonDocument>(GetApi(url), cancellationToken);
         if (root.RootElement.ValueKind != JsonValueKind.Array || root.RootElement.GetArrayLength() == 0)
             return null;
         return root.RootElement.EnumerateArray()
@@ -248,7 +246,8 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
                 String(item, "original_title"),
                 String(item, "original_name"),
                 String(item, "poster"),
-                Int(item, "year")))
+                Int(item, "year"),
+                NullableInt(item, "section")))
             .Where(item => item.Id > 0)
             .ToArray();
     }
@@ -257,7 +256,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
         string story, string token, CancellationToken cancellationToken)
     {
         var url = $"{FallbackSearchHost}/api-fx/list?search={Uri.EscapeDataString(story)}&limit=48";
-        using var root = await GetJsonAsync<JsonDocument>(Get(url), cancellationToken);
+        using var root = await GetJsonAsync<JsonDocument>(GetApi(url), cancellationToken);
         if (!root.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
             return null;
         return items.EnumerateArray()
@@ -267,7 +266,8 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
                 String(item, "original_title"),
                 String(item, "original_name"),
                 null,
-                Int(item, "year")))
+                Int(item, "year"),
+                NullableInt(item, "section")))
             .Where(item => item.Id > 0)
             .ToArray();
     }
@@ -279,12 +279,33 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
             async () =>
             {
                 var url = $"{_apiHost}/api/v2/post/{postId}?{DeviceArgs(token)}";
-                var json = await GetStringAsync(Get(url), cancellationToken);
+                var json = await GetStringAsync(GetApi(url), cancellationToken);
                 // The app emits "playlist":[] for movies; normalize so the doc parses.
-                if (json.Contains("\"playlist\":[],", StringComparison.Ordinal))
-                    json = json.Replace("\"playlist\":[],", "\"playlist\":null,", StringComparison.Ordinal);
+                json = System.Text.RegularExpressions.Regex.Replace(
+                    json, "\"playlist\"\\s*:\\s*\\[\\s*\\]", "\"playlist\":null");
                 return JsonSerializer.Deserialize<FilmixPost>(json, SerializerOptions);
             });
+
+    private static HttpRequestMessage GetApi(string url)
+    {
+        var request = Get(url);
+        request.Headers.UserAgent.ParseAdd(ApiUserAgent);
+        return request;
+    }
+
+    private static string ApplyQuality(string link, int quality) =>
+        link.Contains("_%s.mp4", StringComparison.Ordinal)
+            ? link.Replace("_%s.mp4", $"_{quality}.mp4", StringComparison.Ordinal)
+            : System.Text.RegularExpressions.Regex.Replace(
+                link, @"_\[+[0-9,]+\]+\.mp4", $"_{quality}.mp4");
+
+    private static string MediaTypeFromSection(int? section, string fallback) =>
+        section switch
+        {
+            7 or 93 or 714 => "tv",
+            0 or 14 => "movie",
+            _ => fallback,
+        };
 
     private static string DeviceArgs(string token)
     {
@@ -299,11 +320,14 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
     private static string ToHls(string url)
     {
         var match = System.Text.RegularExpressions.Regex.Match(
-            url, @"^(https?://[^/]+)/s/([^/]+)/(.*)$");
+            url, @"^(https?://[^/]+)/s/([^/]+)/([^?]+)(?:\?(.*))?$");
         if (!match.Success || url.Contains("/HDR", StringComparison.OrdinalIgnoreCase) ||
             url.Contains("/HEVC", StringComparison.OrdinalIgnoreCase))
             return url;
-        return $"{match.Groups[1].Value}/hls/{match.Groups[3].Value}/index.m3u8?hash={match.Groups[2].Value}";
+        var extraQuery = match.Groups[4].Success && !string.IsNullOrEmpty(match.Groups[4].Value)
+            ? $"&{match.Groups[4].Value}"
+            : string.Empty;
+        return $"{match.Groups[1].Value}/hls/{match.Groups[3].Value}/index.m3u8?hash={match.Groups[2].Value}{extraQuery}";
     }
 
     private static IReadOnlyList<(double Number, FilmixMovie Movie)> ReadSeasonItems(JsonElement value) =>
@@ -361,10 +385,21 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, 
             : null;
 
     private static int Int(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var property) && property.TryGetInt32(out var value) ? value : 0;
+        NullableInt(element, name) ?? 0;
+
+    private static int? NullableInt(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var property))
+            return null;
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out var value))
+            return value;
+        if (property.ValueKind == JsonValueKind.String && int.TryParse(property.GetString(), out var parsed))
+            return parsed;
+        return null;
+    }
 
     private sealed record FilmixSearchItem(
-        int Id, string? Title, string? OriginalTitle, string? OriginalName, string? Poster, int Year);
+        int Id, string? Title, string? OriginalTitle, string? OriginalName, string? Poster, int Year, int? Section);
 
     private sealed record FilmixPost([property: JsonPropertyName("player_links")] FilmixPlayerLinks? PlayerLinks);
 

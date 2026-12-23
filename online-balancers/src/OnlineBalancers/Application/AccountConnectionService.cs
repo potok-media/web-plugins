@@ -62,7 +62,7 @@ public sealed class AccountConnectionService(IHttpClientFactory clients, FilmixO
         var deviceId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
         var url = $"{_filmixHost}/api/v2/token_request?user_dev_apk=2.2.13&user_dev_id={deviceId}" +
             "&user_dev_name=Xiaomi&user_dev_os=12&user_dev_vendor=Xiaomi&user_dev_token=";
-        using var root = await GetJsonAsync(url, cancellationToken);
+        using var root = await GetJsonAsync(url, FilmixProvider.ApiUserAgent, cancellationToken);
         var element = root.RootElement;
         return new DeviceCodeResponse(
             RequiredString(element, "code"),
@@ -139,10 +139,16 @@ public sealed class AccountConnectionService(IHttpClientFactory clients, FilmixO
             ?? throw new ProviderException("Account provider returned an empty response.");
     }
 
-    private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken cancellationToken)
+    private async Task<JsonDocument> GetJsonAsync(
+        string url,
+        string? userAgent,
+        CancellationToken cancellationToken)
     {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(userAgent))
+            request.Headers.UserAgent.ParseAdd(userAgent);
         using var response = await clients.CreateClient("upstream")
-            .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: cancellationToken)
             ?? throw new ProviderException("Account provider returned an empty response.");
