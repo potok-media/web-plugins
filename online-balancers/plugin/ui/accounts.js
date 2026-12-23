@@ -50,17 +50,7 @@ function providerControls(state, provider, actions) {
   const error = accountError(state);
   if (error) items.push(error);
 
-  if (providerId === 'alloha') {
-    items.push(
-      Text(t('accounts.allohaHint')).variant('secondary'),
-      field('label', t('accounts.label'), state.accountDraft.label, actions),
-      field('apiToken', t('accounts.apiToken'), state.accountDraft.apiToken, actions),
-      field('secretToken', t('accounts.secretToken'), state.accountDraft.secretToken, actions, { type: 'password' }),
-      Button(state.accountStatus === 'loading' ? t('accounts.saving') : t('accounts.save'))
-        .variant('primary')
-        .onClick(actions.saveAlloha),
-    );
-  } else if (providerId === 'kinopub') {
+  if (providerId === 'kinopub') {
     // Auto-start device code flow on entry (no intermediate button)
     if (!state.kinoPubDevice && state.accountStatus === 'idle') {
       actions.startKinoPub();

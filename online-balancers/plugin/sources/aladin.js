@@ -1,10 +1,8 @@
 import { defineSource } from './defineSource.js';
 
-export const alloha = defineSource({
-  id: 'alloha',
-  name: 'Alloha',
+export const aladin = defineSource({
+  id: 'aladin',
+  name: 'Aladin',
   category: 'general',
-  access: 'account',
-  authMode: 'tokens',
   capabilities: { movies: true, series: true },
 });

@@ -264,7 +264,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   ]);
   assert.equal(playback.providerId, 'potok-online-balancers');
   // Streaming search: ONE request carrying every free provider.
-  assert.equal(calls[0].body.providers.length, 21);
+  assert.equal(calls[0].body.providers.length, 22);
   assert.equal(calls[2].body.items[0].season, 1);
   assert.equal(calls[2].body.items[0].episode, 1);
 
@@ -332,7 +332,6 @@ test('plugin registers the online-balancers source and delegates the complete fl
     'Все',
     'AniLibria',
     'Kodik',
-    'Alloha · Подключить аккаунт',
     'Filmix · Подключить аккаунт',
     'KinoWatch (KinoPub) · Подключить аккаунт',
     'Rezka · Подключить аккаунт',
@@ -347,13 +346,13 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.equal(accountModal.type, 'Modal');
   assert.equal(accountModal.openValue, true);
   assert.equal(accountModal.titleValue, 'Аккаунты источников');
-  assert.equal(accountModal.childrenList[0].childrenList.length, 4);
+  assert.equal(accountModal.childrenList[0].childrenList.length, 3);
   accountModal.close();
   assert.equal(rendered.at(-1).layout.type, 'Page');
-  selects[0].change('alloha');
-  const allohaModal = rendered.at(-1).layout.childrenList[1];
-  assert.equal(allohaModal.titleValue, 'Alloha');
-  allohaModal.close();
+  selects[0].change('rezka');
+  const rezkaModal = rendered.at(-1).layout.childrenList[1];
+  assert.equal(rezkaModal.titleValue, 'Rezka');
+  rezkaModal.close();
   const resultsList = readyContent.childrenList.find(item => item.styleValue === 'online-results-grid');
   assert.ok(resultsList, 'expected the results grid');
   assert.equal(resultsList.childrenList.length, 2);

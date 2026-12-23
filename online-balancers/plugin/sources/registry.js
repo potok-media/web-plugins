@@ -19,7 +19,7 @@ import { lordfilm } from './lordfilm.js';
 import { videohub } from './videohub.js';
 import { rutubemovie } from './rutubemovie.js';
 import { veoveo } from './veoveo.js';
-import { alloha } from './alloha.js';
+import { aladin } from './aladin.js';
 import { filmix } from './filmix.js';
 import { kinopub } from './kinopub.js';
 import { rezka } from './rezka.js';
@@ -63,7 +63,7 @@ export const sourceRegistry = createSourceRegistry([
   animedia,
   rudub,
   ninepeso,
-  alloha,
+  aladin,
   filmix,
   kinopub,
   rezka,

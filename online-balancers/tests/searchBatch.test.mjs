@@ -13,13 +13,13 @@ test('search service streams provider chunks in order and keeps the final contra
       batches.push({ providers: [...providers], accounts });
       // Simulate the backend NDJSON stream — chunks in completion order.
       onEvent?.({ type: 'provider', provider: 'kodik', items: [{ provider: 'kodik', providerName: 'Kodik', sourceId: '1', title: 'A', quality: '720p' }] });
-      onEvent?.({ type: 'provider', provider: 'alloha', items: [{ provider: 'alloha', providerName: 'Alloha', sourceId: '2', title: 'A', quality: '1080p' }] });
+      onEvent?.({ type: 'provider', provider: 'kinopub', items: [{ provider: 'kinopub', providerName: 'KinoPub', sourceId: '2', title: 'A', quality: '1080p' }] });
       onEvent?.({ type: 'provider', provider: 'animego', items: [] });
       onEvent?.({ type: 'provider-error', provider: 'anidub', error: 'Search timed out after 8 s.' });
       return {
         items: [
           { provider: 'kodik', providerName: 'Kodik', sourceId: '1', title: 'A', quality: '720p' },
-          { provider: 'alloha', providerName: 'Alloha', sourceId: '2', title: 'A', quality: '1080p' },
+          { provider: 'kinopub', providerName: 'KinoPub', sourceId: '2', title: 'A', quality: '1080p' },
         ],
         errors: { anidub: 'Search timed out after 8 s.' },
       };
@@ -31,9 +31,9 @@ test('search service streams provider chunks in order and keeps the final contra
       { id: 'anidub', access: 'free', slow: true },
       { id: 'animego', access: 'free', slow: true },
     ],
-    accounts: [{ id: 'alloha', access: 'account' }, { id: 'rezka', access: 'account' }],
+    accounts: [{ id: 'kinopub', access: 'account' }, { id: 'rezka', access: 'account' }],
   };
-  const accountVault = { async getAccount(id) { return id === 'alloha' ? { token: 'x' } : null; } };
+  const accountVault = { async getAccount(id) { return id === 'kinopub' ? { token: 'x' } : null; } };
   const service = createSearchService({ client, registry, accountVault, arm: null });
 
   const progress = [];
@@ -47,20 +47,20 @@ test('search service streams provider chunks in order and keeps the final contra
   // One request: every free provider plus the connected account providers, with the
   // per-provider account envelopes.
   assert.equal(batches.length, 1);
-  assert.deepEqual(batches[0].providers, ['kodik', 'anidub', 'animego', 'alloha']);
-  assert.deepEqual(Object.keys(batches[0].accounts), ['alloha']);
-  assert.equal(batches[0].accounts.alloha.provider, 'alloha');
+  assert.deepEqual(batches[0].providers, ['kodik', 'anidub', 'animego', 'kinopub']);
+  assert.deepEqual(Object.keys(batches[0].accounts), ['kinopub']);
+  assert.equal(batches[0].accounts.kinopub.provider, 'kinopub');
 
-  // Chunks stream in arrival order: kodik, alloha, then the anidub error.
+  // Chunks stream in arrival order: kodik, kinopub, then the anidub error.
   assert.deepEqual(progress.map(event => event.providers), [
     ['kodik'],
-    ['kodik', 'alloha'],
-    ['kodik', 'alloha'],
-    ['kodik', 'alloha'],
+    ['kodik', 'kinopub'],
+    ['kodik', 'kinopub'],
+    ['kodik', 'kinopub'],
   ]);
   assert.deepEqual(progress.map(event => [event.providerId, event.providerStatus]), [
     ['kodik', 'ok'],
-    ['alloha', 'ok'],
+    ['kinopub', 'ok'],
     ['animego', 'empty'],
     ['anidub', 'error'],
   ]);
@@ -69,7 +69,7 @@ test('search service streams provider chunks in order and keeps the final contra
   // Without an ARM the cast keeps everything unresolved; the error rides the final
   // response; locked (account-less) providers never enter the request set.
   assert.deepEqual(result.items, []);
-  assert.deepEqual(result.unresolvedItems.map(item => item.providerId).sort(), ['alloha', 'kodik']);
+  assert.deepEqual(result.unresolvedItems.map(item => item.providerId).sort(), ['kinopub', 'kodik']);
   assert.deepEqual(result.errors, { anidub: 'Search timed out after 8 s.' });
 });
 
@@ -103,21 +103,21 @@ test('searchProvider retries a single provider through the account vault', async
   };
   const registry = {
     free: [{ id: 'kodik', access: 'free', slow: false }],
-    accounts: [{ id: 'alloha', access: 'account' }],
+    accounts: [{ id: 'kinopub', access: 'account' }],
   };
   const accountVault = { async getAccount() { return { token: 'x' }; } };
   const service = createSearchService({ client, registry, accountVault, arm: null });
 
-  const retried = await service.searchProvider({ title: 'A' }, 'alloha');
+  const retried = await service.searchProvider({ title: 'A' }, 'kinopub');
   assert.equal(retried.error, null);
-  assert.equal(retried.items[0].providerId, 'alloha');
-  assert.deepEqual(calls[0].providers, ['alloha']);
-  assert.equal(calls[0].accounts.alloha.provider, 'alloha');
+  assert.equal(retried.items[0].providerId, 'kinopub');
+  assert.deepEqual(calls[0].providers, ['kinopub']);
+  assert.equal(calls[0].accounts.kinopub.provider, 'kinopub');
 
   const noAccount = createSearchService({
     client, registry, accountVault: { async getAccount() { return null; } }, arm: null,
   });
-  const lockedResult = await noAccount.searchProvider({ title: 'A' }, 'alloha');
+  const lockedResult = await noAccount.searchProvider({ title: 'A' }, 'kinopub');
   assert.equal(lockedResult.error, 'locked');
   assert.deepEqual(lockedResult.items, []);
 });

@@ -27,13 +27,13 @@ test('source registry exposes each backend source as an independent descriptor',
     'animedia',
     'rudub',
     'ninepeso',
-    'alloha',
+    'aladin',
     'filmix',
     'kinopub',
     'rezka',
   ]);
   assert.equal(sourceRegistry.get('kodik').name, 'Kodik');
-  assert.deepEqual(sourceRegistry.accounts.map(source => source.id), ['alloha', 'filmix', 'kinopub', 'rezka']);
+  assert.deepEqual(sourceRegistry.accounts.map(source => source.id), ['filmix', 'kinopub', 'rezka']);
   assert.equal(sourceRegistry.get('animelib').adult, true);
   assert.equal(sourceRegistry.get('animeon').adult, false);
   // HTML scrapers ride the slow batch; API-backed sources are fast.

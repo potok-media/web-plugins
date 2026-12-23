@@ -62,8 +62,6 @@ export function createAppController({
     state.kinoPubDevice = null;
     state.accountDraft = {
       label: '',
-      apiToken: '',
-      secretToken: '',
       host: 'https://rezka.ag',
       login: '',
       password: '',
@@ -131,8 +129,6 @@ export function createAppController({
     state.accountDraft = {
       ...state.accountDraft,
       label: account.label || '',
-      apiToken: '',
-      secretToken: '',
       host: account.host || 'https://rezka.ag',
       login: account.label || '',
     };
@@ -433,17 +429,6 @@ export function createAppController({
       if (!Object.hasOwn(state.accountDraft, field)) return;
       state.accountDraft[field] = String(value || '');
       emit();
-    },
-    saveAlloha() {
-      void runAccountAction(async () => {
-        const { apiToken, secretToken, label } = state.accountDraft;
-        if (!apiToken.trim() || !secretToken.trim()) throw new Error(translate('accounts.required'));
-        await finishAccountChange('alloha', {
-          apiToken: apiToken.trim(),
-          secretToken: secretToken.trim(),
-          ...(label.trim() ? { label: label.trim() } : {}),
-        });
-      });
     },
     startKinoPub() {
       void runAccountAction(async () => {

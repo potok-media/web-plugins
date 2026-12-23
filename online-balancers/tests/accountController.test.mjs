@@ -22,7 +22,7 @@ function fixture(client = {}) {
     client,
     registry: {
       accounts: [
-        { id: 'alloha' },
+        { id: 'filmix' },
         { id: 'kinopub' },
         { id: 'rezka' },
       ],
@@ -105,16 +105,16 @@ test('page state receives connection metadata but never persisted account secret
     cookie: 'dle_hash=private',
     label: 'viewer',
   });
-  await vault.saveAccount('alloha', {
-    apiToken: 'private-api',
-    secretToken: 'private-secret',
+  await vault.saveAccount('filmix', {
+    token: 'private-token',
+    deviceId: 'private-device',
   });
 
   await controller.loadAccounts();
 
   assert.deepEqual(state.accounts, {
     rezka: { connected: true, label: 'viewer', host: 'https://rezka.ag' },
-    alloha: { connected: true, label: '' },
+    filmix: { connected: true, label: '' },
   });
   assert.doesNotMatch(JSON.stringify(state.accounts), /private|cookie|token/i);
 });

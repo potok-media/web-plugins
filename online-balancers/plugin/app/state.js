@@ -33,8 +33,6 @@ export function createPageState() {
     accountError: '',
     accountDraft: {
       label: '',
-      apiToken: '',
-      secretToken: '',
       host: 'https://rezka.ag',
       login: '',
       password: '',

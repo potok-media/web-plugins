@@ -48,8 +48,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("KinoWatch device flow exposes the current activation domain", KinoWatchDeviceFlowContract),
     ("KinoWatch persists renewable credentials and rotates them", KinoWatchTokenLifecycleContract),
     ("KinoWatch reports expired authorization instead of an empty search", KinoWatchExpiredTokenContract),
-    ("Alloha keeps account tokens request-scoped across search and playback", AllohaContract),
-    ("Alloha chooses supported identifiers locally and falls back between them", AllohaIdentifierFallbackContract),
+    ("Aladin resolves catalog search, movie translations, Borth BNSI streams and guard headers", AladinContract),
+    ("Aladin chooses supported identifiers locally and falls back between them", AladinIdentifierFallbackContract),
+    ("Aladin resolves series episodes and selects episode translation id from fileList", AladinSeriesContract),
     ("Media identifiers keep legacy fields backward compatible", MediaIdentifiersContract),
     ("Rezka uses the local account session for episodes and playback headers", RezkaContract),
     ("Provider search isolates failures and honors the requested source set", ProviderSearchContract),
@@ -530,52 +531,85 @@ static async Task KinoWatchExpiredTokenContract()
     }
 }
 
-static async Task AllohaContract()
+static async Task AladinContract()
 {
     var bearerSeen = false;
-    var secretSeenOnlyInDirectRequest = false;
+    string? seenBorth = null;
+    string? seenFormBody = null;
+    string? seenVorfProof = null;
     var http = FakeHttp.Create(request =>
     {
         if (request.RequestUri!.Host == "apbugall.org")
-            bearerSeen |= request.Headers.Authorization?.Scheme == "Bearer" && request.Headers.Authorization.Parameter == "api-private";
-        if (request.RequestUri.Host == "torso-as.stloadi.live")
-            secretSeenOnlyInDirectRequest = request.RequestUri.Query.Contains("secret-private", StringComparison.Ordinal);
+            bearerSeen |= request.Headers.Authorization?.Scheme == "Bearer"
+                && request.Headers.Authorization.Parameter == "22c8122334d050de1bfc97bd08aa5e";
+        if (request.RequestUri.AbsolutePath == "/bnsi/movies/7711")
+        {
+            seenBorth = request.Headers.TryGetValues("Borth", out var values) ? values.FirstOrDefault() : null;
+            seenFormBody = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+        }
+        if (request.RequestUri.AbsolutePath == "/vorf")
+        {
+            var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+            using var doc = JsonDocument.Parse(body);
+            seenVorfProof = doc.RootElement.GetProperty("proof").GetString();
+        }
         return request.RequestUri.AbsolutePath switch
         {
             "/v2/movies/name/list" => """
-                {"data":[{"name":"Test Movie","original_name":"Original","year":2025,"token":"movie-token","poster":"https://img.test/movie.jpg","category":{"slug":"movie"},"translations":[{"id":8,"name":"Dub","quality":"1080p"}]}]}
+                {"data":[{"name":"Test Movie","original_name":"Original","year":2025,"token":"movie-token","poster":"https://img.test/movie.jpg","category":{"slug":"movie"},"flags":{"uhd":true,"directors_cut":true},"translations":[{"id":66,"name":"Дубляж","quality":"1080p","uhd":true}]}]}
                 """,
             "/v2/movies/token/movie-token" => """
-                {"data":{"name":"Test Movie","token":"movie-token","category":{"slug":"movie"},"translations":[{"id":8,"name":"Dub","quality":"1080p"}]}}
+                {"data":{"name":"Test Movie","token":"movie-token","category":{"slug":"movie"},"flags":{"uhd":true,"directors_cut":true},"translations":[{"id":66,"name":"Дубляж","quality":"1080p","uhd":true}]}}
                 """,
-            "/direct" => """
-                {"data":{"file":{"hlsSource":[{"default":true,"quality":{"720p":"https://cdn.test/movie-720.m3u8","1080p":"https://cdn.test/movie-1080.m3u8"}}]}}}
+            "/" => """
+                <html><head><meta name="viewporti" content="abcdef123456"></head><body><script>
+                var fileList = JSON.parse('{"active":{"id":1000},"all":{"theatrical":{"t66":{"0":{"id":7711}}},"directors":{"t66":{"0":{"id":7722}}}}}');
+                </script></body></html>
+                """,
+            "/bnsi/movies/7711" => """
+                {"hlsSource":[{"default":true,"quality":{"1080":"https://cdn.test/movie-1080.m3u8","2160":"https://cdn.test/movie-2160.m3u8"}}]}
+                """,
+            "/sarn" => """
+                {"challenge":"chal-1","nonce":"nonce-1","uap":"uap-1"}
+                """,
+            "/vorf" => """
+                {"ok":true,"token":"guard-edge-token"}
                 """,
             _ => throw new InvalidOperationException(request.RequestUri.ToString()),
         };
     });
     using var cache = new MemoryCache(new MemoryCacheOptions());
-    var provider = new AllohaProvider(http, cache);
-    var context = ProviderRequestContext.For(provider, new ProviderAccount("alloha",
-        new Dictionary<string, string>
-        {
-            ["apiToken"] = "api-private",
-            ["secretToken"] = "secret-private",
-        }));
+    var provider = new AladinProvider(http, cache);
     var query = new MediaQuery("movie", "Test Movie", "Original", null, 2025, null, null);
 
-    var source = Single(await provider.SearchAsync(query, context, default));
+    var source = Single(await provider.SearchAsync(query, default));
+    Equal("aladin", source.Provider);
+    Equal("2160p", source.Quality);
+    Equal("movie", source.MediaType);
+
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection(source.SourceId, query), default);
+    var movieEpisode = Single(episodes.Episodes);
+    Equal(2, movieEpisode.Audios.Count);
+    Equal("Режиссерская версия", movieEpisode.Audios[0].Name);
+    Equal("Дубляж", movieEpisode.Audios[1].Name);
+
     var playback = await provider.ResolveAsync(
-        new PlaybackSelection(source.SourceId, query, null, null, null, null),
-        context,
+        new PlaybackSelection(source.SourceId, query, null, null, null, movieEpisode.Audios[1].Locator),
         default);
     Equal(true, bearerSeen);
-    Equal(true, secretSeenOnlyInDirectRequest);
-    Equal("https://cdn.test/movie-1080.m3u8", playback.Url);
-    Equal(0, cache.Count);
+    Equal(AladinBorth.Compute("abcdef123456"), seenBorth);
+    Equal("token=22c8122334d050de1bfc97bd08aa5e&av1=true&autoplay=0&audio=66", seenFormBody);
+    Equal(AladinBorth.ComputeSha256Hex("nonce-1||uap-1|||"), seenVorfProof);
+    Equal("https://cdn.test/movie-2160.m3u8", playback.Url);
+    Equal("2160p", playback.Quality);
+    Equal("guard-edge-token", playback.Headers!["Accepts-Controls"]);
+    Equal("https://scalp-as.stloadi.live", playback.Headers["Origin"]);
+    Equal(2, playback.Variants!.Count);
+    Equal("2160p", playback.Variants[0].Quality);
+    Equal("1080p", playback.Variants[1].Quality);
 }
 
-static async Task AllohaIdentifierFallbackContract()
+static async Task AladinIdentifierFallbackContract()
 {
     var calls = new List<Uri>();
     var http = FakeHttp.Create(request =>
@@ -591,13 +625,7 @@ static async Task AllohaIdentifierFallbackContract()
         }
         throw new InvalidOperationException(request.RequestUri.ToString());
     });
-    var provider = new AllohaProvider(http);
-    var context = ProviderRequestContext.For(provider, new ProviderAccount("alloha",
-        new Dictionary<string, string>
-        {
-            ["apiToken"] = "api-private",
-            ["secretToken"] = "secret-private",
-        }));
+    var provider = new AladinProvider(http);
     var query = new MediaQuery(
         "tv",
         "Блич",
@@ -611,10 +639,49 @@ static async Task AllohaIdentifierFallbackContract()
             new MediaIdentifier(MediaIdentifierTypes.Tmdb, "30984"),
         ]);
 
-    Equal("bleach-token", Single(await provider.SearchAsync(query, context, default)).SourceId);
+    Equal("bleach-token", Single(await provider.SearchAsync(query, default)).SourceId);
     Equal(2, calls.Count);
     Equal("tmdb=30984", calls[0].Query.TrimStart('?'));
     Equal("imdb=tt0434665", calls[1].Query.TrimStart('?'));
+}
+
+static async Task AladinSeriesContract()
+{
+    var http = FakeHttp.Create(request => request.RequestUri!.AbsolutePath switch
+    {
+        "/v2/movies/token/serial-token" => """
+            {"data":{"name":"Show","token":"serial-token","category":{"slug":"serial"},"seasons":[{"season":1,"episodes":[{"episode":2,"translations":[{"id":15,"name":"LostFilm","quality":"1080p"}]}]}]}}
+            """,
+        "/" => """
+            <html><head><meta name="viewporti" content="seriesvp9876"></head><body><script>
+            var fileList = JSON.parse('{"active":{"id":10},"all":{"1":{"2":{"t15":{"id":9902}}}}}');
+            </script></body></html>
+            """,
+        "/bnsi/movies/9902" => """
+            {"hlsSource":[{"default":true,"quality":{"720":"https://cdn.test/s1e2-720.m3u8","1080":"https://cdn.test/s1e2-1080.m3u8"}}]}
+            """,
+        "/sarn" => """
+            {"challenge":"c","nonce":"n","uap":""}
+            """,
+        "/vorf" => """
+            {"ok":true,"token":"tok-series"}
+            """,
+        _ => throw new InvalidOperationException(request.RequestUri.ToString()),
+    });
+    var provider = new AladinProvider(http);
+    var query = new MediaQuery("tv", "Show", "Show", null, 2024, null, null);
+    var episodes = await provider.GetEpisodesAsync(new SourceSelection("serial-token", query), default);
+    var ep = Single(episodes.Episodes);
+    Equal(1, ep.Season);
+    Equal(2d, ep.Number);
+    Equal("LostFilm", ep.Audios[0].Name);
+
+    var playback = await provider.ResolveAsync(
+        new PlaybackSelection("serial-token", query, 1, 2, "LostFilm", ep.Audios[0].Locator),
+        default);
+    Equal("https://cdn.test/s1e2-1080.m3u8", playback.Url);
+    Equal("1080p", playback.Quality);
+    Equal("tok-series", playback.Headers!["Accepts-Controls"]);
 }
 
 static Task MediaIdentifiersContract()
@@ -2185,19 +2252,19 @@ static Task OnlineSessionHeaderContract()
 
 static Task ProviderAccountContract()
 {
-    var provider = new AllohaProvider(FakeHttp.Create(_ => throw new InvalidOperationException()));
+    var provider = new KinoPubProvider(FakeHttp.Create(_ => throw new InvalidOperationException()));
     Throws<ProviderException>(() => ProviderRequestContext.For(provider, null));
     Throws<ProviderException>(() => ProviderRequestContext.For(provider,
         new ProviderAccount("rezka", new Dictionary<string, string> { ["cookie"] = "private" })));
 
-    var account = new ProviderAccount("alloha", new Dictionary<string, string>
+    var account = new ProviderAccount("kinopub", new Dictionary<string, string>
     {
-        ["apiToken"] = "api",
-        ["secretToken"] = "secret",
+        ["accessToken"] = "access",
+        ["refreshToken"] = "refresh",
     });
     var context = ProviderRequestContext.For(provider, account);
-    Equal("api", context.RequireAccount("alloha", "apiToken", "secretToken")["apiToken"]);
-    Throws<ProviderException>(() => context.RequireAccount("alloha", "apiToken"));
+    Equal("access", context.RequireAccount("kinopub", "accessToken", "refreshToken")["accessToken"]);
+    Throws<ProviderException>(() => context.RequireAccount("kinopub", "accessToken"));
     return Task.CompletedTask;
 }
 
@@ -2211,7 +2278,7 @@ static Task ProviderDiscoveryContract()
         .OrderBy(id => id, StringComparer.Ordinal)
         .ToArray();
 
-    Equal("alloha,anidub,aniliberty,animedia,animego,animelib,animeon,animevost,collaps,eneyida,filmix,gencit,hdvb,kinopub,kodik,lift,lordfilm,ninepeso,redheadsound,rezka,rudub,rutubemovie,veoveo,videohub,vkmovie", string.Join(',', ids));
+    Equal("aladin,anidub,aniliberty,animedia,animego,animelib,animeon,animevost,collaps,eneyida,filmix,gencit,hdvb,kinopub,kodik,lift,lordfilm,ninepeso,redheadsound,rezka,rudub,rutubemovie,veoveo,videohub,vkmovie", string.Join(',', ids));
     return Task.CompletedTask;
 }
 
