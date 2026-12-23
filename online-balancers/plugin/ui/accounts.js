@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Divider, HStack, Input, Modal, Text, VStack, t } from './sdk.js';
+import { Alert, Button, Card, Divider, HStack, Input, Modal, PotokSDK, Text, VStack, t } from './sdk.js';
 
 function accountLabel(provider, account) {
   if (!account) return t('accounts.disconnected');
