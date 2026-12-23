@@ -20,6 +20,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("KinoPub uses a request account for search, episodes and audio selection", KinoPubContract),
     ("KinoPub finds multi-season series like The Mentalist with Russian title and broadcast season year", KinoPubMentalistContract),
     ("Filmix maps app search, post playback and the device flow", FilmixContract),
+    ("Filmix device flow uses the API host and supports host override", FilmixDeviceFlowContract),
     ("AnimeON maps search, translations and direct episode streams", AnimeONContract),
     ("AnimeLib maps adult search, episodes and video-server streams", AnimeLibContract),
     ("Animevost parses the DLE search, page playlist and frame streams", AnimevostContract),
@@ -671,18 +672,22 @@ static async Task RezkaContract()
 
 static async Task FilmixContract()
 {
-    var http = FakeHttp.Create(request => request.RequestUri!.AbsolutePath switch
+    var http = FakeHttp.Create(request =>
     {
-        "/api/v2/search" => """
-            [{"id":55,"title":"Тест","original_title":"Original","poster":"https://img.test/p.jpg","year":2025}]
-            """,
-        "/api/v2/post/55" => """
-            {"player_links":{"movie":[{"link":"https://s.test/s/hash55/dir/movie_[[1080,720]].mp4","translation":"Дубляж"}]}}
-            """,
-        "/api/v2/post/56" => """
-            {"player_links":{"playlist":{"1":{"Дубляж":{"1":{"link":"https://s.test/s/hash56/dir/ep_%s.mp4","qualities":[720,480]}}}}}}
-            """,
-        _ => throw new InvalidOperationException(request.RequestUri.ToString()),
+        Equal("http://filmixapp.cyou", request.RequestUri!.GetLeftPart(UriPartial.Authority));
+        return request.RequestUri.AbsolutePath switch
+        {
+            "/api/v2/search" => """
+                [{"id":55,"title":"Тест","original_title":"Original","poster":"https://img.test/p.jpg","year":2025}]
+                """,
+            "/api/v2/post/55" => """
+                {"player_links":{"movie":[{"link":"https://s.test/s/hash55/dir/movie_[[1080,720]].mp4","translation":"Дубляж"}]}}
+                """,
+            "/api/v2/post/56" => """
+                {"player_links":{"playlist":{"1":{"Дубляж":{"1":{"link":"https://s.test/s/hash56/dir/ep_%s.mp4","qualities":[720,480]}}}}}}
+                """,
+            _ => throw new InvalidOperationException(request.RequestUri.ToString()),
+        };
     });
     using var cache = new MemoryCache(new MemoryCacheOptions());
     var provider = new FilmixProvider(http, cache);
@@ -725,10 +730,12 @@ static async Task FilmixContract()
 
 static async Task FilmixDeviceFlowContract()
 {
+    var requestedAuthorities = new List<string>();
     var http = FakeHttp.Create(request =>
     {
         if (request.RequestUri!.AbsolutePath != "/api/v2/token_request")
             throw new InvalidOperationException(request.RequestUri.ToString());
+        requestedAuthorities.Add(request.RequestUri.GetLeftPart(UriPartial.Authority));
         return """
             {"code":"filmix-device-code","user_code":"ABCD-EFGH"}
             """;
@@ -739,6 +746,13 @@ static async Task FilmixDeviceFlowContract()
     Equal("filmix-device-code", device.Code);
     Equal("ABCD-EFGH", device.UserCode);
     Equal("https://filmix.my/consoles", device.VerificationUri);
+    Equal("http://filmixapp.cyou", requestedAuthorities[0]);
+
+    var customAccounts = new AccountConnectionService(
+        new StubHttpClientFactory(http),
+        new FilmixOptions("https://filmixapp.vip/"));
+    await customAccounts.StartFilmixAsync(default);
+    Equal("https://filmixapp.vip", requestedAuthorities[1]);
 
     var connected = await accounts.PollFilmixAsync(new KinoPubDevicePollRequest("filmix-device-code"), default);
     Equal("filmix", connected.Account.Provider);

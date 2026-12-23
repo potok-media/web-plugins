@@ -5,12 +5,12 @@ using OnlineBalancers.Providers;
 
 namespace OnlineBalancers;
 
-public sealed class AccountConnectionService(IHttpClientFactory clients)
+public sealed class AccountConnectionService(IHttpClientFactory clients, FilmixOptions? filmixOptions = null)
 {
     private const string KinoPubHost = "https://api.srvkp.com";
     private const string KinoPubClientId = "xbmc";
     private const string KinoPubClientSecret = "cgg3gtifu46urtfp2zp1nqtba0k2ezxh";
-    private const string FilmixHost = "https://filmix.my";
+    private readonly string _filmixHost = FilmixProvider.NormalizeApiHost(filmixOptions?.ApiHost);
 
     public async Task<DeviceCodeResponse> StartKinoPubAsync(CancellationToken cancellationToken)
     {
@@ -60,7 +60,7 @@ public sealed class AccountConnectionService(IHttpClientFactory clients)
     public async Task<DeviceCodeResponse> StartFilmixAsync(CancellationToken cancellationToken)
     {
         var deviceId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        var url = $"{FilmixHost}/api/v2/token_request?user_dev_apk=2.2.13&user_dev_id={deviceId}" +
+        var url = $"{_filmixHost}/api/v2/token_request?user_dev_apk=2.2.13&user_dev_id={deviceId}" +
             "&user_dev_name=Xiaomi&user_dev_os=12&user_dev_vendor=Xiaomi&user_dev_token=";
         using var root = await GetJsonAsync(url, cancellationToken);
         var element = root.RootElement;

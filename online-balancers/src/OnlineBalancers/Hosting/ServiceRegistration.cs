@@ -41,6 +41,10 @@ public static class ServiceRegistration
         }).ConfigurePrimaryHttpMessageHandler(serviceProvider => new SessionRoutingHandler(
             serviceProvider.GetRequiredService<BalancerProxyCatalog>().AllEndpoints));
 
+        services.AddSingleton(new FilmixOptions(
+            FilmixProvider.NormalizeApiHost(
+                configuration?["FILMIX_HOST"] ?? configuration?["Filmix:Host"])));
+
         services.AddSingleton<IMediaResolverService>(serviceProvider => new MediaResolverService(
             serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient("upstream"),
             serviceProvider.GetRequiredService<IMemoryCache>(),

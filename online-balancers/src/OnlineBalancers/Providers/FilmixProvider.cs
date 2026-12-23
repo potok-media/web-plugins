@@ -5,20 +5,38 @@ using Microsoft.Extensions.Caching.Memory;
 namespace OnlineBalancers.Providers;
 
 /// <summary>
-/// Filmix (filmix.my) — RU movies and series via the Filmix v2 app API, ported from the
+/// Filmix (filmixapp.cyou) — RU movies and series via the Filmix v2 app API, ported from the
 /// lampac Filmix module. Account-bound: the device flow issues a <c>code</c> that becomes the
 /// <c>user_dev_token</c>; every request carries the device-args envelope (a stable random
 /// device id per token, as the FX app does). Search is the app search with the api.filmix.tv
 /// api-fx fallback; playback extracts the quality ladder from the post's player_links and
 /// rewrites plain mp4 links to the Filmix HLS endpoint.
 /// </summary>
-public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null)
+public sealed record FilmixOptions(string ApiHost);
+
+public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null, FilmixOptions? options = null)
     : ProviderBase(http, cache), IOnlineProvider
 {
-    private const string Host = "https://filmix.my";
+    public const string DefaultApiHost = "http://filmixapp.cyou";
     private const string FallbackSearchHost = "https://api.filmix.tv";
     private const string DeviceArgsFormat =
         "app_lang=ru_RU&user_dev_apk=2.2.13&user_dev_id={0}&user_dev_name=Xiaomi+24069PC21G&user_dev_os=12&user_dev_token={1}&user_dev_vendor=Xiaomi";
+
+    private readonly string _apiHost = NormalizeApiHost(options?.ApiHost);
+
+    public static string NormalizeApiHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+            return DefaultApiHost;
+
+        var trimmed = host.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https") ||
+            string.IsNullOrWhiteSpace(uri.Host))
+            throw new InvalidOperationException($"Invalid Filmix API host '{host}'.");
+
+        return trimmed;
+    }
 
     // One stable device id per token, like the FX app installation.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> DeviceIds = new();
@@ -219,7 +237,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null)
     private async Task<IReadOnlyList<FilmixSearchItem>?> SearchAppAsync(
         string story, string token, CancellationToken cancellationToken)
     {
-        var url = $"{Host}/api/v2/search?story={Uri.EscapeDataString(story)}&{DeviceArgs(token)}";
+        var url = $"{_apiHost}/api/v2/search?story={Uri.EscapeDataString(story)}&{DeviceArgs(token)}";
         using var root = await GetJsonAsync<JsonDocument>(Get(url), cancellationToken);
         if (root.RootElement.ValueKind != JsonValueKind.Array || root.RootElement.GetArrayLength() == 0)
             return null;
@@ -260,7 +278,7 @@ public sealed class FilmixProvider(HttpClient http, IMemoryCache? cache = null)
             TimeSpan.FromMinutes(20),
             async () =>
             {
-                var url = $"{Host}/api/v2/post/{postId}?{DeviceArgs(token)}";
+                var url = $"{_apiHost}/api/v2/post/{postId}?{DeviceArgs(token)}";
                 var json = await GetStringAsync(Get(url), cancellationToken);
                 // The app emits "playlist":[] for movies; normalize so the doc parses.
                 if (json.Contains("\"playlist\":[],", StringComparison.Ordinal))
