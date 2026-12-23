@@ -430,6 +430,9 @@ export function createPlaybackService({
       ? createLazyPlaybackSettings({
           candidates,
           selectedCandidateIndex: primaryCandidateIndex,
+          activeResponse: primaryResponse,
+          activePlayerId: primaryResponse?.player || null,
+          activeVoiceId: primaryTarget?.voice || primaryResponse?.voice || null,
           defaultProviderId: primaryProvider,
           defaultProviderName: stream?.provider || primaryProvider,
           itemId: resolvedActiveId,

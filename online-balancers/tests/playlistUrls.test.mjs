@@ -820,6 +820,103 @@ test('cross-provider playback resolves only the selected provider without fan-ou
   assert.ok(!first.playlist[1].streamUrl);
 });
 
+test('multi-player balancer like AnimeGo exposes its internal players directly in settings alongside other balancers', async () => {
+  const calls = [];
+  const switches = [];
+  const client = {
+    async resolvePlayback(selection) {
+      calls.push(selection);
+      if (selection.provider === 'animego') {
+        return {
+          streamUrl: 'https://cdn.test/aniboom-v1.m3u8',
+          streamType: 'm3u8',
+          player: 'aniboom',
+          voice: 'AniLIBRIA',
+          quality: '1080p',
+          players: [
+            {
+              id: 'aniboom',
+              name: 'AniBoom',
+              voices: [
+                { id: 'v1', name: 'AniLIBRIA', qualities: [{ id: '1080p', name: '1080p', streamUrl: 'https://cdn.test/aniboom-v1.m3u8', streamType: 'm3u8' }] },
+                { id: 'v2', name: 'SHIZA', qualities: [{ id: '1080p', name: '1080p', streamUrl: 'https://cdn.test/aniboom-v2.m3u8', streamType: 'm3u8' }] },
+              ],
+            },
+            {
+              id: 'kodik',
+              name: 'Kodik',
+              voices: [
+                { id: 'k1', name: 'AniLIBRIA', qualities: [{ id: '720p', name: '720p', streamUrl: 'https://cdn.test/kodik-k1.m3u8', streamType: 'm3u8' }] },
+              ],
+            },
+            {
+              id: 'sibnet',
+              name: 'Sibnet',
+              voices: [
+                { id: 's1', name: 'AniDUB', qualities: [{ id: '720p', name: '720p', streamUrl: 'https://cdn.test/sibnet-s1.mp4', streamType: 'mp4' }] },
+              ],
+            },
+          ],
+        };
+      }
+      return {
+        streamUrl: 'https://cdn.test/aniliberty-s1e1.m3u8',
+        streamType: 'm3u8',
+        player: 'aniliberty',
+        voice: 'AniLiberty',
+        quality: '1080p',
+      };
+    },
+  };
+  const service = createPlaybackService({
+    client,
+    episodeService: { fetchEpisodes: async () => ({ episodes: [] }) },
+    sessionStore: createSessionStore(),
+    pluginId: 'online-balancers',
+    translate: key => key,
+    playVideo: () => {},
+    switchCurrentItemSource: update => switches.push(update),
+  });
+
+  const stream = { id: 'animego:1', title: 'Anime', mediaType: 'tv', providerId: 'animego', sourceId: '1', query: { tmdbId: 1 } };
+  const mergedAudios = [
+    { id: 'ag:1', name: 'AnimeGo', voice: 'AniLIBRIA', provider: 'AnimeGo', providerId: 'animego', sourceId: '1', query: { tmdbId: 1 }, url: '' },
+    { id: 'al:1', name: 'AniLiberty', voice: 'AniLiberty', provider: 'AniLiberty', providerId: 'aniliberty', sourceId: '42', query: { tmdbId: 1 }, url: '' },
+  ];
+  const episode = { id: '1:1', season: 1, episode: 1, title: '1 серия', voice: 'AniLIBRIA', audios: mergedAudios, query: { tmdbId: 1 } };
+
+  const payload = await service.resolvePlayback(stream, episode, { type: 'tv', title: 'Anime', tmdbId: 1 }, [episode], '1:1');
+  assert.equal(calls.length, 1);
+
+  const sourceSetting = currentItem(payload).settings.find(s => s.id === 'online-source');
+  const voiceSetting = currentItem(payload).settings.find(s => s.id === 'online-voice');
+  assert.equal(sourceSetting.role, 'source');
+  assert.equal(voiceSetting.role, 'audio');
+  // Internal players appear directly (no wrapper "AnimeGo" label), alongside external AniLiberty.
+  assert.deepEqual(sourceSetting.options.map(o => o.label), ['AniBoom', 'Kodik', 'Sibnet', 'AniLiberty']);
+  assert.deepEqual(voiceSetting.options.map(o => o.label), ['AniLIBRIA', 'SHIZA']);
+
+  // Switching internal voice is local (0 extra network calls).
+  voiceSetting.onChange('internal:v2', { playlistIndex: 0, episodeId: '1:1', positionSec: 30, quality: '1080p' });
+  assert.equal(calls.length, 1);
+  assert.equal(switches[0].streamUrl, 'https://cdn.test/aniboom-v2.m3u8');
+  assert.equal(switches[0].startAt, 30);
+
+  // Switching internal player to Sibnet is also local (0 extra network calls).
+  sourceSetting.onChange('internal:sibnet', { playlistIndex: 0, episodeId: '1:1', positionSec: 55, quality: '720p' });
+  assert.equal(calls.length, 1);
+  assert.equal(switches[1].streamUrl, 'https://cdn.test/sibnet-s1.mp4');
+  assert.equal(switches[1].startAt, 55);
+
+  // Switching to external balancer AniLiberty resolves on demand (1 extra call).
+  sourceSetting.onChange('aniliberty', { playlistIndex: 0, episodeId: '1:1', positionSec: 70, quality: '1080p' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].provider, 'aniliberty');
+  assert.equal(switches[2].streamUrl, 'https://cdn.test/aniliberty-s1e1.m3u8');
+  assert.equal(switches[2].startAt, 70);
+});
+
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {
   const calls = [];
   const client = {
