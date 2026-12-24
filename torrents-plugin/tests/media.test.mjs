@@ -98,3 +98,41 @@ test('binds multi-season MAL sequel via group.tmdbSeason even when per-video tmd
   assert.equal(mapped.runtime, '24min');
   assert.equal(mapped.stillPath, 's2.jpg');
 });
+
+test('binds seasonless episode files on a single-season TMDB show and multi-season TMDB parts without tmdbSeason', () => {
+  const singlePart = {
+    id: 'tmdb:209867:s1', title: 'Frieren', externalIds: { tmdb: '209867' },
+    videos: [{ id: 'ep1', season: 1, episode: 1, title: 'The Journey Ends', thumbnail: 'ep1.jpg' }],
+  };
+  const singleMedia = { titleId: 'tmdb:209867', mediaId: 'tmdb:209867:s1', parts: [singlePart] };
+  const [seasonless] = bindFiles(
+    [{ id: '1', season: undefined, episode: 1, fileName: 'Frieren - 01.mkv', url: 'u1' }],
+    { type: 'tv', tmdbId: 209867, media: singleMedia },
+    mediaLayout(singleMedia),
+    'Frieren [1080p]',
+    {},
+    [],
+  );
+  assert.equal(seasonless.resolutionState, 'resolved');
+  assert.equal(seasonless.videoId, 'ep1');
+  assert.equal(seasonless.season, 1);
+  assert.equal(seasonless.episode, 1);
+  assert.equal(seasonless.title, 'The Journey Ends');
+
+  const multiParts = [
+    { id: 'tmdb:1399:s1', title: 'Season 1', externalIds: { tmdb: '1399' }, videos: [{ id: 's1e1', season: 1, episode: 1, title: 'Winter Is Coming' }] },
+    { id: 'tmdb:1399:s2', title: 'Season 2', externalIds: { tmdb: '1399' }, videos: [{ id: 's2e3', season: 2, episode: 3, title: 'What Is Dead May Never Die' }] },
+  ];
+  const multiMedia = { titleId: 'tmdb:1399', mediaId: 'tmdb:1399:s1', parts: multiParts };
+  const [s2ep] = bindFiles(
+    [{ id: '2', season: 2, episode: 3, fileName: 'Game.of.Thrones.S02E03.mkv', url: 'u2' }],
+    { type: 'tv', tmdbId: 1399, media: multiMedia },
+    mediaLayout(multiMedia),
+    'Game of Thrones (1-8 сезон)',
+    {},
+    [],
+  );
+  assert.equal(s2ep.resolutionState, 'resolved');
+  assert.equal(s2ep.videoId, 's2e3');
+  assert.equal(s2ep.title, 'What Is Dead May Never Die');
+});

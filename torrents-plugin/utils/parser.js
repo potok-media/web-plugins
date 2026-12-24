@@ -221,13 +221,25 @@ export class TorrentParser {
       if (parts.slice(0, -1).some((seg) => SPECIAL_FOLDER.test(seg.trim()))) info.season = 0;
     }
 
-    // A numeric stem is evidence; a number at the start of a title is not.
-    if (isSerial && info.episode === undefined) {
-      const startDigitsMatch = fileName.match(/^(\d{1,4}(?:\.\d+)?)(?:\.[a-z][a-z0-9]{1,4})?$/i);
+    // A numeric stem or leading episode number ("01.mkv", "01. Title.mkv", "01 - Title.mkv", "[01]")
+    // is episode evidence; years, resolutions and channel layouts are excluded.
+    if (isSerial && info.episode === undefined && info.kind !== "credits") {
+      const isNoiseNumber = (value) =>
+        (value >= 1900 && value <= 2099) || [480, 576, 720, 1080, 2160, 5.1, 7.1].includes(value);
+      const startDigitsMatch = fileName.match(/^(\d{1,4}(?:\.\d+)?)(?:\.[a-z][a-z0-9]{1,4}$|\s*[-–.]\s+)/i);
       if (startDigitsMatch && startDigitsMatch[1]) {
         const value = Number(startDigitsMatch[1]);
-        if (!(value>=1900 && value<=2099) && ![720,1080,2160,5.1,7.1].includes(value)) {
+        if (!isNoiseNumber(value)) {
           info.episode = value;
+        }
+      }
+      if (info.episode === undefined) {
+        const bracketMatch = fileName.match(/\[\s*(\d{1,4}(?:\.\d+)?)(?:v\d+)?\s*\]/i);
+        if (bracketMatch && bracketMatch[1]) {
+          const value = Number(bracketMatch[1]);
+          if (!isNoiseNumber(value)) {
+            info.episode = value;
+          }
         }
       }
     }

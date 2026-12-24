@@ -123,16 +123,16 @@ test('partial parsing keeps every file, manual targets and explicit selection wi
   assert.match(info.title,/Show B\.mkv/);
 });
 
-test('TorrentGo builds the 3/5 queue without probing neighbours and resumes by file only', async () => {
+test('TorrentGo builds the full queue without probing neighbours and resumes by file only', async () => {
   const calls = mockEpisodeTransport({files:Array.from({length:12},(_,i)=>({id:i+10,path:`Video ${String.fromCharCode(65+i)}.mkv`}))});
   const {episodes} = await getEpisodes(stream,context);
   const info = await getPlaybackInfo({stream,episodes,context,activeEpisodeId:'15'});
   assert.equal(calls.length,2);
-  assert.equal(info.playlistIndex,3);
-  assert.deepEqual(info.playlist.map(row=>row.id),['12','13','14','15','16','17','18','19','20']);
-  assert.equal(info.playlist[4].progressId,`${hash}:16`);
-  assert.match(info.playlist[4].streamUrl,/files\/16\/hls/);
-  assert.equal(info.playlist[4].session.file,'16');
+  assert.equal(info.playlistIndex,5);
+  assert.deepEqual(info.playlist.map(row=>row.id),Array.from({length:12},(_,i)=>String(i+10)));
+  assert.equal(info.playlist[6].progressId,`${hash}:16`);
+  assert.match(info.playlist[6].streamUrl,/files\/16\/hls/);
+  assert.equal(info.playlist[6].session.file,'16');
   const {resumePlayback} = await import('../data/playback.js');
   const resumed = await resumePlayback({sourceStream:info.sourceStream,fileIndex:'16',context});
   assert.equal(resumed.progressId,`${hash}:16`);

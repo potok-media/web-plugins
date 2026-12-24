@@ -202,11 +202,16 @@ export async function getPlaybackInfo({ stream, episode, context, episodes = [],
   if (index >= 0 && episodes.some((row,i)=>i !== index && String(row.id) === id)) throw backendError();
   const current = index < 0 ? episode : { ...episodes[index], ...episode };
   const local = name === 'torrentgo';
+  const torrServer = name === 'torrserver';
   const hash = local ? cleanHash(current.torrentHash) || parseHashFromUrl(current.url) || streamHash(stream) : streamHash(stream);
   if (!current || !hash || (current.torrentHash && current.torrentHash !== hash)) throw backendError();
   const sourceStream = { backend: name, hash };
-  const start = Math.max(0, index - 3);
-  const rows = index < 0 ? [current] : episodes.slice(start, index + 6);
+  // Local/TorrServer URLs are constructed without extra network calls, so pass the full playlist
+  // (external players like Just+ Player and DDD Video Player need every episode ready).
+  // Cloud debrid backends keep a bounded window and resolve only the active item on demand.
+  const useFullPlaylist = local || torrServer;
+  const start = useFullPlaylist ? 0 : Math.max(0, index - 3);
+  const rows = index < 0 ? [current] : (useFullPlaylist ? episodes.slice() : episodes.slice(start, index + 6));
   const playlistIndex = Math.max(0, index - start);
   rows[playlistIndex] = current;
   const baseUrl = local ? await resolveTorrUrl() : '';
@@ -233,10 +238,23 @@ export async function getPlaybackInfo({ stream, episode, context, episodes = [],
   }
   const { subtitles, ...resolved } = await resolveFile(name, stream, id);
   Object.assign(playlist[playlistIndex], resolved);
+  if (torrServer && playlist.length > 1) {
+    await Promise.all(playlist.map(async (item, i) => {
+      if (i === playlistIndex) return;
+      try {
+        const sibling = await resolveFile(name, stream, item.id);
+        // Keep Basic Auth headers only on the active item (external players inherit playlist headers).
+        item.streamUrl = sibling.streamUrl;
+        if (sibling.streamType) item.streamType = sibling.streamType;
+      } catch {
+        // Leave unresolved if a single sibling file disappeared.
+      }
+    }));
+  }
   return {
     ...describe(stream, current, context, hash, id, name),
     playlist, playlistIndex, sourceStream, subtitles,
-    playbackPolicy:{refresh:name === 'torrserver' ? 'same-origin' : 'https',coWatch:'disabled'},
+    playbackPolicy:{refresh:torrServer ? 'same-origin' : 'https',coWatch:'disabled'},
   };
 }
 

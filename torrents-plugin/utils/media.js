@@ -1,4 +1,5 @@
 import { resolveEntryHint } from './entryHint.js';
+import { TorrentParser } from './parser.js';
 
 export function positiveId(value) {
   const id = Number(value);
@@ -50,9 +51,21 @@ export function mediaLayout(media) {
 export function bindFiles(files, context, layout, releaseTitle, fileMap, overrides) {
   const pinned = new Map(overrides.map(binding => [String(binding.fileId), binding]));
   const byCoordinate = new Map();
+  const byEpisodeOnly = new Map();
   const byId = new Map();
   const hint = resolveEntryHint(releaseTitle, layout, context.tmdbId);
-  for (const group of layout?.groups || []) {
+  const releaseSeasons = TorrentParser.evidence(() => TorrentParser.extractSeasonEpisode(releaseTitle || '')).seasons;
+  const isMultiSeasonRelease = Array.isArray(releaseSeasons) && releaseSeasons.length > 1;
+  const groups = layout?.groups || [];
+  const episodeOnlyGroups = isMultiSeasonRelease
+    ? []
+    : hint
+      ? groups.filter(group => group.id === hint)
+      : groups.length === 1
+        ? groups
+        : [];
+
+  for (const group of groups) {
     for (const video of group.episodes) {
       const placement = {group,video};
       byId.set(JSON.stringify([group.id,video.id]),placement);
@@ -67,9 +80,11 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
           add(video.tmdbSeason, video.tmdbEpisode);
         } else if (Number.isInteger(group.tmdbSeason) && group.tmdbSeason > 0 && video.season !== 0) {
           add(group.tmdbSeason, video.episode);
+        } else if (Number.isInteger(video.season) && video.season >= 0 && Number.isFinite(video.episode)) {
+          add(video.season, video.episode);
         }
       }
-      if (hint === group.id || layout.groups.length === 1) {
+      if (hint === group.id || groups.length === 1) {
         add(video.season, video.episode);
         if (Number.isInteger(group.tmdbSeason) && group.tmdbSeason > 0 && video.season !== 0) {
           add(group.tmdbSeason, video.episode);
@@ -77,23 +92,45 @@ export function bindFiles(files, context, layout, releaseTitle, fileMap, overrid
       }
     }
   }
-  const only = layout?.groups.length === 1 ? layout.groups[0] : null;
+
+  for (const group of episodeOnlyGroups) {
+    const positiveSeasons = new Set(
+      group.episodes.map(v => v.tmdbSeason ?? v.season).filter(s => Number.isInteger(s) && s > 0),
+    );
+    if (positiveSeasons.size > 1) continue;
+    for (const video of group.episodes) {
+      if (video.season === 0 || video.tmdbSeason === 0) continue;
+      const ep = confirmedCoordinate(video) ? video.tmdbEpisode : video.episode;
+      if (!Number.isFinite(ep)) continue;
+      const epKey = String(ep);
+      const placement = {group, video};
+      if (!byEpisodeOnly.has(epKey)) byEpisodeOnly.set(epKey, placement);
+      else if (byEpisodeOnly.get(epKey) !== placement) byEpisodeOnly.set(epKey, null);
+    }
+  }
+
+  const only = groups.length === 1 ? groups[0] : null;
   const movie = context.type === 'movie' && files.length === 1 && only?.mediaType === 'movie'
     && only.episodes.length === 1 ? {group:only, video:only.episodes[0]} : null;
   return files.map(file => {
     const saved = fileMap[file.id];
     const pin = pinned.get(file.id);
     const key = `${file.season}:${file.episode}`;
+    const seasonlessMatch = file.season == null && Number.isFinite(file.episode)
+      ? byEpisodeOnly.get(String(file.episode))
+      : undefined;
     const placement = pin ? byId.get(JSON.stringify([pin.entryId,pin.episodeId]))
-      : saved?.armTarget || file.rawEvidence?.episodeEnd != null ? null : movie ?? byCoordinate.get(key);
+      : saved?.armTarget || file.rawEvidence?.episodeEnd != null ? null : movie ?? byCoordinate.get(key) ?? seasonlessMatch;
     if (!placement) return {...file,title:file.fileName || file.title,episodeId:null,
-      resolutionState:saved?.armTarget || byCoordinate.get(key) === null ? 'ambiguous' : 'unresolved'};
+      resolutionState:saved?.armTarget || byCoordinate.get(key) === null || seasonlessMatch === null ? 'ambiguous' : 'unresolved'};
     const {group,video} = placement;
     const tmdb = group.tmdbShow && String(group.tmdbShow) === String(context.tmdbId)
       && confirmedCoordinate(video);
+    const resolvedSeason = tmdb ? video.tmdbSeason : (pin ? file.season : (file.season ?? video.season));
+    const resolvedEpisode = tmdb ? video.tmdbEpisode : (pin ? file.episode : (file.episode ?? video.episode));
     return {...file, mediaId:group.id, videoId:video.id, entryId:group.id,
       tmdbId:positiveId(group.tmdbShow), tmdbSeason:video.tmdbSeason, tmdbEpisode:video.tmdbEpisode,
-      season:tmdb ? video.tmdbSeason : file.season, episode:tmdb ? video.tmdbEpisode : file.episode,
+      season:resolvedSeason, episode:resolvedEpisode,
       title:video.title || file.title, overview:video.overview, runtime:video.runtime, stillPath:video.thumbnail,
       airDate:video.released?.slice(0,10), displayOrdinal:String(video.episode ?? ''),
       groupTitle:group.title,groupKind:video.season === 0 ? 'specials' : 'season',

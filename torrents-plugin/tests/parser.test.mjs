@@ -37,3 +37,9 @@ test('fallback distinguishes credits and numeric audio/resolution noise', () => 
 test('fallback accepts Windows path separators', () => {
   assert.equal(TorrentParser.parseEpisode('Show\\Season 2\\01.mkv', 'tv').season, 2);
 });
+
+test('parses leading episode numbers with titles and bracketed episode numbers', () => {
+  assert.equal(TorrentParser.parseEpisode('Season 1/01. Winter Is Coming.mkv', 'tv').episode, 1);
+  assert.equal(TorrentParser.parseEpisode('Season 1/02 - The Kingsroad.mkv', 'tv').episode, 2);
+  assert.equal(TorrentParser.parseEpisode('[AniLibria] Frieren [03] [1080p].mkv', 'tv').episode, 3);
+});

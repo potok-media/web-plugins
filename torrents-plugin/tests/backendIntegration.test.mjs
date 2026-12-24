@@ -193,9 +193,11 @@ test('credentials are restricted to active local playback; a failed refresh is s
   const { episodes } = await getEpisodes(source,context);
   const info = await playback.getPlaybackInfo({stream:source,episode:episodes[0],episodes,context});
   assert.deepEqual(info.sourceStream,source);
+  assert.equal(info.playlist.length,episodes.length);
   assert.equal(info.playlist[0].headers.Authorization,'Basic secret');
   assert.equal(info.playlist[0].streamType,'mkv');
-  assert.doesNotMatch(JSON.stringify(info.playlist.slice(1)),/private|secret/);
+  assert.ok(info.playlist.every(item => /^http:\/\//.test(item.streamUrl)));
+  assert.doesNotMatch(JSON.stringify(info.playlist.slice(1)),/secret|Authorization/);
   failPlayback = true;
   await assert.rejects(playback.refreshStreamUrl({sourceStream:source,fileIndex:info.fileIndex}),
     error=>!(/private|signed|secret/.test(error.message)));
