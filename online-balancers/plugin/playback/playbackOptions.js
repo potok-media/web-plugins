@@ -219,15 +219,15 @@ export function createPlaybackSettings({
 
 export function createLazyPlaybackSettings({
   candidates,
-  selectedCandidateIndex,
-  activeResponse = null,
+  selectedProviderId = null,
+  activeResponses = null,
   activePlayerId = null,
-  activeVoiceId = null,
+  activeVoice = null,
   defaultProviderId = null,
   defaultProviderName = null,
   itemId,
   identity,
-  resolveCandidate,
+  resolveProvider,
   switchCurrentItemSource,
   translate,
 }) {
@@ -235,27 +235,24 @@ export function createLazyPlaybackSettings({
     return [];
   }
 
-  const candidateKey = (candidate, index) => candidate?.id || `candidate-${index}`;
   const providerOf = (candidate) => text(candidate?.providerId) || text(defaultProviderId) || '';
   const providerLabelOf = (candidate) => text(candidate?.provider) || text(defaultProviderName) || providerOf(candidate);
-  const current = selectedCandidateIndex >= 0 ? candidates[selectedCandidateIndex] : null;
-  const currentProviderId = current ? providerOf(current) : '';
-  const currentVoice = text(current?.voice) || text(current?.name) || '';
+  const currentProviderId = text(selectedProviderId) || '';
 
-  const activePlayers = activeResponse ? mergePlaybackPlayers([activeResponse]) : [];
+  const activePlayers = Array.isArray(activeResponses) && activeResponses.length > 0
+    ? mergePlaybackPlayers(activeResponses)
+    : [];
   const activeSelection = activePlayers.length > 0
     ? selectPlaybackOption(activePlayers, {
-        playerId: activePlayerId || activeResponse?.player,
-        playerName: activePlayerId || activeResponse?.player,
-        voiceId: activeVoiceId || current?.voice || activeResponse?.voice,
-        voiceName: activeVoiceId || current?.voice || activeResponse?.voice,
-        qualityId: activeResponse?.quality,
-        qualityName: activeResponse?.quality,
+        playerId: activePlayerId || activeResponses[0]?.player,
+        playerName: activePlayerId || activeResponses[0]?.player,
+        voiceId: activeVoice || activeResponses[0]?.voice,
+        voiceName: activeVoice || activeResponses[0]?.voice,
+        qualityId: activeResponses[0]?.quality,
+        qualityName: activeResponses[0]?.quality,
       })
     : null;
   const hasInternalPlayers = activePlayers.length > 0 && Boolean(activeSelection);
-  const useInternalVoices = hasInternalPlayers
-    && (activePlayers.length > 1 || activeSelection.player.voices.length > 1);
 
   const sourceOptions = [];
   const seenProviders = new Set();
@@ -280,12 +277,11 @@ export function createLazyPlaybackSettings({
     });
   }
 
-  const voiceEntries = candidates
-    .map((candidate, index) => ({ candidate, index, id: candidateKey(candidate, index) }))
-    .filter(({ candidate }) => !currentProviderId || providerOf(candidate) === currentProviderId);
+  if (sourceOptions.length === 0) return [];
 
   const applyInternalSelection = (nextSelection, context) => {
     if (!nextSelection) return;
+    const quality = nextSelection.quality.name || nextSelection.quality.id;
     switchCurrentItemSource({
       ...identity,
       playlistIndex: context?.playlistIndex ?? 0,
@@ -294,175 +290,101 @@ export function createLazyPlaybackSettings({
       streamUrl: nextSelection.quality.streamUrl,
       streamType: nextSelection.quality.streamType,
       voice: nextSelection.voice.name || nextSelection.voice.id,
-      quality: nextSelection.quality.name || nextSelection.quality.id,
+      quality,
       variants: playbackVariants(nextSelection.voice),
-      audios: [],
+      audios: playbackAudios(nextSelection.player, quality),
       settings: createLazyPlaybackSettings({
         candidates,
-        selectedCandidateIndex,
-        activeResponse,
+        selectedProviderId: currentProviderId,
+        activeResponses,
         activePlayerId: nextSelection.player.id,
-        activeVoiceId: nextSelection.voice.id,
+        activeVoice: nextSelection.voice.name || nextSelection.voice.id,
         defaultProviderId,
         defaultProviderName,
         itemId,
         identity,
-        resolveCandidate,
+        resolveProvider,
         switchCurrentItemSource,
         translate,
       }),
     });
   };
 
-  const performSwitch = async (nextIndex, context) => {
-    if (nextIndex < 0 || nextIndex >= candidates.length) return;
-    const candidate = candidates[nextIndex];
+  const performProviderSwitch = async (nextProviderId, context) => {
+    if (typeof resolveProvider !== 'function') return;
     try {
-      const response = await resolveCandidate(nextIndex, candidate);
-      if (!response?.streamUrl) return;
-      const players = mergePlaybackPlayers([response]);
-      const selection = selectionForResponses(
-        players,
-        [response],
-        candidate?.voice || response.voice,
-      );
-      const variants = selection
-        ? playbackVariants(selection.voice)
-        : (Array.isArray(response.variants) && response.variants.length > 0 ? response.variants : undefined);
-      const quality = selection
-        ? (selection.quality.name || selection.quality.id)
-        : response.quality;
-      const voice = selection
-        ? (selection.voice.name || selection.voice.id)
-        : (text(candidate?.voice) || text(response.voice) || text(candidate?.name) || undefined);
+      const preferredVoice = activeSelection?.voice?.name || activeVoice || null;
+      const responses = await resolveProvider(nextProviderId, preferredVoice);
+      const valid = (responses || []).filter(response => response?.streamUrl);
+      if (valid.length === 0) return;
+
+      const players = mergePlaybackPlayers(valid);
+      const selection = selectionForResponses(players, valid, preferredVoice);
+      if (!selection) return;
+
+      const quality = selection.quality.name || selection.quality.id;
       switchCurrentItemSource({
         ...identity,
         playlistIndex: context?.playlistIndex ?? 0,
         episodeId: context?.episodeId ?? itemId ?? null,
         startAt: Number.isFinite(context?.positionSec) ? context.positionSec : 0,
-        streamUrl: selection?.quality?.streamUrl || response.streamUrl,
-        streamType: selection?.quality?.streamType || response.streamType || 'm3u8',
-        voice,
+        streamUrl: selection.quality.streamUrl,
+        streamType: selection.quality.streamType,
+        voice: selection.voice.name || selection.voice.id,
         quality,
-        variants,
-        audios: [],
+        variants: playbackVariants(selection.voice),
+        audios: playbackAudios(selection.player, quality),
         settings: createLazyPlaybackSettings({
           candidates,
-          selectedCandidateIndex: nextIndex,
-          activeResponse: response,
-          activePlayerId: selection?.player?.id || null,
-          activeVoiceId: selection?.voice?.id || null,
+          selectedProviderId: nextProviderId,
+          activeResponses: valid,
+          activePlayerId: selection.player.id,
+          activeVoice: selection.voice.name || selection.voice.id,
           defaultProviderId,
           defaultProviderName,
           itemId,
           identity,
-          resolveCandidate,
+          resolveProvider,
           switchCurrentItemSource,
           translate,
         }),
       });
     } catch {
-      // Errors are surfaced by resolveCandidate / HUD; keep current playback alive.
+      // Errors are surfaced by resolveProvider / HUD; keep current playback alive.
     }
   };
 
-  const settings = [];
-  if (sourceOptions.length > 0) {
-    const selectedSourceId = hasInternalPlayers
-      ? `internal:${activeSelection.player.id}`
-      : (currentProviderId || translate('playback.chooseBalancer'));
-    const sourceDisabled = sourceOptions.length <= 1 && Boolean(currentProviderId);
-    settings.push({
-      id: 'online-source',
-      type: 'select',
-      role: 'source',
-      label: translate('filters.source'),
-      selectedId: selectedSourceId,
-      options: sourceOptions.map(option => ({
-        id: option.id,
-        label: option.label,
-        ...(sourceDisabled ? { disabled: true } : {}),
-      })),
-      onChange(optionId, context) {
-        if (sourceDisabled) return;
-        if (optionId.startsWith('internal:') && hasInternalPlayers) {
-          const targetPlayerId = optionId.slice('internal:'.length);
-          const next = selectPlaybackOption(activePlayers, {
-            playerId: targetPlayerId,
-            playerName: targetPlayerId,
-            voiceId: activeSelection.voice.id,
-            voiceName: activeSelection.voice.name,
-            qualityId: context?.quality || activeSelection.quality.name,
-            qualityName: context?.quality || activeSelection.quality.name,
-          });
-          applyInternalSelection(next, context);
-          return;
-        }
-        const matching = candidates
-          .map((candidate, index) => ({ candidate, index }))
-          .filter(({ candidate }) => providerOf(candidate) === optionId);
-        if (!matching.length) return;
-        const activeVoiceName = activeSelection?.voice?.name || currentVoice;
-        const sameVoice = activeVoiceName
-          ? matching.find(({ candidate }) => same(candidate?.voice, activeVoiceName) || same(candidate?.name, activeVoiceName))
-          : null;
-        const chosen = sameVoice || matching[0];
-        void performSwitch(chosen.index, context);
-      },
-    });
-  }
+  const selectedSourceId = hasInternalPlayers
+    ? `internal:${activeSelection.player.id}`
+    : (currentProviderId || translate('playback.chooseBalancer'));
+  const sourceDisabled = sourceOptions.length <= 1 && Boolean(currentProviderId);
 
-  if (useInternalVoices) {
-    const internalVoices = activeSelection.player.voices;
-    const voiceDisabled = internalVoices.length <= 1;
-    settings.push({
-      id: 'online-voice',
-      type: 'select',
-      role: 'audio',
-      label: translate('filters.voice'),
-      selectedId: `internal:${activeSelection.voice.id}`,
-      options: internalVoices.map(voice => ({
-        id: `internal:${voice.id}`,
-        label: voice.name || voice.id,
-        ...(voiceDisabled ? { disabled: true } : {}),
-      })),
-      onChange(optionId, context) {
-        if (voiceDisabled || !optionId.startsWith('internal:')) return;
-        const targetVoiceId = optionId.slice('internal:'.length);
+  return [{
+    id: 'online-source',
+    type: 'select',
+    label: translate('filters.source'),
+    selectedId: selectedSourceId,
+    options: sourceOptions.map(option => ({
+      id: option.id,
+      label: option.label,
+      ...(sourceDisabled ? { disabled: true } : {}),
+    })),
+    onChange(optionId, context) {
+      if (sourceDisabled) return;
+      if (optionId.startsWith('internal:') && hasInternalPlayers) {
+        const targetPlayerId = optionId.slice('internal:'.length);
         const next = selectPlaybackOption(activePlayers, {
-          playerId: activeSelection.player.id,
-          playerName: activeSelection.player.name,
-          voiceId: targetVoiceId,
-          voiceName: targetVoiceId,
+          playerId: targetPlayerId,
+          playerName: targetPlayerId,
+          voiceId: activeSelection.voice.id,
+          voiceName: activeSelection.voice.name,
           qualityId: context?.quality || activeSelection.quality.name,
           qualityName: context?.quality || activeSelection.quality.name,
         });
         applyInternalSelection(next, context);
-      },
-    });
-  } else if (voiceEntries.length > 0) {
-    const voiceDisabled = voiceEntries.length <= 1 && Boolean(current);
-    settings.push({
-      id: 'online-voice',
-      type: 'select',
-      role: 'audio',
-      label: translate('filters.voice'),
-      selectedId: current ? candidateKey(current, selectedCandidateIndex) : translate('playback.chooseVoice'),
-      options: voiceEntries.map(({ candidate, index, id }) => ({
-        id,
-        label: currentProviderId
-          ? (text(candidate?.voice) || text(candidate?.name) || translate('playback.voiceNumber', { number: index + 1 }))
-          : (text(candidate?.name) || text(candidate?.voice) || translate('playback.voiceNumber', { number: index + 1 })),
-        ...(voiceDisabled ? { disabled: true } : {}),
-      })),
-      onChange(optionId, context) {
-        if (voiceDisabled) return;
-        const matched = voiceEntries.find(entry => entry.id === optionId);
-        if (!matched) return;
-        void performSwitch(matched.index, context);
-      },
-    });
-  }
-
-  return settings;
+        return;
+      }
+      void performProviderSwitch(optionId, context);
+    },
+  }];
 }

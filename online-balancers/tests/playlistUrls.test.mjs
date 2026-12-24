@@ -169,7 +169,7 @@ for (const mode of ['separate sources', 'shared player', 'separate players', 'pl
       ? { ...episodes[1], selectedAudioId: '2-B' }
       : { ...episodes[1], voice: 'B' };
     const payload = await service.resolvePlayback(kodikStream, selected, {}, episodes, selected.id);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, mode === 'separate sources' || mode === 'separate players' ? 2 : 1);
     assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/2-B');
     assert.ok(!payload.playlist[0].streamUrl);
     assert.ok(!payload.playlist[2].streamUrl);
@@ -336,7 +336,7 @@ test('a host-forwarded episode without audio ids keeps its voice via name matchi
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.label), ['Dub A', 'Dub B']);
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.name), ['Dub A', 'Dub B']);
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.voice), [null, null]);
-  assert.deepEqual(currentItem(payload).audios.map(audio => audio.url), ['', 'https://cdn.test/s1e1.m3u8']);
+  assert.ok(currentItem(payload).audios.every(audio => audio.url === 'https://cdn.test/s1e1.m3u8'));
 });
 
 
@@ -427,7 +427,7 @@ test('legacy voice hints affect local ordering but are never sent to playback AP
   // its own provider (calls[0]), not selected via a `?audio=N` suffix.
   assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/s1e1.m3u8');
   assert.deepEqual(currentItem(payload).audios.map(audio => audio.name), ['Кодик', 'Анилибрия', 'SHIZA']);
-  assert.deepEqual(currentItem(payload).audios.map(audio => audio.url), ['', 'https://cdn.test/s1e1.m3u8', '']);
+  assert.ok(currentItem(payload).audios.every(audio => audio.url === 'https://cdn.test/s1e1.m3u8'));
 });
 
 test('a requested voice that matches no candidate rejects without any upstream resolution', async () => {
@@ -889,32 +889,27 @@ test('multi-player balancer like AnimeGo exposes its internal players directly i
   assert.equal(calls.length, 1);
 
   const sourceSetting = currentItem(payload).settings.find(s => s.id === 'online-source');
-  const voiceSetting = currentItem(payload).settings.find(s => s.id === 'online-voice');
-  assert.equal(sourceSetting.role, 'source');
-  assert.equal(voiceSetting.role, 'audio');
+  assert.equal(currentItem(payload).settings.some(s => s.id === 'online-voice'), false);
   // Internal players appear directly (no wrapper "AnimeGo" label), alongside external AniLiberty.
   assert.deepEqual(sourceSetting.options.map(o => o.label), ['AniBoom', 'Kodik', 'Sibnet', 'AniLiberty']);
-  assert.deepEqual(voiceSetting.options.map(o => o.label), ['AniLIBRIA', 'SHIZA']);
+  // Voices of the active internal player live in native `audios` (no duplicate plugin setting).
+  assert.deepEqual(currentItem(payload).audios.map(a => a.name), ['AniLIBRIA', 'SHIZA']);
 
-  // Switching internal voice is local (0 extra network calls).
-  voiceSetting.onChange('internal:v2', { playlistIndex: 0, episodeId: '1:1', positionSec: 30, quality: '1080p' });
-  assert.equal(calls.length, 1);
-  assert.equal(switches[0].streamUrl, 'https://cdn.test/aniboom-v2.m3u8');
-  assert.equal(switches[0].startAt, 30);
-
-  // Switching internal player to Sibnet is also local (0 extra network calls).
+  // Switching internal player to Sibnet is local (0 extra network calls) and updates native audios.
   sourceSetting.onChange('internal:sibnet', { playlistIndex: 0, episodeId: '1:1', positionSec: 55, quality: '720p' });
   assert.equal(calls.length, 1);
-  assert.equal(switches[1].streamUrl, 'https://cdn.test/sibnet-s1.mp4');
-  assert.equal(switches[1].startAt, 55);
+  assert.equal(switches[0].streamUrl, 'https://cdn.test/sibnet-s1.mp4');
+  assert.equal(switches[0].startAt, 55);
+  assert.deepEqual(switches[0].audios.map(a => a.name), ['AniDUB']);
 
   // Switching to external balancer AniLiberty resolves on demand (1 extra call).
   sourceSetting.onChange('aniliberty', { playlistIndex: 0, episodeId: '1:1', positionSec: 70, quality: '1080p' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 2);
   assert.equal(calls[1].provider, 'aniliberty');
-  assert.equal(switches[2].streamUrl, 'https://cdn.test/aniliberty-s1e1.m3u8');
-  assert.equal(switches[2].startAt, 70);
+  assert.equal(switches[1].streamUrl, 'https://cdn.test/aniliberty-s1e1.m3u8');
+  assert.equal(switches[1].startAt, 70);
+  assert.deepEqual(switches[1].audios.map(a => a.name), ['AniLiberty']);
 });
 
 test('a short voice label matches a full "Voice · Quality · Provider" candidate and vice versa', async () => {

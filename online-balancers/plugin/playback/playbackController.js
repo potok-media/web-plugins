@@ -118,6 +118,100 @@ export function createPlaybackService({
     return response;
   }
 
+  async function resolveProviderCandidates(providerKey, providerCandidates, stream, selected, context) {
+    const entries = [];
+    const uniqueByKey = new Map();
+    for (const candidate of providerCandidates) {
+      if (isLocatorMissing(candidate)) continue;
+      const target = { ...selected, ...candidate };
+      const provider = (typeof target?.providerId === 'string' && target.providerId
+        ? target.providerId
+        : null) || providerKey || providerId(stream);
+      const source = (typeof target?.sourceId === 'string' && target.sourceId
+        ? target.sourceId
+        : null) || sourceId(stream);
+      const season = target?.season ?? context?.season ?? null;
+      const episode = target?.episode ?? context?.episode ?? null;
+      const locator = target?.locator || null;
+      const key = resolutionKey({ provider, sourceId: source, season, episode, locator });
+      const descriptor = {
+        provider,
+        source,
+        query: sourceQuery(target, context),
+        season,
+        episode,
+        locator,
+      };
+      entries.push({ candidate, key, descriptor });
+      if (!uniqueByKey.has(key)) {
+        uniqueByKey.set(key, { key, descriptor });
+      }
+    }
+
+    const results = new Map();
+    const uncached = [];
+    for (const entry of uniqueByKey.values()) {
+      const { provider, source, season, episode, locator } = entry.descriptor;
+      const cached = sessionStore.getResolution(provider, source, season, episode, locator);
+      if (cached) {
+        results.set(entry.key, cached);
+      } else {
+        uncached.push(entry);
+      }
+    }
+
+    if (uncached.length === 1) {
+      try {
+        const response = await resolveSingleDescriptor(uncached[0].descriptor);
+        if (response?.streamUrl) results.set(uncached[0].key, response);
+      } catch {
+        // Ignore individual voice failures when resolving sibling voices.
+      }
+    } else if (uncached.length > 1 && typeof client.resolvePlaybacks === 'function') {
+      const account = providerKey && accountVault ? await accountVault.getAccount(providerKey) : null;
+      const accounts = account ? { [providerKey]: providerAccountEnvelope(providerKey, account) } : null;
+      const batchItems = uncached.map((entry, idx) => ({
+        id: `voice-${idx}`,
+        provider: entry.descriptor.provider,
+        sourceId: entry.descriptor.source,
+        query: entry.descriptor.query,
+        season: entry.descriptor.season,
+        episode: entry.descriptor.episode,
+        locator: entry.descriptor.locator,
+      }));
+      const batch = await client.resolvePlaybacks(batchItems, accounts);
+      const byId = new Map((batch?.items || []).map(item => [item.id, item]));
+      for (let idx = 0; idx < uncached.length; idx += 1) {
+        const entry = uncached[idx];
+        const response = byId.get(`voice-${idx}`)?.playback;
+        if (response?.streamUrl) {
+          sessionStore.setResolution(
+            entry.descriptor.provider,
+            entry.descriptor.source,
+            entry.descriptor.season,
+            entry.descriptor.episode,
+            response,
+            entry.descriptor.locator,
+          );
+          results.set(entry.key, response);
+        }
+      }
+    } else if (uncached.length > 1) {
+      await Promise.all(uncached.map(async (entry) => {
+        try {
+          const response = await resolveSingleDescriptor(entry.descriptor);
+          if (response?.streamUrl) results.set(entry.key, response);
+        } catch {
+          // Ignore individual voice failures.
+        }
+      }));
+    }
+
+    return entries
+      .map(entry => ({ candidate: entry.candidate, response: results.get(entry.key) || null }))
+      .filter(entry => Boolean(entry.response?.streamUrl));
+  }
+
   async function resolvePlayback(stream, episode, context, episodes, activeEpisodeId) {
     let selected = episode || stream;
     // Host-side refs may carry the OWNING PLUGIN id in providerId (web uses that field to
@@ -400,13 +494,42 @@ export function createPlaybackService({
         ? primary.target.sourceId
         : null) || sourceId(stream);
 
-    // Only the selected candidate is resolved upstream — no fan-out across other voices or
-    // neighboring episodes. The user switches balancer/voice via the inline bar above the player.
+    // Resolve the remaining voices of the SELECTED balancer ONLY (for the current episode),
+    // so the player's native audio menu holds all ready voices of the chosen balancer
+    // without touching any other balancers or neighboring episodes.
     const candidateUrls = new Map([[primaryCandidateIndex, {
       url: primaryResponse.streamUrl,
       headers: primaryResponse.headers,
     }]]);
     const candidatePlaybacks = new Map([[primaryCandidateIndex, primaryResponse]]);
+
+    const sameProviderSiblings = candidates
+      .map((candidate, index) => ({ candidate, index }))
+      .filter(({ candidate, index }) =>
+        index !== primaryCandidateIndex
+        && !isLocatorMissing(candidate)
+        && ((candidate?.providerId || primaryProvider) === primaryProvider));
+
+    if (sameProviderSiblings.length > 0) {
+      const siblingResolved = await resolveProviderCandidates(
+        primaryProvider,
+        sameProviderSiblings.map(item => item.candidate),
+        stream,
+        selected,
+        context,
+      );
+      for (const { candidate, response } of siblingResolved) {
+        const match = sameProviderSiblings.find(item => item.candidate === candidate);
+        if (match && response?.streamUrl) {
+          candidateUrls.set(match.index, { url: response.streamUrl, headers: response.headers });
+          candidatePlaybacks.set(match.index, response);
+        }
+      }
+    }
+
+    const activeProviderResponses = [primaryResponse, ...[...candidatePlaybacks.entries()]
+      .filter(([idx]) => idx !== primaryCandidateIndex)
+      .map(([, response]) => response)];
 
     const resolvedUrlMap = new Map();
     if (anchorEpisodeId != null) {
@@ -414,25 +537,21 @@ export function createPlaybackService({
         streamUrl: primaryResponse.streamUrl,
         headers: primaryResponse.headers,
         audios: candidates.map((candidate, index) => candidateUrls.get(index) ?? null),
-        playbacks: [primaryResponse],
+        playbacks: activeProviderResponses,
       });
     }
 
     rememberCandidate(primaryTarget, primaryProvider);
     const resolvedActiveId = activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null;
     const activeItemMeta = (episodes || []).find(ep => String(ep?.id) === String(resolvedActiveId)) || selected || {};
-    const responseVoiceCount = (primaryResponse?.players || [])
-      .reduce((sum, player) => sum + (player?.voices?.length || 0), 0);
     const distinctProviders = new Set(candidates.map(c => c?.providerId || primaryProvider).filter(Boolean));
-    const needsLazySettings = candidates.length > 1
-      && (distinctProviders.size > 1 || responseVoiceCount < candidates.length);
-    const lazySettings = needsLazySettings && typeof switchCurrentItemSource === 'function'
+    const lazySettings = distinctProviders.size > 1 && typeof switchCurrentItemSource === 'function'
       ? createLazyPlaybackSettings({
           candidates,
-          selectedCandidateIndex: primaryCandidateIndex,
-          activeResponse: primaryResponse,
+          selectedProviderId: primaryProvider,
+          activeResponses: activeProviderResponses,
           activePlayerId: primaryResponse?.player || null,
-          activeVoiceId: primaryTarget?.voice || primaryResponse?.voice || null,
+          activeVoice: primaryTarget?.voice || primaryResponse?.voice || null,
           defaultProviderId: primaryProvider,
           defaultProviderName: stream?.provider || primaryProvider,
           itemId: resolvedActiveId,
@@ -443,24 +562,11 @@ export function createPlaybackService({
             tmdbSeason: activeItemMeta.tmdbSeason,
             tmdbEpisode: activeItemMeta.tmdbEpisode,
           },
-          resolveCandidate: async (_nextIndex, candidate) => {
-            const nextTarget = { ...selected, ...candidate };
-            const nextProvider = (typeof nextTarget?.providerId === 'string' && nextTarget.providerId
-              ? nextTarget.providerId
-              : null) || providerId(stream);
-            const nextSource = (typeof nextTarget?.sourceId === 'string' && nextTarget.sourceId
-              ? nextTarget.sourceId
-              : null) || sourceId(stream);
-            const response = await resolveSingleDescriptor({
-              provider: nextProvider,
-              source: nextSource,
-              query: sourceQuery(nextTarget, context),
-              season: nextTarget?.season ?? context?.season ?? null,
-              episode: nextTarget?.episode ?? context?.episode ?? null,
-              locator: nextTarget?.locator || null,
-            });
-            rememberCandidate(candidate, nextProvider);
-            return response;
+          resolveProvider: async (nextProviderId) => {
+            const matching = candidates.filter(c => (c?.providerId || primaryProvider) === nextProviderId);
+            const entries = await resolveProviderCandidates(nextProviderId, matching, stream, selected, context);
+            if (entries.length > 0) rememberCandidate(entries[0].candidate, nextProviderId);
+            return entries.map(entry => entry.response);
           },
           switchCurrentItemSource,
           translate,
@@ -501,7 +607,10 @@ export function createPlaybackService({
     const activeItemMeta = (episodes || []).find(ep => String(ep?.id) === String(resolvedActiveId)) || selected;
     const lazySettings = createLazyPlaybackSettings({
       candidates,
-      selectedCandidateIndex: -1,
+      selectedProviderId: null,
+      activeResponses: null,
+      defaultProviderId: providerId(stream),
+      defaultProviderName: stream?.provider || providerId(stream),
       itemId: resolvedActiveId,
       identity: {
         mediaId: activeItemMeta.mediaId,
@@ -510,24 +619,11 @@ export function createPlaybackService({
         tmdbSeason: activeItemMeta.tmdbSeason,
         tmdbEpisode: activeItemMeta.tmdbEpisode,
       },
-      resolveCandidate: async (_nextIndex, candidate) => {
-        const nextTarget = { ...selected, ...candidate };
-        const nextProvider = (typeof nextTarget?.providerId === 'string' && nextTarget.providerId
-          ? nextTarget.providerId
-          : null) || providerId(stream);
-        const nextSource = (typeof nextTarget?.sourceId === 'string' && nextTarget.sourceId
-          ? nextTarget.sourceId
-          : null) || sourceId(stream);
-        const response = await resolveSingleDescriptor({
-          provider: nextProvider,
-          source: nextSource,
-          query: sourceQuery(nextTarget, context),
-          season: nextTarget?.season ?? context?.season ?? null,
-          episode: nextTarget?.episode ?? context?.episode ?? null,
-          locator: nextTarget?.locator || null,
-        });
-        rememberCandidate(candidate, nextProvider);
-        return response;
+      resolveProvider: async (nextProviderId) => {
+        const matching = candidates.filter(c => (c?.providerId || providerId(stream)) === nextProviderId);
+        const entries = await resolveProviderCandidates(nextProviderId, matching, stream, selected, context);
+        if (entries.length > 0) rememberCandidate(entries[0].candidate, nextProviderId);
+        return entries.map(entry => entry.response);
       },
       switchCurrentItemSource,
       translate,
@@ -560,7 +656,8 @@ export function createPlaybackService({
       lazySettings,
       preloadPrompt: {
         message: translate('playback.pickPrompt'),
-        actionLabel: translate('playback.chooseVoice'),
+        actionLabel: translate('playback.chooseBalancer'),
+        settingId: 'online-source',
       },
     });
 
