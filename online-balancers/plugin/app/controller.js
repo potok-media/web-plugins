@@ -294,20 +294,6 @@ export function createAppController({
     }
   }
 
-  function openPendingEpisode(group, episode) {
-    const stream = group.variants[0];
-    const playbackEpisode = group.mediaType === 'movie'
-      ? { ...episode, season: null, episode: null }
-      : episode;
-    playbackService.openPending?.(
-      stream,
-      playbackEpisode,
-      state.context,
-      group.mediaType === 'movie' ? undefined : state.selectedEpisodes,
-      group.mediaType === 'movie' ? undefined : String(episode?.id || ''),
-    );
-  }
-
   async function openSource(group) {
     const routeKey = state.routeKey;
     state.selectedId = group.id;
@@ -334,13 +320,10 @@ export function createAppController({
       const first = result.episodes[0];
       state.activeEpisodeId = String(first.id || '');
       const firstAudios = Array.isArray(first?.audios) ? first.audios : [];
-      const shouldAutoplay = result.episodes.length === 1 && firstAudios.length <= 1;
       presentSelectedEpisodes();
       emit();
-      if (shouldAutoplay) {
+      if (result.episodes.length === 1) {
         await playEpisode(state.selectedStream, first, firstAudios[0]?.id ?? null);
-      } else if (result.episodes.length === 1 && typeof playbackService.openPending === 'function') {
-        openPendingEpisode(state.selectedStream, first);
       }
     } catch (error) {
       if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
@@ -404,23 +387,10 @@ export function createAppController({
       if (!state.selectedStream) return;
       state.activeEpisodeId = String(episode?.id || '');
       const audios = Array.isArray(episode?.audios) ? episode.audios : [];
-      if (audioId || audios.length <= 1) {
-        emit();
-        void playEpisode(state.selectedStream, episode, audioId ?? audios[0]?.id ?? null);
-        return;
-      }
-      const remembered = playbackService.findRememberedCandidate?.(episode);
-      if (remembered) {
-        emit();
-        void playEpisode(state.selectedStream, episode, remembered.id);
-        return;
-      }
+      const remembered = !audioId ? playbackService.findRememberedCandidate?.(episode) : null;
+      const targetAudioId = audioId ?? remembered?.id ?? audios[0]?.id ?? null;
       emit();
-      if (typeof playbackService.openPending === 'function') {
-        openPendingEpisode(state.selectedStream, episode);
-      } else {
-        void playEpisode(state.selectedStream, episode, null);
-      }
+      void playEpisode(state.selectedStream, episode, targetAudioId);
     },
     setProvider(value) {
       const providerId = value || 'all';

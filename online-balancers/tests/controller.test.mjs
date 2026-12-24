@@ -235,7 +235,7 @@ test('a single playable item with one audio autoplays without presenting a fake 
   assert.equal(playCalls()[0][1].episode, null);
 });
 
-test('a source with multiple voices opens pending inline player instead of resolving eagerly', async () => {
+test('a source with multiple voices starts playback with the first balancer immediately', async () => {
   const group = {
     id: 'movie',
     title: 'Heart of the Beast',
@@ -267,9 +267,9 @@ test('a source with multiple voices opens pending inline player instead of resol
   await controller.actions.openSource(group);
 
   assert.equal(state.episodeSelectorOpen, true);
-  assert.equal(playCalls.length, 0);
-  assert.equal(pendingCalls.length, 1);
-  assert.equal(pendingCalls[0][1].audios.length, 3);
+  assert.equal(pendingCalls.length, 0);
+  assert.equal(playCalls.length, 1);
+  assert.equal(playCalls[0][1].selectedAudioId, 'aladin:1');
 });
 
 test('opening a streamed card uses the already identified group without another lookup', async () => {
