@@ -236,7 +236,7 @@ public sealed partial class HdvbProvider(HttpClient http, IMemoryCache? cache = 
             {
                 var init = await FetchIframeInitAsync(locator.IframeUrl, cancellationToken);
                 var json = await PostPlaylistAsync(init.Href, init.File, init.Origin, init.CsrfToken, cancellationToken);
-                var folders = JsonSerializer.Deserialize<List<HdvbFolder>>(json, SerializerOptions) ?? [];
+                var folders = ParsePlaylistFolders(json);
                 return new HdvbPlaylistCache(folders, init.Href, init.Origin, init.CsrfToken);
             });
 
@@ -361,7 +361,56 @@ public sealed partial class HdvbProvider(HttpClient http, IMemoryCache? cache = 
         [property: JsonPropertyName("season_number")] int? SeasonNumber,
         [property: JsonPropertyName("episodes")] List<int>? Episodes);
 
-    private sealed record HdvbFolder(
+    internal static List<HdvbFolder> ParsePlaylistFolders(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return ParseFolderArray(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static List<HdvbFolder> ParseFolderArray(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var list = new List<HdvbFolder>();
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                continue;
+            list.Add(new HdvbFolder(
+                ReadScalarString(item, "id"),
+                ReadScalarString(item, "episode"),
+                ReadScalarString(item, "title"),
+                ReadScalarString(item, "file"),
+                item.TryGetProperty("folder", out var nested) && nested.ValueKind == JsonValueKind.Array
+                    ? ParseFolderArray(nested)
+                    : null));
+        }
+        return list;
+    }
+
+    private static string? ReadScalarString(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var prop))
+            return null;
+        return prop.ValueKind switch
+        {
+            JsonValueKind.String => prop.GetString(),
+            JsonValueKind.Number => prop.GetRawText(),
+            _ => null,
+        };
+    }
+
+    internal sealed record HdvbFolder(
         [property: JsonPropertyName("id")] string? Id,
         [property: JsonPropertyName("episode")] string? Episode,
         [property: JsonPropertyName("title")] string? Title,
