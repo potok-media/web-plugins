@@ -50,6 +50,7 @@ export function createPlaybackPayload({
   switchCurrentItemSource,
   lazySettings,
   preloadPrompt,
+  externalStreamMap,
 }) {
   const title = context?.title || stream?.sourceTitle || stream?.title
     || translate('playback.fallbackMediaTitle');
@@ -155,15 +156,23 @@ export function createPlaybackPayload({
     };
     const playbackResponses = resolved?.playbacks
       || (isActive ? [...(candidatePlaybacks?.values() || [])] : []);
+    const external = externalStreamMap?.get(String(ep.id ?? ''));
     const built = withPlaybackOptions(item, playbackResponses);
+    const withExternal = external
+      ? {
+          ...built,
+          ...(external.streamUrl ? { externalStreamUrl: external.streamUrl } : {}),
+          ...(external.voices?.length ? { externalVoices: external.voices } : {}),
+        }
+      : built;
     if (isActive && (preloadPrompt || (Array.isArray(lazySettings) && lazySettings.length > 0))) {
       return {
-        ...built,
+        ...withExternal,
         ...(Array.isArray(lazySettings) && lazySettings.length > 0 ? { settings: lazySettings } : {}),
         ...(preloadPrompt ? { preloadPrompt } : {}),
       };
     }
-    return built;
+    return withExternal;
   });
   const playlistIndex = playlist.length > 0
     ? playlist.findIndex((item) => String(item.id) === String(activeEpisodeId))
@@ -186,13 +195,21 @@ export function createPlaybackPayload({
       quality: primary.response.quality,
       variants: primary.response.variants || undefined,
     }, [...(candidatePlaybacks?.values() || [primary.response])]);
-    playlist.push(preloadPrompt || (Array.isArray(lazySettings) && lazySettings.length > 0)
+    const singleExternal = externalStreamMap?.get(String(selected?.id ?? ''));
+    const singleWithExternal = singleExternal
       ? {
           ...singleItem,
+          ...(singleExternal.streamUrl ? { externalStreamUrl: singleExternal.streamUrl } : {}),
+          ...(singleExternal.voices?.length ? { externalVoices: singleExternal.voices } : {}),
+        }
+      : singleItem;
+    playlist.push(preloadPrompt || (Array.isArray(lazySettings) && lazySettings.length > 0)
+      ? {
+          ...singleWithExternal,
           ...(Array.isArray(lazySettings) && lazySettings.length > 0 ? { settings: lazySettings } : {}),
           ...(preloadPrompt ? { preloadPrompt } : {}),
         }
-      : singleItem);
+      : singleWithExternal);
   }
   const resolvedPlaylistIndex = playlistIndex !== -1 ? playlistIndex : 0;
   const active = playlist[resolvedPlaylistIndex];

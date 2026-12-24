@@ -543,6 +543,151 @@ export function createPlaybackService({
 
     rememberCandidate(primaryTarget, primaryProvider);
     const resolvedActiveId = activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null;
+
+    // Mint lazy /stream/lazy/{token} URLs (zero upstream balancer calls) so external players
+    // (Just+ Player, DDD Video Player) receive the full episode playlist and every balancer/voice
+    // on demand without touching the built-in player's audios or streamUrl semantics.
+    const externalStreamMap = new Map();
+    if (typeof client.createLazyStreams === 'function') {
+      try {
+        const MAX_LAZY_ITEMS = 600;
+        const lazyRequests = [];
+        const lazyMeta = [];
+        const usedProviders = new Set();
+
+        const makeVoiceLabel = (candidate, hasMultipleProviders) => {
+          const providerName = (candidate?.provider || candidate?.providerId || stream?.provider || '').trim();
+          const rawVoice = (candidate?.voice || candidate?.name || '').trim();
+          const cleanVoice = rawVoice.includes(',') ? '' : rawVoice;
+          if (!hasMultipleProviders) return cleanVoice || providerName;
+          if (!cleanVoice || cleanVoice.toLowerCase() === providerName.toLowerCase()) return providerName;
+          return providerName ? `${providerName} · ${cleanVoice}` : cleanVoice;
+        };
+
+        const episodeList = Array.isArray(episodes) && episodes.length > 0 ? episodes : [selected];
+        const totalVoiceCount = episodeList.reduce(
+          (sum, ep) => sum + (Array.isArray(ep?.audios) && ep.audios.length > 0 ? ep.audios.length : 1),
+          0,
+        );
+        const includeAllVoicesPerEpisode = totalVoiceCount <= MAX_LAZY_ITEMS;
+
+        const queueLazy = (epKey, candidate, baseEp, label, isSelected, isPrimaryChoice) => {
+          if (lazyRequests.length >= MAX_LAZY_ITEMS) return;
+          if (isLocatorMissing(candidate)) return;
+          const target = { ...baseEp, ...candidate };
+          const provider = (typeof target?.providerId === 'string' && target.providerId ? target.providerId : null)
+            || primaryProvider;
+          const source = (typeof target?.sourceId === 'string' && target.sourceId ? target.sourceId : null)
+            || sourceId(stream);
+          if (!provider || !source) return;
+          const reqId = `lazy-${lazyRequests.length}`;
+          usedProviders.add(provider);
+          lazyRequests.push({
+            id: reqId,
+            provider,
+            sourceId: source,
+            query: sourceQuery(target, context),
+            season: target?.season ?? context?.season ?? null,
+            episode: target?.episode ?? context?.episode ?? null,
+            voice: target?.voice || null,
+            locator: target?.locator || null,
+          });
+          lazyMeta.push({ reqId, epKey, label, isSelected, isPrimaryChoice });
+        };
+
+        const ensureEntry = (epKey) => {
+          let entry = externalStreamMap.get(epKey);
+          if (!entry) {
+            entry = { streamUrl: null, voices: [] };
+            externalStreamMap.set(epKey, entry);
+          }
+          return entry;
+        };
+
+        for (const ep of episodeList) {
+          const epKey = String(ep?.id ?? '');
+          const isActiveEp = epKey === String(resolvedActiveId ?? '');
+          const epCandidates = isActiveEp
+            ? candidates
+            : (Array.isArray(ep?.audios) && ep.audios.length > 0 ? ep.audios : [ep]);
+          const providerSet = new Set(epCandidates.map(c => c?.providerId || primaryProvider).filter(Boolean));
+          const multiProvider = providerSet.size > 1;
+          const entry = ensureEntry(epKey);
+
+          if (isActiveEp) {
+            entry.streamUrl = primaryResponse.streamUrl;
+            epCandidates.forEach((candidate, idx) => {
+              const label = makeVoiceLabel(candidate, multiProvider);
+              const isSelected = idx === primaryCandidateIndex;
+              const resolvedPlayback = candidatePlaybacks.get(idx);
+              if (resolvedPlayback?.streamUrl) {
+                entry.voices.push({
+                  label,
+                  url: resolvedPlayback.streamUrl,
+                  selected: isSelected,
+                  ...(Array.isArray(resolvedPlayback.variants) && resolvedPlayback.variants.length > 1
+                    ? { variants: resolvedPlayback.variants }
+                    : {}),
+                });
+              } else {
+                queueLazy(epKey, candidate, selected, label, isSelected, false);
+              }
+            });
+          } else {
+            const preferred = findRememberedCandidate(ep) || epCandidates[0];
+            if (includeAllVoicesPerEpisode) {
+              for (const candidate of epCandidates) {
+                const label = makeVoiceLabel(candidate, multiProvider);
+                const isPreferred = candidate === preferred;
+                if (isPlayableUrl(candidate?.url)) {
+                  if (isPreferred && !entry.streamUrl) entry.streamUrl = candidate.url;
+                  entry.voices.push({ label, url: candidate.url, selected: isPreferred });
+                } else {
+                  queueLazy(epKey, candidate, ep, label, isPreferred, isPreferred);
+                }
+              }
+            } else if (preferred) {
+              const label = makeVoiceLabel(preferred, multiProvider);
+              if (isPlayableUrl(preferred?.url)) {
+                entry.streamUrl = preferred.url;
+              } else {
+                queueLazy(epKey, preferred, ep, label, true, true);
+              }
+            }
+          }
+        }
+
+        if (lazyRequests.length > 0) {
+          let lazyAccounts = null;
+          if (accountVault && usedProviders.size > 0) {
+            const entries = await Promise.all([...usedProviders].map(async (pid) => {
+              const acc = await accountVault.getAccount(pid);
+              return acc ? [pid, providerAccountEnvelope(pid, acc)] : null;
+            }));
+            const validAccounts = entries.filter(Boolean);
+            if (validAccounts.length > 0) lazyAccounts = Object.fromEntries(validAccounts);
+          }
+          const lazyResponse = await client.createLazyStreams(lazyRequests, lazyAccounts);
+          const urlById = new Map((lazyResponse?.items || []).map(item => [item.id, item.streamUrl]));
+          for (const meta of lazyMeta) {
+            const url = urlById.get(meta.reqId);
+            if (!url) continue;
+            const entry = ensureEntry(meta.epKey);
+            if (meta.isPrimaryChoice && !entry.streamUrl) {
+              entry.streamUrl = url;
+            }
+            entry.voices.push({
+              label: meta.label,
+              url,
+              selected: meta.isSelected,
+            });
+          }
+        }
+      } catch {
+        // Lazy URL minting is best-effort for external players; never block playback.
+      }
+    }
+
     const activeItemMeta = (episodes || []).find(ep => String(ep?.id) === String(resolvedActiveId)) || selected || {};
     const distinctProviders = new Set(candidates.map(c => c?.providerId || primaryProvider).filter(Boolean));
     const lazySettings = distinctProviders.size > 1 && typeof switchCurrentItemSource === 'function'
@@ -594,6 +739,7 @@ export function createPlaybackService({
       candidatePlaybacks,
       switchCurrentItemSource,
       lazySettings,
+      externalStreamMap,
     });
   }
 

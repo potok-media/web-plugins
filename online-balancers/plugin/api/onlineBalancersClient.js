@@ -97,6 +97,12 @@ export function createOnlineBalancersClient({
         ...(accounts && Object.keys(accounts).length > 0 ? { accounts } : {}),
       });
     },
+    createLazyStreams(items, accounts = null) {
+      return post('/api/v1/playback/lazy', {
+        items,
+        ...(accounts && Object.keys(accounts).length > 0 ? { accounts } : {}),
+      });
+    },
     refreshPlayback(session, account = null) {
       return post('/api/v1/refresh', { session, ...(account ? { account } : {}) });
     },

@@ -81,6 +81,7 @@ public static class ServiceRegistration
             serviceProvider.GetRequiredService<ProviderRegistry>(),
             serviceProvider.GetRequiredService<StickyProxyRouter>()));
         services.AddSingleton<StreamTicketService>();
+        services.AddSingleton<LazyStreamTicketService>();
         services.AddSingleton<StreamRelayService>();
         services.AddSingleton(serviceProvider => new PlaybackService(
             serviceProvider.GetRequiredService<ProviderRegistry>(),

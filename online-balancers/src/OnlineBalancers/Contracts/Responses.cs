@@ -113,6 +113,10 @@ public sealed record PlaybackBatchItemResponse(
 
 public sealed record PlaybackBatchResponse(IReadOnlyList<PlaybackBatchItemResponse> Items);
 
+public sealed record LazyStreamItemResponse(string Id, string StreamUrl);
+
+public sealed record LazyStreamBatchResponse(IReadOnlyList<LazyStreamItemResponse> Items);
+
 public sealed record DeviceCodeResponse(
     string Code,
     string UserCode,

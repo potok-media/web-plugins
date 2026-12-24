@@ -105,6 +105,24 @@ public static class ApiEndpoints
                     OnlineSession.Read(httpRequest),
                     cancellationToken))));
 
+        endpoints.MapPost("/api/v1/playback/lazy", (
+            PlaybackBatchRequest request,
+            HttpRequest httpRequest,
+            LazyStreamTicketService lazyTickets) =>
+        {
+            try
+            {
+                return Results.Ok(lazyTickets.IssueBatch(
+                    request,
+                    PublicUrl.Origin(httpRequest),
+                    OnlineSession.Read(httpRequest)));
+            }
+            catch (ProviderException exception)
+            {
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
         endpoints.MapPost("/api/v1/accounts/kinopub/device/start", async (
             HttpRequest httpRequest,
             AccountConnectionService accounts,
