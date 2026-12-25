@@ -181,15 +181,6 @@ export function installStyles() {
         justify-content: space-between !important;
       }
 
-      .online-page .online-filter-row {
-        width: 100%;
-        justify-content: flex-start !important;
-        margin-left: 0;
-        overflow-x: auto;
-        overscroll-behavior-x: contain;
-      }
-
-
       .online-page .online-results-controls {
         align-items: flex-start !important;
         flex-wrap: wrap !important;
@@ -343,12 +334,11 @@ export function installStyles() {
           flex-wrap: wrap !important;
         }
 
-        .online-page .online-filters-row {
+        /* Single home for the filter row: full width, left-aligned, horizontal scroll. */
+        .online-page .online-filters-row,
+        .online-page .online-filters-row .online-filter-row {
           width: 100%;
           margin-left: 0;
-        }
-
-        .online-page .online-filters-row .online-filter-row {
           justify-content: flex-start !important;
           overflow-x: auto;
           overscroll-behavior-x: contain;
@@ -468,9 +458,18 @@ export function installStyles() {
         justify-content: flex-start !important;
       }
 
-      .online-page .online-filter-source { width: 7rem; }
-      .online-page .online-filter-quality { width: 5.5rem; }
-      .online-page .online-filter-voice { width: 7.5rem; }
+      /* Narrow screens size the trigger to its content (see the host SDK-Select exception), so the
+         wrapper must stay auto too: a fixed width would leave dead space beside the button. */
+      .online-page .online-filter-source,
+      .online-page .online-filter-quality,
+      .online-page .online-filter-voice {
+        width: auto;
+        min-width: 0;
+      }
+
+      .online-page .online-filter .filter-btn-trigger-relative {
+        width: auto;
+      }
 
       .online-page .online-search-summary {
         width: 100%;

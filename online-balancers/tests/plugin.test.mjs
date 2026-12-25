@@ -208,6 +208,11 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.match(injectedCss[0].css, /\.online-filter-row/);
   assert.match(injectedCss[0].css, /flex-wrap: nowrap !important/);
   assert.match(injectedCss[0].css, /overflow-x: auto/);
+  // Narrow screens: the trigger sizes to its content, so wrappers must stay auto too - fixed
+  // widths used to leave dead space beside the button - and the scroll row has a single rule.
+  assert.doesNotMatch(injectedCss[0].css, /width:\s*(7|5\.5|7\.5)rem/);
+  assert.match(injectedCss[0].css, /\.online-filter-source,\s*\.online-page \.online-filter-quality,\s*\.online-page \.online-filter-voice\s*\{\s*width: auto;/);
+  assert.equal(injectedCss[0].css.match(/overflow-x:\s*auto/g)?.length, 1);
   assert.doesNotMatch(injectedCss[0].css, /flex: 1 1 12rem/);
   assert.match(injectedCss[0].css, /online-search-toolbar/);
   assert.match(injectedCss[0].css, /online-source-details/);
