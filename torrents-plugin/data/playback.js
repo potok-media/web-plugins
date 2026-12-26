@@ -2,7 +2,8 @@ import { PotokSDK } from 'potok-sdk';
 import { TorrentParser } from '../utils/parser.js';
 import { get, parseJson } from '../utils/http.js';
 import { cleanHash, parseHashFromUrl, streamHash } from '../utils/hash.js';
-import { backendError, selectedBackend } from '../backends/index.js';
+import { selectedBackend } from '../backends/index.js';
+import { issue } from '../utils/issues.js';
 import { resolveFile, sourceForContext } from './backendFiles.js';
 import { getEpisodes } from './episodes.js';
 import { resolveTorrUrl } from '../utils/config.js';
@@ -62,8 +63,8 @@ function resolvePlaybackBase(stream, episode, cleanTorrUrl) {
   const fileIndex = String(episode?.id ?? '');
   const sourceHash = streamHash(stream);
   const hash = cleanHash(episode?.torrentHash) || parseHashFromUrl(episode?.url) || sourceHash;
-  if (sourceHash && hash !== sourceHash) throw backendError();
-  if (!hash || !/^[1-9]\d*$/.test(fileIndex) || !cleanTorrUrl) throw backendError();
+  if (!cleanTorrUrl) throw issue('torrentgo','unconfigured');
+  if ((sourceHash && hash !== sourceHash) || !hash || !/^[1-9]\d*$/.test(fileIndex)) throw issue('torrentgo','invalid');
   const external = extractExternalQuery(episode && episode.url);
   let hlsUrl = TorrentParser.buildHlsUrl(cleanTorrUrl, hash, fileIndex);
   // The rebuilt url drops the query — re-attach the sidecar params so external dubs (?xa=) reach the HLS master
@@ -195,16 +196,15 @@ export async function getPlaybackInfo({ stream, episode, context, episodes = [],
   stream = sourceForContext(stream,context);
   const name = await selectedBackend(stream);
   const id = String(activeEpisodeId ?? episode?.id ?? (episodes.length === 1 ? episodes[0].id : ''));
-  if (!id) throw backendError();
-  if (episode && String(episode.id) !== id) throw backendError();
+  if (!id || (episode && String(episode.id) !== id)) throw issue(name,'invalid');
   const index = episodes.findIndex(row => String(row.id) === id);
-  if (index < 0 && (episodes.length || !episode)) throw backendError();
-  if (index >= 0 && episodes.some((row,i)=>i !== index && String(row.id) === id)) throw backendError();
+  if (index < 0 && (episodes.length || !episode)) throw issue(name,'invalid');
+  if (index >= 0 && episodes.some((row,i)=>i !== index && String(row.id) === id)) throw issue(name,'invalid');
   const current = index < 0 ? episode : { ...episodes[index], ...episode };
   const local = name === 'torrentgo';
   const torrServer = name === 'torrserver';
   const hash = local ? cleanHash(current.torrentHash) || parseHashFromUrl(current.url) || streamHash(stream) : streamHash(stream);
-  if (!current || !hash || (current.torrentHash && current.torrentHash !== hash)) throw backendError();
+  if (!current || !hash || (current.torrentHash && current.torrentHash !== hash)) throw issue(name,'invalid');
   const sourceStream = { backend: name, hash };
   // Local/TorrServer URLs are constructed without extra network calls, so pass the full playlist
   // (external players like Just+ Player and DDD Video Player need every episode ready).
@@ -217,11 +217,11 @@ export async function getPlaybackInfo({ stream, episode, context, episodes = [],
   const baseUrl = local ? await resolveTorrUrl() : '';
   const playlist = rows.map(row => {
     const fileIndex = String(row.id);
-    if ((!local && !fileIndex.startsWith(`${name}.`)) || (row.torrentHash && row.torrentHash !== hash)) throw backendError();
+    if ((!local && !fileIndex.startsWith(`${name}.`)) || (row.torrentHash && row.torrentHash !== hash)) throw issue(name,'invalid');
     let playback = {streamUrl:''};
     if (local) {
       const base = resolvePlaybackBase(stream,row,baseUrl);
-      if (base.hash !== hash) throw backendError();
+      if (base.hash !== hash) throw issue(name,'invalid');
       playback = {streamUrl:base.hlsUrl,streamType:'m3u8',session:base.session,
         thumbnails:base.thumbnails,requiresBuffering:base.hasBackend};
     }
@@ -262,21 +262,21 @@ export async function getPlaybackInfo({ stream, episode, context, episodes = [],
 // different file when the stored selection disappeared.
 export async function resumePlayback({sourceStream, fileIndex, context}) {
   const hash = cleanHash(sourceStream?.hash);
-  if (!hash || fileIndex == null) throw backendError();
-  const backend = await selectedBackend({backend:sourceStream.backend ?? 'torrentgo'});
+  if (!hash || fileIndex == null) throw issue('','invalid');
+  const backend = await selectedBackend(sourceStream);
   const id = String(fileIndex);
-  if (backend === 'torrentgo' ? !/^[1-9]\d*$/.test(id) : !id.startsWith(`${backend}.`)) throw backendError();
+  if (backend === 'torrentgo' ? !/^[1-9]\d*$/.test(id) : !id.startsWith(`${backend}.`)) throw issue(backend,'invalid');
   const stream = {backend,hash};
   const {episodes} = await getEpisodes(stream,context);
-  if (!episodes.some(row=>row.id === id && row.torrentHash === hash)) throw backendError();
+  if (!episodes.some(row=>row.id === id && row.torrentHash === hash)) throw issue(backend,'invalid');
   return getPlaybackInfo({stream,episodes,context,activeEpisodeId:id});
 }
 
 export async function refreshStreamUrl({ sourceStream, fileIndex }) {
   const hash = cleanHash(sourceStream?.hash);
-  if (!sourceStream?.backend || !hash) throw backendError();
+  if (!sourceStream?.backend || !hash) throw issue('','invalid');
   const name = await selectedBackend(sourceStream);
-  if (name === 'torrentgo') throw backendError();
+  if (name === 'torrentgo') throw issue(name,'invalid');
   const resolved = await resolveFile(name, { hash }, fileIndex);
   return {...resolved, streamHash:hash, fileIndex};
 }

@@ -38,13 +38,15 @@ test('health checks credentials via Bearer, accepts SDK JSON strings', async () 
   assert.equal(call.url, 'https://api.torbox.app/v1/api/user/me');
   assert.equal(call.headers.Authorization, `Bearer ${key}`);
   assert.ok(call.timeout > 0 && call.timeoutMs === call.timeout);
-  await assert.rejects(createBackend({ config: {}, request: assert.fail }).health(), /key/i);
+  await assert.rejects(createBackend({ config: {}, request: assert.fail }).health(), {service:'torbox',reason:'unconfigured'});
 });
 
 test('cache GET deduplicates, batches by 100 and stops at quota without inventing misses', async () => {
   const hashes = Array.from({ length: 201 }, (_, i) => 'a' + i.toString(16).padStart(39, '0'));
   const api = fixture(ok([{ hash: hashes[0].toUpperCase(), name: 'x', size: 33 }]), fail(429, 'RATE_LIMIT_EXCEEDED'));
-  const states = await api.checkCache([...hashes, hashes[0].toUpperCase(), 'invalid']);
+  const warnings=[];
+  const states = await api.checkCache([...hashes, hashes[0].toUpperCase(), 'invalid'],e=>warnings.push(e));
+  assert.deepEqual(warnings.map(e=>[e.service,e.reason,e.status]),[['torbox','limit',429]]);
   assert.equal(states[hashes[0]], 'cached');
   assert.equal(states[hashes[99]], 'uncached');
   assert.equal(states[hashes[100]], 'unknown');
@@ -62,8 +64,10 @@ test('cache GET deduplicates, batches by 100 and stops at quota without inventin
 });
 
 test('cache failures and invalid responses stay unknown', async () => {
-  for (const response of [ok(null), ok([{}]), fail(401, 'BAD_TOKEN'), new Error('HTTP_TIMEOUT')]) {
-    assert.deepEqual(await fixture(response).checkCache([hash]), { [hash]: 'unknown' });
+  for (const [response,reason] of [[ok(null),'invalid'],[ok([{}]),'invalid'],[fail(401,'BAD_TOKEN'),'auth'],[new Error('HTTP_TIMEOUT'),'timeout']]) {
+    const warnings=[];
+    assert.deepEqual(await fixture(response).checkCache([hash],e=>warnings.push(e.reason)), { [hash]: 'unknown' });
+    assert.deepEqual(warnings,[reason]);
   }
 });
 
@@ -99,15 +103,16 @@ test('explicit selection coalesces concurrent cached-only adds using QuickJS mul
 
 test('missing cache, timeout, auth and limits: no replay, no secret-bearing errors', async () => {
   for (const [response, expected] of [
-    [fail(404, 'DOWNLOAD_NOT_CACHED'), /not cached/i],
-    [fail(429, 'ACTIVE_LIMIT'), /limit/i],
-    [new Error('HTTP_429'), /limit/i],
-    [new Error(`timeout ${link} ${key}`), /timeout/i],
-    [fail(401, 'BAD_TOKEN'), /key/i],
+    [fail(404, 'DOWNLOAD_NOT_CACHED'), 'uncached'],
+    [fail(429, 'ACTIVE_LIMIT'), 'limit'],
+    [new Error('HTTP_429'), 'limit'],
+    [new Error(`timeout ${link} ${key}`), 'timeout'],
+    [fail(401, 'BAD_TOKEN'), 'auth'],
   ]) {
     const api = fixture(ok([]), response);
     await assert.rejects(api.resolveFiles(selection), error => {
-      assert.match(error.message, expected);
+      assert.equal(error.service,'torbox');
+      assert.equal(error.reason,expected);
       assert.doesNotMatch(error.stack, /fake|signature|secret/);
       return true;
     });
@@ -135,7 +140,7 @@ test('pagination finds an existing torrent before creating one', async () => {
 
 test('cached add with details needs no follow-up; inconsistent magnet fails before any request', async () => {
   const api = fixture(ok([]), ok({ hash, torrent_id: 21, details: task }));
-  await assert.rejects(api.resolveFiles({ ...selection, hash: other }), /infohash/);
+  await assert.rejects(api.resolveFiles({ ...selection, hash: other }), {reason:'invalid'});
   assert.equal(api.calls.length, 0);
   assert.equal((await api.resolveFiles(selection)).items[1].id, 0);
   assert.equal(api.calls.length, 2);
@@ -145,6 +150,6 @@ test('playback refuses non-HTTPS and API permalinks without exposing response co
   for (const value of ['file:///secret', 'https://api.torbox.app/v1/api/torrents/requestdl?token=secret']) {
     const api = fixture(ok([task]), ok(task), ok(value));
     const { items, context } = await api.resolveFiles(selection);
-    await assert.rejects(api.resolvePlayback({ hash, file: items[0], context }), /^Error: TorBox: invalid download link$/);
+    await assert.rejects(api.resolvePlayback({ hash, file: items[0], context }), {service:'torbox',reason:'invalid'});
   }
 });

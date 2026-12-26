@@ -108,9 +108,9 @@ export function tvTree(s, a) {
     return tvNode('Page', { id: 'potok-torrent-tv', layout: 'canvas' }, [
       tvNode('VStack', { spacing: 16 }, [
         tvNode('EmptyState', {
-          text: t('unavailable'),
-          actionLabel: t('back'),
-          onAction: a.back,
+          text: s.error || t('unavailable'),
+          actionLabel: t(s.setup ? 'setup' : 'back'),
+          onAction: s.setup ? a.setup : a.back,
         }),
       ]),
     ]);
@@ -124,7 +124,7 @@ export function tvTree(s, a) {
     sortOption: s.sort,
     term: s.term,
     locale: PotokSDK.i18n.language,
-    lastSelected: s.last,
+    lastSelected: s.setup ? null : s.last,
     activeStream: s.stream,
     busyStream: s.busy ? s.stream : null,
     isSearching: s.searching,
@@ -134,13 +134,16 @@ export function tvTree(s, a) {
   const headingText = filesMode ? tvLabel('Файлы', 'Files') : tvLabel('Источники', 'Sources');
 
   const statusNodes = [];
+  if (!filesMode) for (const text of s.warnings || []) {
+    statusNodes.push(tvNode('Alert',{text,variant:'warning'}));
+  }
   if (s.error) {
     statusNodes.push(tvNode('Alert', {
       id: 'tv-error',
       text: s.error,
-      variant: 'error',
-      actionLabel: t('retry'),
-      onAction: filesMode ? () => a.inspect(s.stream) : a.search,
+      variant: s.setup ? 'warning' : 'error',
+      actionLabel: t(s.setup ? 'setup' : 'retry'),
+      onAction: s.setup ? a.setup : s.stream ? () => a.inspect(s.stream) : a.search,
     }));
   }
   if ((s.searching && (!list || !list.rows.length)) || s.busy === 'inspect' || s.busy === 'play') {

@@ -8,6 +8,7 @@ import { applyCanonicalOverrides } from '../utils/armOverrides.js';
 import { rawCompatibilityProjection } from '../utils/releaseManifest.js';
 import { attachExternalTracks } from './externalTracks.js';
 import { selectedBackend } from '../backends/index.js';
+import { issue, requestIssue, responseIssue } from '../utils/issues.js';
 import { inspectFiles, sourceForContext } from './backendFiles.js';
 
 const SENTINEL = "_"; // group key for files with no parseable season
@@ -24,20 +25,30 @@ async function fetchTorrentData(stream, context, cleanTorrUrl, hash, name) {
   const filesUrl = `${cleanTorrUrl.replace(/\/$/, "")}/api/torrents`;
   // Overrides live in the SearchEngine (moved out of the gateway); skip gracefully if it isn't configured.
   const searchEngineUrl = await resolveSearchEngineUrl();
-  const overrides = id => searchEngineUrl && id
-    ? get(`${searchEngineUrl}/api/v1/torrents/overrides/${id}`).catch(() => null)
-    : Promise.resolve(null);
+  const overrides = async id => {
+    if (!searchEngineUrl || !id) return null;
+    try { return await get(`${searchEngineUrl}/api/v1/torrents/overrides/${id}`); }
+    catch { return null; }
+  };
 
   let resJson, overrideRes;
   if (name === 'torrentgo') {
-    const [filesResponse, saved] = await Promise.all([
-      post(filesUrl, requestBody, undefined, 90_000), overrides(hash),
-    ]);
-    if (filesResponse.status !== 200) {
-      throw new Error(PotokSDK.i18n.t("potok-torrents:errors.torrGoError", { status: filesResponse.status }));
+    let filesResponse;
+    try {
+      [filesResponse, overrideRes] = await Promise.all([
+        post(filesUrl, requestBody, undefined, 90_000), overrides(hash),
+      ]);
+    } catch (error) {
+      throw requestIssue(name,error);
     }
-    resJson = parseJson(filesResponse);
-    overrideRes = saved;
+    if (filesResponse?.status !== 200) throw responseIssue(name,filesResponse?.status);
+    try {
+      resJson = parseJson(filesResponse);
+    } catch {
+      throw issue(name,'invalid');
+    }
+    if (!Array.isArray(resJson?.items) || resJson.items.some(file =>
+      !/^[1-9]\d*$/.test(file?.id) || typeof (file.path || file.title) !== 'string')) throw issue(name,'invalid');
   } else {
     resJson = await inspectFiles(name, stream);
     overrideRes = await overrides(resJson.hash);
@@ -50,7 +61,10 @@ async function fetchTorrentData(stream, context, cleanTorrUrl, hash, name) {
   const audioFiles = resJson.audioFiles || [];
   const subtitleFiles = resJson.subtitleFiles || [];
   const saved = authHash === hash ? overrideRes : await overrides(authHash);
-  const overrideJson = (saved?.status === 200 && parseJson(saved)) || {};
+  let overrideJson = {};
+  if (saved?.status === 200) {
+    try { overrideJson = parseJson(saved) || {}; } catch { /* Optional bindings. */ }
+  }
   const seasonMap = overrideJson.seasonMap || {};
   const fileMap = overrideJson.fileMap || {};
   return { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap };
@@ -167,19 +181,11 @@ export async function getEpisodes(stream, context) {
   const name = await selectedBackend(stream);
   const cleanTorrUrl = name === 'torrentgo' ? await resolveTorrUrl() : '';
   if (name === 'torrentgo' && !cleanTorrUrl) {
-    throw new Error(PotokSDK.i18n.t("potok-torrents:errors.noTorrUrl"));
+    throw issue(name,'unconfigured');
   }
   const hash = streamHash(stream);
   const { rawFiles, audioFiles, subtitleFiles, authHash, seasonMap, fileMap } = await fetchTorrentData(stream, context, cleanTorrUrl, hash, name);
-  if (rawFiles.length === 0) {
-    return {
-      episodes: [],
-      seasonMap,
-      fileMap,
-      parsingSuspect: false,
-      emptyMessage: PotokSDK.i18n.t("potok-torrents:errors.noMediaFiles"),
-    };
-  }
+  if (rawFiles.length === 0) throw issue(name,'noVideo');
   const release = context.type === "tv"
     ? TorrentParser.evidence(()=>TorrentParser.extractSeasonEpisode(stream.title || "")) : {};
   const titleSeason = release.seasons?.length > 1 || !Number.isInteger(release.season) ? undefined : release.season;

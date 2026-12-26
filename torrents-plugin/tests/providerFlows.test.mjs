@@ -18,7 +18,7 @@ const signed = 'https://cdn.test/signed?signature=temporary';
 
 function transport(torrentBackend, handle, rows = [release]) {
   const config = {
-    torrentBackend, searchSource:'jacred', jacredURL:'https://jacred.stream',
+    torrentBackend, searchSource:'jacred', jacredURL:'https://jacred.invalid',
     torboxApiKey:'dummy-key', realDebridToken:'dummy-token',
     torrServerURL:'https://private.test', torrServerUsername:'test', torrServerPassword:'pass',
   };
@@ -28,7 +28,7 @@ function transport(torrentBackend, handle, rows = [release]) {
     const url = req.url.replace(/^potok-direct:/,'');
     calls.push({...req,url,rawUrl:req.url});
     if (url.startsWith('https://search.test/')) return sdk({});
-    if (url.startsWith('https://jacred.stream/')) return sdk(rows);
+    if (url.startsWith('https://jacred.invalid/')) return sdk(rows);
     return handle(new URL(url,'https://host.test'), req);
   };
   return calls;
@@ -188,38 +188,67 @@ test('resume rejects conflicting legacy identities before contacting an engine',
   assert.equal(calls.length,0);
 });
 
-test('legacy JacRed, SearchEngine, TorrentGo and relative SDK calls preserve host routing', async()=>{
+test('JacRed, overrides, TorrentGo and relative SDK calls preserve host routing', async()=>{
   const calls = transport('torrentgo',()=>sdk({hash,items:[{id:'1',path:'Show.S01E01.mkv'}]}));
-  const original = PotokSDK.storage.local.getItem;
   const [stream]=await search(context);
   await getEpisodes(stream,context);
-  PotokSDK.storage.local.getItem = async key=>key==='searchSource'?'potok':original(key);
-  PotokSDK.http.stream = async req=>{
-    calls.push({...req,rawUrl:req.url});
-    return {status:404};
-  };
-  await search(context);
   await get('/api/catalog');
   await post('/api/catalog', {item:1});
   assert.deepEqual(calls.map(r=>r.rawUrl),[
-    'https://jacred.stream/api/v1.0/torrents?search=Show',
+    'https://jacred.invalid/api/v1.0/torrents?search=Show',
     'https://torrent.test/api/torrents',
     `https://search.test/api/v1/torrents/overrides/${hash}`,
-    'https://search.test/api/v1/torrents/search/stream',
-    'https://search.test/api/v1/torrents/search',
     '/api/catalog','/api/catalog',
   ]);
   assert.ok(calls.every(r=>!('directOnly' in r)));
 });
 
-test('no account key: search still returns rows without probing, inspection fails before network',async()=>{
+test('no account key: search and inspection fail before network',async()=>{
   const calls = transport('realdebrid',()=>{throw new Error('not configured');});
   const original = PotokSDK.storage.local.getItem;
   PotokSDK.storage.local.getItem = async key=>key==='realDebridToken'?'':original(key);
-  const [stream]=await search(context);
-  assert.match(stream.provider,/cache\.accountUnknown/);
-  await assert.rejects(getEpisodes(stream,context), /backendNotConfigured/);
-  assert.equal(calls.length,1);
+  await assert.rejects(search(context),{reason:'setup',missingPlayer:true});
+  await assert.rejects(getEpisodes(release,context),{service:'realdebrid',reason:'unconfigured'});
+  assert.equal(calls.length,0);
+});
+
+test('cache warning and inspection preserve safe service errors',async()=>{
+  for (const [service,status,reason] of [['realdebrid',401,'auth'],['torbox',429,'limit'],['torrserver',502,'http']]) {
+    transport(service,()=>sdk({error:'dummy-secret'},status),[{...release,magnet:`magnet:?xt=urn:btih:${'c'.repeat(40)}`}]);
+    const warnings=[];
+    const [stream]=await search(context,undefined,e=>warnings.push(e));
+    if (service!=='torrserver') {
+      assert.deepEqual(warnings.map(e=>[e.service,e.reason,e.status]),[[service,reason,status]]);
+      assert.doesNotMatch(warnings[0].stack+JSON.stringify(warnings),/dummy|private/);
+    }
+    await assert.rejects(getEpisodes(stream,context),{service,reason,status});
+  }
+});
+
+test('denied direct requests have a specific permission error',async()=>{
+  transport('torbox',()=>{throw new Error('http-direct denied dummy-secret');});
+  await assert.rejects(getEpisodes({hash:'9'.repeat(40)},context),{service:'torbox',reason:'permission'});
+});
+
+test('missing http-direct permission stops private requests before transport',async t=>{
+  const runtime=PotokSDK.runtime.context;
+  const previous=runtime.permissions;
+  t.after(()=>{runtime.permissions=previous;});
+  runtime.permissions=['http-proxy'];
+  const calls=transport('torbox',()=>tb([]));
+  await assert.rejects(getEpisodes({hash:'7'.repeat(40)},context),{service:'torbox',reason:'permission'});
+  assert.deepEqual(calls,[]);
+});
+
+test('HTTP status in SDK exceptions is preserved without the request URL',async()=>{
+  for (const service of ['torbox','realdebrid','torrserver','torrentgo']) {
+    transport(service,()=>{throw new Error('HTTP 403 https://private.test/dummy-secret');});
+    await assert.rejects(getEpisodes({hash:'8'.repeat(40)},context),error=>{
+      assert.deepEqual([error.service,error.reason,error.status],[service,'auth',403]);
+      assert.doesNotMatch(error.stack+JSON.stringify(error),/private|dummy/);
+      return true;
+    });
+  }
 });
 
 test('malformed or mismatched identities cannot start tasks or ask for overrides',async()=>{

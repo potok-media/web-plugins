@@ -1,9 +1,10 @@
 import { PotokSDK } from 'potok-sdk';
-import { backendConfig, openBackend } from '../backends/index.js';
+import { backendConfig, openBackend, safeBackendIssue } from '../backends/index.js';
+import { issue } from '../utils/issues.js';
 
 const budgetMs = 4500;
 
-export async function cacheLabels(name, rows) {
+export async function cacheLabels(name, rows, onWarning) {
   const hashes = [...new Set(rows.map(row => row.hash).filter(Boolean))];
   // TorBox accepts 100 hashes per request. Real-Debrid pages through the
   // account list; splitting that input would scan the same account repeatedly.
@@ -15,23 +16,25 @@ export async function cacheLabels(name, rows) {
     for (let i = 0; i < hashes.length; i += batchSize) {
       const batch = hashes.slice(i, i + batchSize);
       const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
+      if (remaining <= 0) throw issue(name,'timeout');
       let timer;
+      let warning;
       try {
         const reply = await Promise.race([
-          backend.checkCache(batch),
-          new Promise(resolve => { timer = setTimeout(() => resolve(null), remaining); }),
+          backend.checkCache(batch, error => { warning = error; }),
+          new Promise((_,reject) => { timer = setTimeout(() => reject(issue(name,'timeout')), remaining); }),
         ]);
-        if (!reply) break;
+        if (!reply) throw issue(name,'invalid');
         for (const hash of batch) {
           if (reply[hash] === 'cached' || reply[hash] === 'uncached') states.set(hash, reply[hash]);
         }
+        if (warning) throw warning;
       } finally {
         clearTimeout(timer);
       }
     }
-  } catch {
-    // Missing credentials, rate limits and outages leave unchecked rows unknown.
+  } catch (error) {
+    if (typeof onWarning === 'function') onWarning(safeBackendIssue(name,error));
   }
   const labels = name === 'realdebrid'
     ? { cached: 'accountReady', uncached: 'accountUnknown', unknown: 'accountUnknown' }

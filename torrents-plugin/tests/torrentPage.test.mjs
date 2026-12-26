@@ -69,6 +69,42 @@ async function setup(overrides = {}, initialProps = {}) {
 }
 
 const modern = {...props.streamPage,features:{reorder:1}};
+test('setup error opens settings and hides previous releases',async()=>{
+  const p=await setup({search:async()=>{throw Object.assign(Error('private'),{
+    reason:'setup',missingSearch:true,missingPlayer:true,
+  });}});
+  await tick();
+  const tree=JSON.stringify(p.state().tree);
+  assert.match(tree,/источник поиска/);
+  assert.match(tree,/сервис воспроизведения/);
+  assert.doesNotMatch(tree,/private|torrent-page:empty/);
+  await p.click('setup');
+  assert.equal(p.state().url,'/settings?section=config-potok-torrents');
+});
+
+test('TV setup alert explains missing player and opens plugin settings',async t=>{
+  const previous=sdk.platform;
+  sdk.platform={isTV:true,current:'androidTv'};
+  t.after(()=>{sdk.platform=previous;});
+  const p=await setup({search:async()=>{throw {reason:'setup',missingPlayer:true};}});
+  await tick();
+  const alert=p.control('tv-error');
+  assert.match(alert.text,/сервис воспроизведения/);
+  assert.doesNotMatch(alert.text,/источник поиска/);
+  assert.equal(p.control('tv-empty'),undefined);
+  alert.onAction();
+  assert.equal(p.state().url,'/settings?section=config-potok-torrents');
+});
+
+test('failed search service is visible alongside working results',async()=>{
+  const p=await setup({search:async(_,progress,warn)=>{
+    warn({service:'JacRed',reason:'auth',status:403});
+    return streams;
+  }});
+  await tick();
+  assert.match(JSON.stringify(p.state().tree),/JacRed.*403/);
+  assert.ok(p.control('release-0'));
+});
 const selector = p => nodes(p.state().tree).find(n => n.type === 'EpisodeSelector')?.props;
 const orderedIds = p => selector(p).episodes.map(e=>e.id);
 const choose = async (p,id) => {

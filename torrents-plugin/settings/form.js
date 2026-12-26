@@ -1,19 +1,18 @@
 import { PotokSDK } from 'potok-sdk';
 import { openBackend, configured } from '../backends/index.js';
-import { resolveJacredApiKey, resolveSearchSource, resolveStoredJacredUrl, resolveTorrUrl } from '../utils/config.js';
+import { resolveSources, saveSources, resolveTorrUrl } from '../utils/config.js';
 import { runtimeConfig } from '../utils/runtime.js';
 import { get } from '../utils/http.js';
+import { safeAddress, sourceTypes } from '../utils/address.js';
 
 const storage = PotokSDK.storage.local;
 export const credentials = {
   torrserver: ['torrServerUsername', 'torrServerPassword'],
   torbox: ['torboxApiKey'],
   realdebrid: ['realDebridToken'],
-  jacred: ['jacredApiKey'],
 };
-const bound = { torrServerURL: credentials.torrserver, jacredURL: credentials.jacred };
 const secrets = Object.values(credentials).flat();
-const addresses = ['torrServerURL', 'torrentGoURL', 'jacredURL'];
+const addresses = ['torrServerURL', 'torrentGoURL'];
 
 // Only screen sensitive input here. Incomplete schemes, IPv6 literals and
 // ports are normal edits; echoing '' would replace the host's edit buffer.
@@ -25,50 +24,43 @@ function addressDraft(raw) {
   return raw;
 }
 
-// QuickJS has no browser URL constructor. Validate only complete endpoints.
-function validIPv4(host) {
-  const bytes = host.split('.');
-  return bytes.length === 4 && bytes.every(n => /^(?:0|[1-9]\d{0,2})$/.test(n) && Number(n) <= 255);
-}
-
-function validIPv6(host) {
-  let literal = host.slice(1,-1);
-  if (literal.includes('.')) {
-    const tail = literal.lastIndexOf(':') + 1;
-    if (!tail || !validIPv4(literal.slice(tail))) return false;
-    literal = literal.slice(0,tail) + '0:0';
-  }
-  const halves = literal.split('::');
-  const groups = halves.flatMap(half => half ? half.split(':') : []);
-  return groups.every(group => /^[a-f\d]{1,4}$/i.test(group)) &&
-    (halves.length === 1 ? groups.length === 8 : halves.length === 2 && groups.length < 8);
-}
-
-export function safeAddress(value) {
-  if (typeof value !== 'string') return false;
-  const match = /^(?:https?:\/\/)?([\w.-]+|\[[0-9a-f:.]+\])(?::(\d{1,5}))?(?:\/[^\s\\@?#\x00-\x1f\x7f]*)?$/i.exec(value);
-  if (!match) return false;
-  const [,host,port] = match;
-  if (port && (Number(port) < 1 || Number(port) > 65535)) return false;
-  if (host.startsWith('[')) return validIPv6(host);
-  if (/^[\d.]+$/.test(host)) return validIPv4(host);
-  return host.replace(/\.$/, '').split('.').every(label => /^[\w-]{1,63}$/.test(label) && !label.startsWith('-') && !label.endsWith('-'));
-}
-
 export async function loadForm() {
   const config = runtimeConfig();
   const saved = {
-    searchSource: await resolveSearchSource(),
-    torrentBackend: await storage.getItem('torrentBackend') || config.torrentBackend || 'torrentgo',
-    jacredURL: await resolveStoredJacredUrl() || config.jacredURL || 'https://jacred.stream',
+    torrentBackend: await storage.getItem('torrentBackend') ?? config.torrentBackend ?? '',
     torrentGoURL: await resolveTorrUrl(),
-    torrServerURL: await storage.getItem('torrServerURL') || '',
+    torrServerURL: await storage.getItem('torrServerURL') ?? config.torrServerURL ?? '',
   };
   for (const key of secrets) {
-    saved[key] = Boolean(key === 'jacredApiKey' ? await resolveJacredApiKey() : await storage.getItem(key));
+    saved[key] = Boolean(await storage.getItem(key) ?? config[key]);
   }
   // Only edits live here. A missing secret means unchanged, null means removal.
   const edits = new Map();
+  const bound = { torrServerURL: credentials.torrserver };
+  let serial = 0;
+  const fields = ['type', 'url', 'apiKey', 'enabled'];
+  function registerSource(source) {
+    const id = `source-${++serial}`;
+    for (const field of fields) saved[`${id}-${field}`] = source[field];
+    bound[`${id}-url`] = bound[`${id}-type`] = [`${id}-apiKey`];
+    return id;
+  }
+  let original = (await resolveSources()).map(registerSource);
+  let sources = [...original];
+  function addSource() {
+    sources.push(registerSource({ type: '', url: '', apiKey: '', enabled: true }));
+  }
+  function removeSource(id) {
+    sources = sources.filter(item => item !== id);
+    for (const field of fields) edits.delete(`${id}-${field}`);
+    if (!original.includes(id)) forgetSource(id);
+  }
+  function forgetSource(id) {
+    for (const field of fields) {
+      delete saved[`${id}-${field}`];
+      delete bound[`${id}-${field}`];
+    }
+  }
   const value = key => edits.has(key) ? edits.get(key) : saved[key];
   const changedServer = key => edits.has(key) && bound[key].some(k => saved[k]);
   const changed = key => edits.has(key);
@@ -80,11 +72,12 @@ export async function loadForm() {
   }
 
   function edit(key, raw) {
-    if (secrets.includes(key)) {
+    if (secrets.includes(key) || key.endsWith('-apiKey')) {
       if (raw === null || raw) edits.set(key, raw);
       else edits.delete(key);
       return;
     }
+    if (raw === value(key)) return;
     if (raw === saved[key]) edits.delete(key);
     else edits.set(key, raw);
     // A replacement is bound to the exact address at the time of entry.
@@ -97,6 +90,15 @@ export async function loadForm() {
     return saved[key];
   }
 
+  function source(id) {
+    return {
+      type: value(`${id}-type`), url: value(`${id}-url`),
+      enabled: value(`${id}-enabled`), apiKey: effective(`${id}-apiKey`) || '',
+    };
+  }
+
+  const listChanged = () => original.length !== sources.length || sources.some((id,i) => original[i] !== id);
+
   async function removeCredential(key) {
     // Override the Web runtime's startup snapshot until the next context update.
     if (runtimeConfig()[key]) await storage.setItem(key, '');
@@ -104,16 +106,20 @@ export async function loadForm() {
   }
 
   async function commit() {
-    if (addresses.some(key => changed(key) && !safeAddress(value(key)))) return 'errors.invalidAddress';
+    if (addresses.some(key => changed(key) && value(key) !== '' && !safeAddress(value(key)))) return 'errors.invalidAddress';
+    const updateSources = listChanged() || sources.some(id => fields.some(field => changed(`${id}-${field}`)));
+    const nextSources = sources.map(source);
+    if (updateSources && nextSources.some(item => !sourceTypes.includes(item.type))) return 'errors.missingType';
+    if (updateSources && nextSources.some(item => !safeAddress(item.url))) return 'errors.invalidAddress';
     // Never leave credentials from one endpoint available at another, even
     // if a storage operation fails halfway through the sequence.
-    for (const [address, keys] of Object.entries(bound)) {
-      if (changed(address)) for (const key of keys) {
+    if (changed('torrServerURL')) {
+      for (const key of credentials.torrserver) {
         await removeCredential(key);
         saved[key] = false;
       }
     }
-    for (const key of [...addresses, ...secrets, 'searchSource', 'torrentBackend']) {
+    for (const key of [...addresses, ...secrets, 'torrentBackend']) {
       if (!changed(key)) continue;
       const next = value(key);
       if (next === null) await removeCredential(key);
@@ -121,10 +127,22 @@ export async function loadForm() {
       saved[key] = secrets.includes(key) ? Boolean(next) : next;
       edits.delete(key);
     }
+    if (updateSources) {
+      await saveSources(nextSources);
+      for (const id of original) if (!sources.includes(id)) forgetSource(id);
+      original = [...sources];
+      sources.forEach((id, i) => {
+        for (const field of fields) {
+          saved[`${id}-${field}`] = nextSources[i][field];
+          edits.delete(`${id}-${field}`);
+        }
+      });
+    }
   }
 
   async function check(checkSaved) {
     const backend = value('torrentBackend');
+    if (!backend) return { configured: false };
     const address = backend === 'torrentgo' ? 'torrentGoURL' : 'torrServerURL';
     const keys = credentials[backend] || [];
     if (backend === 'torrentgo' || backend === 'torrserver') {
@@ -141,7 +159,7 @@ export async function loadForm() {
     if (backend === 'torrserver') config.torrServerURL = value(address);
     for (const key of keys) {
       const entry = effective(key);
-      config[key] = entry === true ? await storage.getItem(key) : entry || '';
+      config[key] = entry === true ? await storage.getItem(key) ?? runtimeConfig()[key] ?? '' : entry || '';
     }
     if (!configured(backend, config)) return { configured: false };
     return { online: await openBackend(backend, config, 20000).health() };
@@ -151,7 +169,12 @@ export async function loadForm() {
     edit, value, displayAddress, changed, changedServer, check, commit,
     saved: key => saved[key],
     present: key => Boolean(effective(key)),
-    dirty: () => edits.size > 0,
-    cancel: () => edits.clear(),
+    sources: () => sources, source, addSource, removeSource,
+    dirty: () => edits.size > 0 || listChanged(),
+    cancel() {
+      edits.clear();
+      for (const id of sources) if (!original.includes(id)) forgetSource(id);
+      sources = [...original];
+    },
   };
 }

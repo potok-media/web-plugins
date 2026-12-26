@@ -120,7 +120,7 @@ async function session(platform, language='en', grantedCapabilities=reviewedPerm
         if (rendered.includes(language==='ru'?'в прошлом году':'last year')) sawRelativeYear = true;
         assert.ok(!secrets.test(settingsForm ? rendered.replaceAll('private.invalid','') : rendered),
           `unexpected private material in ${JSON.stringify(event.target)}`);
-        if (JSON.stringify(event.target).includes(pluginId) && !settingsForm) render = event;
+        if (event.target.renderScopeId===`slot:${pluginId}`) render = event;
       }
       if (event.type==='pluginReady') result=event.pluginInstanceId;
       if (event.type==='invocationResult') result=event.value;
@@ -151,10 +151,11 @@ async function session(platform, language='en', grantedCapabilities=reviewedPerm
         {context:{media},streamPage:{version:1,canPlay:true,canReorder:true,returnTo:'/media/tv/1'}},
       ]});
       assert.ok(sawRelativeYear,`Missing localized publication date: ${language}`);
-      for (const nodeId of ['release-0','play-5']) {
-        assert.ok(render,`Missing UI before ${nodeId}`);
-        await run({type:'renderEvent',target:render.target,generation:render.generation,nodeId,eventName:'onClick',payload:null});
-      }
+      const event = (nodeId,eventName,payload)=>run({type:'renderEvent',target:render.target,
+        generation:render.generation,nodeId,eventName,payload});
+      await event('release-0','onClick',null);
+      const id = {torrentgo:'6',torbox:'torbox.5',realdebrid:'realdebrid.5',torrserver:'torrserver.6'}[storage.torrentBackend];
+      await event('episodes','onPlay',{episode:{id}});
       assert.equal(playback.length,1);
       return playback[0];
     },
@@ -174,12 +175,14 @@ async function play(client,stream,backend,expectedId) {
   assert.deepEqual(info.sourceStream,{backend,hash});
   assert.equal(info.fileIndex,expectedId);
   assert.equal(info.torrentHash,hash);
-  assert.equal(info.playlistIndex,3);
-  assert.deepEqual(info.playlist.map(e=>e.id),episodes.slice(2,11).map(e=>e.id));
-  assert.equal(info.playlist[3].progressId,episode.progressId);
-  assert.equal(info.playlist[3].episode,undefined);
-  assert.equal(info.playlist[3].videoId,undefined);
-  assert.equal(info.playlist[3].streamHash,hash);
+  const full = backend==='torrentgo' || backend==='torrserver';
+  assert.equal(info.playlistIndex,full ? 5 : 3);
+  assert.deepEqual(info.playlist.map(e=>e.id),(full ? episodes : episodes.slice(2,11)).map(e=>e.id));
+  const current = info.playlist[info.playlistIndex];
+  assert.equal(current.progressId,episode.progressId);
+  assert.equal(current.episode,undefined);
+  assert.equal(current.videoId,undefined);
+  assert.equal(current.streamHash,hash);
   assert.deepEqual(info.playbackPolicy,backend==='torrentgo' ? {coWatch:'gateway',numericQueryKeys:['xa','xs']} :
     {refresh:backend==='torrserver'?'same-origin':'https',coWatch:'disabled'});
   if (backend==='torrentgo') {
@@ -191,11 +194,10 @@ async function play(client,stream,backend,expectedId) {
     assert.equal(metadata.duration,120);
     assert.equal(metadata.subtitles[0].format,'ass');
   } else {
-    const current = info.playlist[3];
     assert.equal(current.fileIndex,expectedId);
     assert.equal(current.streamType,'mkv');
     assert.ok(current.streamUrl.startsWith('https://'));
-    assert.ok(info.playlist.every((item,i)=>i===3 || (!item.streamUrl && !item.headers)));
+    assert.ok(info.playlist.every(item=>item===current || (!!item.streamUrl===full && !item.headers)));
     assert.equal(downloads-before,backend==='torrserver'?0:1);
     const next = await client.invoke('refreshStreamUrl',{sourceStream:info.sourceStream,fileIndex:info.playlist[4].fileIndex});
     assert.ok(next.streamUrl.startsWith('https://'));
@@ -289,8 +291,7 @@ for (const missing of ['http-direct','http-proxy']) {
 const saved = [];
 const client = await session('web');
 for (const [backend,id] of [['torrentgo','6'],['torbox','torbox.5'],['realdebrid','realdebrid.5'],['torrserver','torrserver.6']]) {
-  if (backend==='torrentgo') delete settings.torrentBackend;
-  else settings.torrentBackend=backend;
+  settings.torrentBackend=backend;
   const before=downloads;
   const [stream]=await client.invoke('search',context);
   assert.equal(stream.backend,backend);
@@ -313,7 +314,7 @@ for (const backend of ['torrentgo','torbox','realdebrid','torrserver']) {
     assert.equal(current.episode,undefined);
     assert.equal(current.progressId,info.progressId);
     assert.deepEqual(info.sourceStream,{backend,hash});
-    assert.equal(info.playlist.length,9);
+    assert.equal(info.playlist.length,backend==='torrentgo'||backend==='torrserver' ? 12 : 9);
     console.log('WebCore page → unknown file:',backend,'OK');
   } finally { await page.close(); }
 }

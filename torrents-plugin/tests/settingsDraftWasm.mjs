@@ -21,14 +21,14 @@ initSync({module:readFileSync(new URL('wasm/potok_core_web_runtime_bg.wasm',dist
 const manifest = JSON.parse(files.get('https://bundle.invalid/manifest.json'));
 const slot = manifest.slots.find(s=>s.slotName==='settings-tabs').id;
 const nodes = node=>[node,...(node.children||[]).flatMap(nodes)];
-const saved = {torrentGoURL:'https://old.invalid',jacredURL:'https://search.invalid',
+const saved = {torrentBackend:'torrentgo',torrentGoURL:'https://old.invalid',jacredURL:'https://search.invalid',
   jacredApiKey:'fixture-search',torrServerUsername:'fixture-user',torrServerPassword:'fixture-pass'};
 
-async function exercise(platform, legacy=false) {
+async function exercise(platform, mode='saved') {
   const core = new WebCore(false);
   const store = new RenderSessionStore();
-  const storage = new Map(Object.entries(saved));
-  if (legacy) {
+  const storage = new Map(mode === 'fresh' ? [] : Object.entries(saved));
+  if (mode === 'legacy') {
     storage.set('torrentBackend','torbox');
     storage.set('torrentGoURL','http://user:fixture-login@old.invalid');
     storage.set('jacredURL','https://search.invalid/path?token=fixture-query');
@@ -62,10 +62,10 @@ async function exercise(platform, legacy=false) {
       if (capability.startsWith('http-')) {
         const url=new URL(payload.url.replace(/^potok-direct:/,''));
         if (url.hostname==='new.invalid') {
-          assert.ok(!payload.headers?.Authorization && !payload.headers?.['x-api-key'],'old credential on new host');
+          assert.doesNotMatch(JSON.stringify(payload), /fixture-/);
         }
         requests.push(url.href);
-        value={status:200,headers:{},data:url.pathname.endsWith('/echo')?'MatriX.152':{CacheSize:1}};
+        value={status:200,headers:{},data:url.pathname.endsWith('/echo')?'MatriX.152':url.pathname.endsWith('/settings')?{CacheSize:1}:[]};
       }
       queue.push(...await core.handle({type:'resolveEffect',pluginInstanceId:e.pluginInstanceId,
         effectId:e.effectId,result:{type:'success',value}}));
@@ -99,8 +99,27 @@ async function exercise(platform, legacy=false) {
     await render();
     requests.length=0;
     assert.equal(field('searchEngineURL'),undefined);
-    if (legacy) {
-      assert.ok(field('jacredURL').props.value==='');
+    if (mode === 'fresh') {
+      assert.equal(field('torrentGoURL'),undefined);
+      assert.equal(field('check-connection'),undefined);
+      assert.equal(field('source-1-type'),undefined);
+      await click('add-source');
+      assert.equal(field('source-1-url').props.value,'');
+      await change('source-1-type','torznab');
+      await change('source-1-url','https://feed.invalid/api');
+      await click('save-settings');
+      assert.deepEqual(JSON.parse(storage.get('torrentSearchSources')),[
+        {type:'torznab',url:'https://feed.invalid/api',apiKey:'',enabled:true},
+      ]);
+      assert.equal(storage.has('torrentBackend'),false);
+      assert.equal(requests.length,0);
+      console.log(platform,'empty install and first source OK');
+      return;
+    }
+    if (mode === 'legacy') {
+      assert.equal(field('source-1-url').props.value,'');
+      await click('check-source-1');
+      assert.equal(requests.length,0);
       for (const [backend,id] of [['torrentgo','torrentGoURL'],['torrserver','torrServerURL']]) {
         await change('torrentBackend',backend);
         assert.ok(field(id).props.value==='');
@@ -112,11 +131,18 @@ async function exercise(platform, legacy=false) {
       return;
     }
     await type('torrentGoURL','http://localhost:8090/');
-    await type('jacredURL','https://new.invalid:9443/path/');
-    await change('jacredApiKey','fixture-replacement');
-    assert.ok(field('jacredApiKey').props.value==='');
-    await change('jacredURL','https://another.invalid:');
-    assert.equal(field('clear-jacredApiKey'),undefined);
+    await type('source-1-url','https://new.invalid:9443/path/');
+    await change('source-1-apiKey','fixture-replacement');
+    assert.equal(field('source-1-apiKey').props.value,'');
+    await change('source-1-url','https://another.invalid:');
+    assert.equal(field('clear-source-1-apiKey'),undefined);
+    await click('add-source');
+    await change('source-2-type','prowlarr');
+    await change('source-2-url','https://second.invalid');
+    await change('source-2-apiKey','fixture-second');
+    await click('toggle-source-2');
+    await click('remove-source-1');
+    assert.ok(field('source-2-apiKey'));
     await change('torrentBackend','torrserver');
     assert.equal(field('torrServerURL').props.value,'');
     await type('torrServerURL','server.invalid:8090');
@@ -124,7 +150,8 @@ async function exercise(platform, legacy=false) {
     assert.equal(requests.length,0);
     await click('cancel-settings');
     assert.equal(field('torrentGoURL').props.value,saved.torrentGoURL);
-    assert.equal(field('jacredURL').props.value,saved.jacredURL);
+    assert.equal(field('source-1-url').props.value,saved.jacredURL);
+    assert.equal(field('source-2-type'),undefined);
     for (const invalid of ['http:','https:/','http://','server:','server:65536','http://999.1.1.1','https://user:fixture-pass@host','https://host/?k=fixture-query']) {
       await change('torrentGoURL',invalid);
       await click('check-connection');
@@ -143,11 +170,15 @@ async function exercise(platform, legacy=false) {
     await type('torrServerURL','https://new.invalid:8443/');
     await click('check-connection');
     assert.deepEqual(requests,['https://new.invalid:8443/echo','https://new.invalid:8443/settings']);
-    await change('jacredURL','https://new.invalid:9443');
+    await change('source-1-url','https://new.invalid:9443');
+    await click('check-source-1');
+    assert.equal(new URL(requests.at(-1)).host,'new.invalid:9443');
     await click('save-settings');
     assert.ok(!storage.get('jacredApiKey')&&!storage.get('torrServerUsername')&&!storage.get('torrServerPassword'));
     assert.equal(storage.get('torrServerURL'),'https://new.invalid:8443/');
-    assert.equal(storage.get('jacredURL'),'https://new.invalid:9443');
+    assert.deepEqual(JSON.parse(storage.get('torrentSearchSources')),[
+      {type:'jacred',url:'https://new.invalid:9443',apiKey:'',enabled:true},
+    ]);
     assert.ok(!field('save-settings'));
     // The host can still be supplying the original config after a successful save.
     requests.length=0;
@@ -160,6 +191,7 @@ async function exercise(platform, legacy=false) {
   } finally {core.free();}
 }
 for (const platform of ['web','androidTv']) {
-  await exercise(platform,true);
+  await exercise(platform,'fresh');
+  await exercise(platform,'legacy');
   await exercise(platform);
 }

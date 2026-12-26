@@ -13,7 +13,7 @@ test('sidecar attachment keeps integer and fractional episode tracks separate', 
 test('ARM playback identity preserves external track parameters', async () => {
   const hash = 'a'.repeat(40);
   const result = await getPlaybackInfo({
-    stream: { hash },
+    stream: { hash, backend: 'torrentgo' },
     episode: {
       id: '1', episodeId: 'ep', workId: 'work', title: 'Episode',
       url: `https://torrent.test/api/torrents/${hash}/files/1/hls/master.m3u8?xa=3&xs=4`,

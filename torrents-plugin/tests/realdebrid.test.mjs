@@ -39,8 +39,8 @@ test('health uses Bearer only in headers and checks premium access', async () =>
   assert.equal(call.url, base + '/user');
   assert.equal(call.headers.Authorization, 'Bearer test-secret');
   assert.ok(call.timeout > 0 && call.timeout === call.timeoutMs);
-  await assert.rejects(rd.health(), /premium/i);
-  await assert.rejects(createBackend({ config: {} }).health(), /token/i);
+  await assert.rejects(rd.health(), {reason:'auth'});
+  await assert.rejects(createBackend({ config: {} }).health(), {reason:'unconfigured'});
 });
 
 test('search only lists personal tasks; missing, in-progress and linkless results stay unknown', async () => {
@@ -83,8 +83,8 @@ test('explicit choice adds once, waits for metadata, selects video IDs and waits
 });
 
 test('does not select files in an existing task or add when at active limit', async () => {
-  for (const rd of [fake([{ ...task, status: 'waiting_files_selection' }]), fake([], { nb: 3, limit: 3 })]) {
-    await assert.rejects(rd.resolveFiles({ magnet, hash }), /selection|limit/i);
+  for (const [rd,reason] of [[fake([{ ...task, status: 'waiting_files_selection' }]),'pending'], [fake([], { nb: 3, limit: 3 }),'limit']]) {
+    await assert.rejects(rd.resolveFiles({ magnet, hash }), {service:'realdebrid',reason});
     assert.ok(rd.calls.every(c => c.method === 'GET'));
   }
 });
@@ -102,11 +102,11 @@ test('rejects ambiguous links, wrong task, terminal status or unrelated file bef
 test('limits stop requests; transport and API errors never expose secrets or URLs', async () => {
   const rd = fake({ status: 429, data: { error_code: 34, error: download } });
   assert.deepEqual(await rd.checkCache([hash]), { [hash]: 'unknown' });
-  await assert.rejects(rd.health(), /limit/i);
+  await assert.rejects(rd.health(), {reason:'limit'});
   assert.equal(rd.calls.length, 1);
   for (const failure of [new Error(`test-secret ${download}`), { status: 401, data: '{"error_code":8}' },
     new Error('HTTP_429'), `invalid JSON test-secret ${download}`]) {
-    await assert.rejects(fake(failure).health(), e => /^Real-Debrid:/.test(e.message) && !/test-secret|https/.test(e.message));
+    await assert.rejects(fake(failure).health(), e => e.service==='realdebrid' && !/test-secret|https/.test(e.message));
   }
 });
 
@@ -115,15 +115,17 @@ test('later pages can confirm a hit; partial scans preserve known matches but ne
   const rd = fake(page, [{ ...task, hash: other }], page, new Error('offline'), page, new Error('offline'));
   assert.deepEqual(await rd.checkCache([hash, other]), { [hash]: 'cached', [other]: 'cached' });
   assert.match(rd.calls[1].url, /page=2/);
-  assert.deepEqual(await rd.checkCache([hash, other]), { [hash]: 'cached', [other]: 'unknown' });
-  await assert.rejects(rd.resolveFiles({ hash: other }), /request failed/);
+  const warnings=[];
+  assert.deepEqual(await rd.checkCache([hash, other],e=>warnings.push(e.reason)), { [hash]: 'cached', [other]: 'unknown' });
+  assert.deepEqual(warnings,['network']);
+  await assert.rejects(rd.resolveFiles({ hash: other }), {reason:'network'});
   assert.ok(rd.calls.every(c => c.method === 'GET'));
 });
 
 test('an add response pointing to an old failed task cannot authorize editing it', async () => {
   const rd = fake([{ ...task, status: 'dead' }], { nb: 0, limit: 3 }, { status: 201, data: { id: task.id } },
     { ...info, status: 'waiting_files_selection' }, { status: 204 });
-  await assert.rejects(rd.resolveFiles({ hash, magnet }), /existing/i);
+  await assert.rejects(rd.resolveFiles({ hash, magnet }), {reason:'invalid'});
   assert.ok(rd.calls.every(c => !c.url.includes('selectFiles')));
 });
 
@@ -131,7 +133,7 @@ test('refuses duplicate links and an unrestricted file with a different name', a
   const rd = fake([task], info, { ...info, links: [links[0], links[0]] }, info,
     { filename: 'wrong.mp4', download, filesize: 80 });
   const result = await rd.resolveFiles({ hash, magnet });
-  await assert.rejects(rd.resolvePlayback({ ...result, file }), /ambiguous/i);
+  await assert.rejects(rd.resolvePlayback({ ...result, file }), {reason:'invalid'});
   assert.ok(rd.calls.every(c => c.method === 'GET'));
-  await assert.rejects(rd.resolvePlayback({ ...result, file }), /invalid download/i);
+  await assert.rejects(rd.resolvePlayback({ ...result, file }), {reason:'invalid'});
 });

@@ -2,7 +2,7 @@ import { PotokSDK } from 'potok-sdk';
 import './i18n.js';
 import { registerTorrentUI } from './ui/index.js';
 import { registerSidebarStatus } from './utils/status.js';
-import { search } from './data/search.js';
+import { search, searchSetup } from './data/search.js';
 import { getEpisodes } from './data/episodes.js';
 import { getSeasonsMetadata, saveSeasonOverride, clearSeasonOverride, saveFileOverride, clearFileOverride, saveEpisodeBinding } from './data/overrides.js';
 import { getPlaybackInfo, getPlaybackMetadata, refreshStreamUrl, resumePlayback } from './data/playback.js';
@@ -27,10 +27,10 @@ const provider = {
 };
 // A watch route can resolve as soon as the source appears, even with an
 // older saved manifest that doesn't declare the extension page.
-const page = registerTorrentUI(provider);
+const page = registerTorrentUI({...provider,searchSetup});
 PotokSDK.streams.registerStreamSource(provider);
 
-// Sidebar status service (SearchEngine / TorrentGo health) + search-source settings.
+// Sidebar service status and settings.
 registerSidebarStatus();
 
 // Older hosts do not advertise the page contract; keep their native route.

@@ -1,6 +1,6 @@
 import { PotokSDK } from 'potok-sdk';
 import { cleanHash } from '../utils/hash.js';
-import { resolveJacredUrl, resolveJacredApiKey } from '../utils/config.js';
+import { issue, requestIssue, responseIssue } from '../utils/issues.js';
 import { TorrentParser } from '../utils/parser.js';
 import { get } from '../utils/http.js';
 
@@ -82,14 +82,8 @@ function mapJacredItem(item) {
 }
 
 // --- JacRed search -------------------------------------------------------------
-export async function search(query, onProgress) {
-  const configuredUrl = await resolveJacredUrl();
-  const apiKey = await resolveJacredApiKey();
-  // Match the settings form's default, but never move a key to another host.
-  if (!configuredUrl && apiKey) {
-    throw new Error(PotokSDK.i18n.t('potok-torrents:errors.noJacredUrl'));
-  }
-  const jacredUrl = configuredUrl || 'https://jacred.stream';
+export async function search({url:jacredUrl,apiKey,label}, query) {
+  if (!jacredUrl) throw issue(label,'unconfigured');
   const queryTitle = query.title || '';
   if (!queryTitle) return [];
 
@@ -103,9 +97,7 @@ export async function search(query, onProgress) {
     // pending. Reject inside the provider before handing any key to the host.
     const grants = PotokSDK.runtime.context?.permissions;
     if (!Array.isArray(grants) || !grants.includes('http-direct') || !grants.includes('http-proxy')) {
-      const error = new Error('JacRed requires http-proxy and http-direct');
-      error.code = 'JACRED_PERMISSION';
-      throw error;
+      throw issue(label,'permission');
     }
     headers['x-api-key'] = apiKey;
   }
@@ -115,30 +107,25 @@ export async function search(query, onProgress) {
     response = apiKey
       ? await PotokSDK.http.request({url,method:'GET',headers,directOnly:true,timeoutMs:30_000})
       : await get(url, headers, 30_000);
-  } catch {
-    throw new Error(PotokSDK.i18n.t('potok-torrents:errors.backendUnavailable'));
+  } catch (error) {
+    throw requestIssue(label,error);
   }
 
-  if (response.status !== 200) {
-    throw new Error(PotokSDK.i18n.t('potok-torrents:errors.jacredError', { status: response.status }));
+  if (response?.status !== 200) {
+    throw responseIssue(label,response?.status);
   }
 
   let items;
   try {
     const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
-    items = Array.isArray(data) ? data : (data?.results || data?.items || []);
+    if (data?.error || data?.success === false) throw issue(label,'invalid');
+    items = Array.isArray(data) ? data : (data?.results ?? data?.items);
   } catch {
-    throw new Error(PotokSDK.i18n.t('potok-torrents:errors.jacredParseError'));
+    throw issue(label,'invalid');
   }
-
-  if (!Array.isArray(items) || items.length === 0) return [];
-
-  // Map JacRed items to RawStreamPayload format
-  const mapped = items.filter(Boolean).map(mapJacredItem);
-
-  if (typeof onProgress === 'function') {
-    onProgress(mapped);
-  }
-
-  return mapped;
+  if (!Array.isArray(items)) throw issue(label,'invalid');
+  const valid = items.filter(item => [item?.title,item?.name,item?.magnet,item?.url]
+    .some(value => typeof value === 'string' && value.trim()));
+  if (items.length && !valid.length) throw issue(label,'invalid');
+  return valid.map(mapJacredItem);
 }

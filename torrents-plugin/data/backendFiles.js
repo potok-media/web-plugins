@@ -1,4 +1,5 @@
-import { backendError, withBackend } from '../backends/index.js';
+import { withBackend } from '../backends/index.js';
+import { issue } from '../utils/issues.js';
 import { cleanHash, streamHash } from '../utils/hash.js';
 
 // Provider context is valid only in this runtime and for the same account.
@@ -28,13 +29,13 @@ export function sourceForContext(stream, context) {
   }
   const [hash] = hashes;
   const [backend='torrentgo'] = backends;
-  if (!hash || hashes.size !== 1 || backends.size > 1) throw backendError();
+  if (!hash || hashes.size !== 1 || backends.size > 1) throw issue('','invalid');
   return {backend,hash,title:context.title || stream?.title || ''};
 }
 
 function fileId(name, file) {
   const id = String(file.id);
-  if (file.id == null || !/^[\w.-]{1,108}$/.test(id)) throw backendError();
+  if (file.id == null || !/^[\w.-]{1,108}$/.test(id)) throw issue(name,'invalid');
   return `${name}.${id}`;
 }
 
@@ -51,12 +52,12 @@ async function loadFiles(backend, name, config, stream, hash) {
   const magnet = name === 'torrserver' && cleanHash(stream.magnet) === hash
     ? stream.magnet : `magnet:?xt=urn:btih:${hash}`;
   const promise = backend.resolveFiles({ magnet, hash, title: stream.title || '' }).then(result => {
-    if (cleanHash(result.hash) !== hash || !Array.isArray(result.items)) throw backendError();
+    if (cleanHash(result?.hash) !== hash || !Array.isArray(result.items)) throw issue(name,'invalid');
     const byId = new Map();
     for (const file of result.items) {
       if (!video.test(file?.path)) continue;
       const id = fileId(name, file);
-      if (byId.has(id)) throw backendError();
+      if (byId.has(id)) throw issue(name,'invalid');
       byId.set(id, file);
     }
     return { byId, context: result.context };
@@ -75,7 +76,7 @@ async function loadFiles(backend, name, config, stream, hash) {
 export async function inspectFiles(name, stream) {
   const hash = streamHash(stream);
   const magnetHash = cleanHash(stream.magnet);
-  if (!hash || (magnetHash && magnetHash !== hash)) throw backendError();
+  if (!hash || (magnetHash && magnetHash !== hash)) throw issue(name,'invalid');
   return withBackend(name, async (backend, config) => {
     const { byId } = await loadFiles(backend, name, config, stream, hash);
     const items = Array.from(byId, ([id, file]) => ({
@@ -88,22 +89,22 @@ export async function inspectFiles(name, stream) {
 export async function resolveFile(name, stream, id) {
   const hash = streamHash(stream);
   if (!hash || typeof id !== 'string' || !id.startsWith(`${name}.`)
-      || !/^[\w.-]{1,108}$/.test(id.slice(name.length + 1))) throw backendError();
+      || !/^[\w.-]{1,108}$/.test(id.slice(name.length + 1))) throw issue(name,'invalid');
   return withBackend(name, async (backend, config) => {
     // Only getEpisodes may start or inspect a task. A stale playlist must not
     // re-add a torrent after a logout, host restart or account switch.
     const release = releases.get(`${name}:${hash}`);
-    if (!sameAccount(release, config)) throw backendError();
+    if (!sameAccount(release, config)) throw issue(name,'invalid');
     const { byId, context } = await release.promise;
     const file = byId.get(String(id));
-    if (!file) throw backendError();
+    if (!file) throw issue(name,'invalid');
     const { streamUrl, streamType, headers, subtitles } = await backend.resolvePlayback({ hash, file, context });
-    if (!/^https?:\/\/[^/@\s\\?#]+(?:[/?]|$)/i.test(streamUrl)) throw backendError();
+    if (!/^https?:\/\/[^/@\s\\?#]+(?:[/?]|$)/i.test(streamUrl)) throw issue(name,'invalid');
     if (name === 'torrserver') {
       let base = config.torrServerURL.trim().replace(/\/+$/, '');
       if (!base.includes('://')) base = `http://${base}`;
-      if (!streamUrl.startsWith(`${base}/`)) throw backendError();
-    } else if (!/^https:\/\//i.test(streamUrl)) throw backendError();
+      if (!streamUrl.startsWith(`${base}/`)) throw issue(name,'invalid');
+    } else if (!/^https:\/\//i.test(streamUrl)) throw issue(name,'invalid');
     return {
       streamUrl, streamType: streamType || (/\.(mkv|mk3d)$/i.test(file.path) ? 'mkv' : undefined),
       ...(headers && name === 'torrserver' && { headers }), ...(subtitles && { subtitles }),

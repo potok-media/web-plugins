@@ -8,6 +8,9 @@ import { search } from '../data/search.js';
 import { TorrentParser } from '../utils/parser.js';
 
 const hash = 'a'.repeat(40);
+PotokSDK.storage.local.getItem = async key => ({
+  torrentBackend:'torrentgo', torrentGoURL:'https://torrent.test', jacredURL:'https://jacred.test',
+})[key] ?? null;
 const stream = { hash, title: 'Show Season 1' };
 const context = { type: 'tv', tmdbId: 42, workId: 'work', media:{
   titleId:'work',mediaId:'group',type:'series',parts:[{
@@ -70,18 +73,16 @@ function mockEpisodeTransport({
   return calls;
 }
 
-test('SearchEngine keeps unparsed releases and independent quality tags in a mixed batch', async t => {
+test('JacRed keeps unparsed releases and independent quality tags in a mixed batch', async t => {
   const parse = TorrentParser.extractSeasonEpisode;
   t.mock.method(TorrentParser, 'extractSeasonEpisode', title => {
     if (title.includes('opaque')) throw new Error('parser');
     return parse(title);
   });
-  PotokSDK.http.stream = async (_, chunk) => {
-    chunk(JSON.stringify({type:'batch',results:[
-      {id:hash,title:'Show opaque 1080p'}, {id:'b'.repeat(40),title:'Show S02E03'},
-    ]}) + '\n');
-    return response(null);
-  };
+  PotokSDK.http.request = async () => response([
+    {magnet:`magnet:?xt=urn:btih:${hash}`,title:'Show opaque 1080p'},
+    {magnet:`magnet:?xt=urn:btih:${'b'.repeat(40)}`,title:'Show S02E03'},
+  ]);
   const rows = await search({title:'Show', type:'tv',season:2});
   assert.deepEqual(rows.map(row=>row.season),[undefined,2]);
   assert.equal(rows[0].resolution,'1080p');
@@ -228,13 +229,36 @@ test('single-file releases preserve the real TorrentGo file id and external trac
   assert.match(playback.streamUrl, /files\/7\/hls\/master\.m3u8\?xa=8&xs=9$/);
 });
 
-test('zero playable files is an explicit empty inspection result', async () => {
+test('zero playable files reports the service and noVideo', async () => {
   mockEpisodeTransport({ files: [] });
+  await assert.rejects(getEpisodes(stream,context),{service:'torrentgo',reason:'noVideo'});
+});
 
-  const result = await getEpisodes(stream, context);
+test('TorrentGo transport, HTTP and malformed responses cannot leak secrets', async () => {
+  for (const [result,reason,status] of [
+    [new Error('HTTP_TIMEOUT private-secret'),'timeout'],
+    [new Error('offline private-secret'),'network'],
+    [response('private-secret',503),'http',503],
+    [response('private-secret'),'invalid'],
+    [response({items:[null]}),'invalid'],
+  ]) {
+    PotokSDK.http.request = async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    };
+    await assert.rejects(getEpisodes(stream,context),error=>{
+      assert.equal(error.service,'torrentgo');
+      assert.equal(error.reason,reason);
+      if (status) assert.equal(error.status,status);
+      assert.doesNotMatch(error.stack+JSON.stringify(error),/private-secret/);
+      return true;
+    });
+  }
+});
 
-  assert.deepEqual(result.episodes, []);
-  assert.equal(result.emptyMessage, 'potok-torrents:errors.noMediaFiles');
+test('synchronous SDK rejection cannot expose the TorrentGo URL', async () => {
+  PotokSDK.http.request = () => { throw new Error('HTTP_403 https://private.test/secret'); };
+  await assert.rejects(getEpisodes(stream,context), {service:'torrentgo',reason:'auth',status:403});
 });
 
 test('save scoped anchor, bind against SDK data and clear without a layout request', async () => {
@@ -304,46 +328,26 @@ test('manual mapping rejects wrong work, scope or a target without entryId befor
   assert.deepEqual(calls, []);
 });
 
-test('search forwards host catalogue titles without an ARM metadata request or numeric season restriction', async () => {
-  PotokSDK.http.request = async ({ url }) => { throw new Error(`Unexpected metadata request ${url}`); };
-  const posted = [];
-  PotokSDK.http.stream = async ({ body }, onChunk) => {
-    posted.push(body);
-    onChunk(`${JSON.stringify({ type: 'batch', results: [{ id: hash, title: 'Completely Different Alias S07E01' }] })}\n`);
-    return response(null);
+test('JacRed uses the catalogue title without metadata requests or season restriction', async () => {
+  const urls = [];
+  PotokSDK.http.request = async ({url}) => {
+    urls.push(url);
+    return response([{magnet:`magnet:?xt=urn:btih:${hash}`,title:'Completely Different Alias S07E01'}]);
   };
   const result = await search({ ...context, media:undefined, title: 'Canonical Show',
     searchAliases: ['Completely Different Alias'], year: 2023, season: 2 });
-  assert.equal(posted[0].title, 'Canonical Show');
-  assert.deepEqual(posted[0].aliases, ['Canonical Show', 'Completely Different Alias']);
-  assert.equal(posted[0].year, '2023');
-  assert.equal(posted[0].id, undefined);
-  assert.equal(posted[0].season, undefined);
+  assert.deepEqual(urls,['https://jacred.test/api/v1.0/torrents?search=Canonical%20Show']);
   assert.equal(result.length, 1);
   assert.equal(result[0].season, 7);
 });
 
 test('concurrent searches retain the metadata supplied for each work', async () => {
-  PotokSDK.http.request = async () => { throw new Error('Search must use the supplied metadata'); };
-  const posted = [];
-  PotokSDK.http.stream = async ({ body }) => { posted.push(body); return response(null); };
-  await Promise.all([
+  PotokSDK.http.request = async ({url}) => response([{title:new URL(url).searchParams.get('search')}]);
+  const results = await Promise.all([
     search({ title: 'first title', searchAliases: ['first alias'], type: 'tv', workId: 'first' }),
     search({ title: 'second title', searchAliases: ['second alias'], type: 'tv', workId: 'second' }),
   ]);
-  assert.deepEqual(posted.map((body) => [body.workId, body.title, body.aliases]), [
-    ['first', 'first title', ['first title', 'first alias']],
-    ['second', 'second title', ['second title', 'second alias']],
-  ]);
-});
-
-test('unsupported streaming endpoint falls back to buffered search', async () => {
-  PotokSDK.http.stream = async () => response(null, 404);
-  PotokSDK.http.request = async ({ url }) => {
-    assert.equal(url, 'https://search.test/api/v1/torrents/search');
-    return response({ results: [{ id: hash, title: 'Show S01' }] });
-  };
-  assert.equal((await search({ title: 'Show', type: 'tv', tmdbId: 42 })).length, 1);
+  assert.deepEqual(results.map(([row])=>row.title),['first title','second title']);
 });
 
 test('playback preserves canonical joined targets and never fabricates S1E1', async () => {

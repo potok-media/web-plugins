@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PotokSDK, registrations } from './fixtures/sdk.mjs';
-import { resolveJacredApiKey } from '../utils/config.js';
+import { reviewedPermissions } from './fixtures/permissions.mjs';
+import * as config from '../utils/config.js';
 
 const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
 const local = new Map([['jacredApiKey', 'private-search'], ['torboxApiKey', 'private-box'],
-  ['searchSource', 'potok'], ['searchEngineURL', 'https://engine.test'],
+  ['torrentBackend', 'torrentgo'], ['torrentGoURL', 'https://torrent.test'],
+  ['searchSource', 'jacred'], ['jacredURL', 'https://search.test'],
   ['torrServerURL', 'https://old.test'], ['torrServerUsername', 'private-user'], ['torrServerPassword', 'private-pass']]);
 const trees = [];
 const messages = [];
+PotokSDK.runtime.context.permissions = reviewedPermissions;
 let translations;
 PotokSDK.i18n.registerTranslations = bundles => { translations = bundles; };
 await import('../i18n.js');
@@ -84,17 +87,44 @@ test('TV keeps native labels and focusable controls without a second copy of the
   }
 });
 
+test('first install starts with no player, address or sources', async () => {
+  const before = new Map(local);
+  const runtime = PotokSDK.runtime.context.config;
+  local.clear();
+  PotokSDK.runtime.context.config = {};
+  try {
+    const fresh = await import('../settings/ui.js?fresh');
+    await fresh.initSettings(async () => ({}));
+    assert.equal(field('torrentBackend').selected, '');
+    assert.ok(field('add-source'));
+    assert.equal(field('source-1-type'), undefined);
+    assert.equal(field('check-connection'), undefined);
+    assert.equal(field('save-settings'), undefined);
+    await change('torrentBackend', 'torrentgo');
+    assert.equal(field('torrentGoURL').value, '');
+    await click('add-source');
+    assert.equal(field('source-1-type').selected, '');
+    assert.equal(field('source-1-url').value, '');
+    await click('save-settings');
+    assert.equal(local.size, 0);
+  } finally {
+    PotokSDK.runtime.context.config = runtime;
+    before.forEach((v,k) => local.set(k,v));
+    trees.push(slot.render().layout);
+  }
+});
+
 test('settings tab preserves search and TorrentGo, with no backend credentials in config or layouts', () => {
   assert.equal(slot.slotName, 'settings-tabs');
   assert.ok(manifest.slots.some(s => s.id === slot.id && s.slotName === slot.slotName));
   assert.equal(field('torrentBackend').selected, 'torrentgo');
-  assert.deepEqual(field('torrentBackend').options.map(o => o.value), ['torrentgo', 'torrserver', 'torbox', 'realdebrid']);
+  assert.deepEqual(field('torrentBackend').options.map(o => o.value), ['', 'torrentgo', 'torrserver', 'torbox', 'realdebrid']);
   assert.equal(field('torrentGoURL').value, 'https://torrent.test');
   assert.equal(field('searchSource'), undefined);
   assert.equal(field('searchEngineURL'), undefined);
   assert.doesNotMatch(JSON.stringify(slot.render()), /engine\.test|searchSourcePotok|SearchEngine/i);
-  assert.ok(field('use-jacred'));
-  assert.equal(field('jacredApiKey').inputType, 'password');
+  assert.deepEqual(field('source-1-type').options.map(o => o.value), ['', 'jacred', 'prowlarr', 'jackett', 'torznab']);
+  assert.equal(field('source-1-apiKey').inputType, 'password');
   for (const key of ['torrServerUsername', 'torrServerPassword', 'torboxApiKey', 'realDebridToken']) {
     assert.equal(manifest.config?.[key], undefined);
     assert.equal(field(key), undefined);
@@ -106,8 +136,8 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   const before = new Map(local);
   assert.equal(field('save-settings'), undefined);
   await change('torrentGoURL', 'https://draft.test');
-  await click('use-jacred');
-  await change('jacredURL', 'https://draft-search.test');
+  await click('add-source');
+  await change('source-1-url', 'https://draft-search.test');
   await change('torrentBackend', 'torbox');
   await change('torboxApiKey', 'private-new');
   trees.push(slot.render().layout);
@@ -116,11 +146,12 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   assert.equal(nodes().filter(n => n.id === 'save-settings').length, 1);
   await change('torrentBackend', 'torrentgo');
   assert.equal(field('torrentGoURL').value, 'https://draft.test');
-  assert.equal(field('jacredURL').value, 'https://draft-search.test');
+  assert.equal(field('source-1-url').value, 'https://draft-search.test');
   assert.deepEqual(local, before);
   await click('cancel-settings');
   assert.equal(field('torrentGoURL').value, 'https://torrent.test');
-  assert.ok(field('use-jacred'));
+  assert.equal(field('source-1-url').value, 'https://search.test');
+  assert.equal(field('source-2-type'), undefined);
   assert.equal(field('save-settings'), undefined);
   assert.deepEqual(local, before);
 });
@@ -130,7 +161,7 @@ test('URL fields round-trip drafts without validating, normalizing or saving eac
   try {
     for (const [id,address] of [
       ['torrentGoURL','http://localhost:8090/'],
-      ['jacredURL','https://search.test:8443/path/'],
+      ['source-1-url','https://search.test:8443/path/'],
       ['torrServerURL','[::1]:8090'],
     ]) {
       if (id==='torrServerURL') await change('torrentBackend','torrserver');
@@ -149,10 +180,10 @@ test('a failed URL submission keeps the draft and blocks every storage write', a
   const before = new Map(local);
   try {
     for (const draft of ['https:', 'https://', 'host:', 'host:65536','http://[:::]:8080']) {
-      await change('jacredURL',draft);
+      await change('source-1-url',draft);
       await click('save-settings');
       assert.deepEqual(local,before);
-      assert.equal(field('jacredURL').value,draft);
+      assert.equal(field('source-1-url').value,draft);
       assert.ok(field('save-settings'));
     }
   } finally { if (field('cancel-settings')) await click('cancel-settings'); }
@@ -164,8 +195,7 @@ test('save commits all changes once; removal can be cancelled', async () => {
   await change('realDebridToken', 'private-token');
   await click('save-settings');
   assert.equal(styled('footer').length, 0);
-  assert.equal(local.get('searchSource'), 'potok');
-  assert.equal(local.get('searchEngineURL'), 'https://engine.test');
+  assert.equal(local.get('jacredApiKey'), 'private-search');
   assert.equal(local.get('torrentBackend'), 'realdebrid');
   assert.equal(local.get('realDebridToken'), 'private-token');
   await click('clear-realDebridToken');
@@ -209,9 +239,9 @@ test('TorrServer refuses unsafe URLs and never checks a different server with ol
 test('connection check only reports sanitized outcomes', async () => {
   for (const [response, expected] of [
     [{ configured: false, online: false }, 'backendNotConfigured'],
-    [{ configured: true, online: false, status: 401 }, 'backendUnauthorized'],
+    [{ configured: true, online: false, status: 401 }, 'TorrServer.*401.*Доступ запрещён'],
     [{ configured: true, online: true }, 'connected'],
-    [new Error('private-error'), 'backendUnavailable'],
+    [new Error('private-error'), 'TorrServer.*Проверьте адрес сервиса'],
   ]) {
     result = response;
     await click('check-connection');
@@ -220,28 +250,75 @@ test('connection check only reports sanitized outcomes', async () => {
   assert.doesNotMatch(JSON.stringify(messages), /private-/);
 });
 
-test('JacRed key cannot follow a server change and remains removable before saving', async () => {
-  await click('use-jacred');
-  await change('jacredURL', 'https://new.test');
+test('source checks and saves never reuse a key after changing type or endpoint', async () => {
+  const requests = [];
+  PotokSDK.http.request = async request => {
+    requests.push(request);
+    return { status: 200, data: [] };
+  };
+  await change('source-1-type', 'jackett');
+  assert.equal(field('clear-source-1-apiKey'), undefined);
+  await change('source-1-apiKey', 'private-replacement');
+  await change('source-1-url', 'https://new.test');
+  await change('source-1-type', 'jacred');
+  await click('check-source-1');
+  assert.ok(requests.some(r => r.url.includes('new.test')));
+  assert.doesNotMatch(JSON.stringify(requests), /private-/);
+  assert.match(JSON.stringify(trees.at(-1)), /connected/);
   assert.equal(local.get('jacredApiKey'), 'private-search');
   await click('save-settings');
-  assert.equal(local.has('jacredApiKey'), false);
-  assert.equal(local.get('jacredURL'), 'https://new.test');
-  assert.equal(local.get('searchSource'), 'jacred');
-  assert.equal(local.get('searchEngineURL'), 'https://engine.test');
-  assert.equal(field('use-jacred'), undefined);
+  assert.deepEqual(await config.resolveSources(), [
+    { type: 'jacred', url: 'https://new.test', apiKey: '', enabled: true },
+  ]);
+  assert.doesNotMatch(JSON.stringify([slot.render(), trees, messages]), /private-/);
+});
+
+test('a failed source check reports localized details without leaking the request or saving', async () => {
+  const before = new Map(local);
+  PotokSDK.http.request = async () => ({ status: 401, data: 'private-response' });
+  await change('source-1-apiKey', 'private-test');
+  await click('check-source-1');
+  assert.match(JSON.stringify(trees.at(-1)), /Доступ запрещён/);
+  assert.doesNotMatch(JSON.stringify([trees, messages]), /private-/);
+  assert.deepEqual(local, before);
+  await click('cancel-settings');
+});
+
+test('duplicate sources retain their own keys and enabled states after removing a sibling', async () => {
+  await click('add-source');
+  const id = nodes().find(n => n.type === 'Select' && n.selected === '').id.replace(/-type$/, '');
+  await change(`${id}-type`, ['jacred']);
+  await change(`${id}-url`, 'https://second.test');
+  await change(`${id}-apiKey`, 'private-second');
+  await click(`toggle-${id}`);
+  assert.match(JSON.stringify(trees.at(-1)), /JacRed #1/);
+  assert.match(JSON.stringify(trees.at(-1)), /JacRed #2/);
+  await click('save-settings');
+  const second = { type: 'jacred', url: 'https://second.test', apiKey: 'private-second', enabled: false };
+  assert.equal((await config.resolveSources()).length, 2);
+  await click('remove-source-1');
+  await click(`toggle-${id}`);
+  await click('cancel-settings');
+  assert.ok(field('source-1-type'));
+  await click('remove-source-1');
+  await click('save-settings');
+  assert.deepEqual(await config.resolveSources(), [second]);
+  await click(`clear-${id}-apiKey`);
+  await click(`toggle-${id}`);
+  await click('save-settings');
+  assert.deepEqual(await config.resolveSources(), [{ ...second, enabled: true, apiKey: '' }]);
   assert.doesNotMatch(JSON.stringify([slot.render(), trees, messages]), /private-/);
 });
 
 test('legacy manifest labels still resolve without promoting SearchEngine or season correction', () => {
   for (const lang of ['en', 'ru']) {
     const bundle = translations[lang]['potok-torrents'];
-    assert.match(bundle.settings.useJacred, /JacRed/);
+    assert.ok(bundle.settings.addSource);
     assert.equal(bundle.ui.correctSeason, undefined);
     for (const group of Object.values(bundle)) {
       for (const text of Object.values(group)) assert.doesNotMatch(text, /SearchEngine/i);
     }
-    for (const item of [...Object.values(manifest.config), ...manifest.config.searchSource.options]) {
+    for (const item of Object.values(manifest.config ?? {})) {
       const [group, key] = item.label.split(':')[1].split('.');
       assert.ok(bundle[group][key], item.label);
     }
@@ -256,14 +333,15 @@ test('both languages cover cache and personal account states separately', () => 
   }
 });
 
-test('a stale JacRed key from a legacy config cannot follow a new endpoint', async () => {
+test('deleting every source overrides a stale runtime snapshot', async () => {
   PotokSDK.runtime.context.config.jacredApiKey = 'private-legacy';
-  await change('jacredURL', 'https://other.test');
+  PotokSDK.runtime.context.config.jacredURL = 'https://legacy.test';
+  await nodes().find(n => /^remove-source-/.test(n.id)).onClick();
   await click('save-settings');
-  assert.equal(local.get('jacredURL'), 'https://other.test');
-  assert.equal(await resolveJacredApiKey(), '');
+  assert.deepEqual(await config.resolveSources(), []);
   assert.doesNotMatch(JSON.stringify(trees.at(-1)), /private-/);
   delete PotokSDK.runtime.context.config.jacredApiKey;
+  delete PotokSDK.runtime.context.config.jacredURL;
   assert.equal(field('cancel-settings'), undefined);
 });
 
@@ -305,7 +383,7 @@ test('new SDK receives one page, native rows, safe keywords and a working reset 
     assert.ok(!page.props.keywords.some(keyword => /^(Potok|SearchEngine)$/i.test(keyword)));
     assert.equal(field('searchSource'), undefined);
     assert.equal(field('searchEngineURL'), undefined);
-    assert.ok(field('jacredURL'));
+    assert.ok(field('add-source'));
     assert.deepEqual(page.children.map(s => s.type), ['SettingsSection', 'SettingsSection']);
     assert.deepEqual(page.children.map(s => s.props.title), ['potok-torrents:settings.playback', 'potok-torrents:settings.search']);
     assert.ok(page.children.every(section => section.children.every(row => row.type === 'SettingsRow' && row.props.label)));

@@ -2,23 +2,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PotokSDK } from 'potok-sdk';
-import { resolveJacredApiKey, resolveJacredUrl, resolveSearchEngineUrl, resolveSearchSource, resolveTorrUrl } from '../utils/config.js';
+import { resolveJacredApiKey, resolveJacredUrl, resolveSearchEngineUrl, resolveTorrUrl } from '../utils/config.js';
 
-test('manifest exposes the complete JacRed configuration contract', async () => {
+test('manifest supplies no server, player or search defaults', async () => {
   const manifest = JSON.parse(await readFile(
     new URL('../manifest.json', import.meta.url),
     'utf8',
   ));
 
-  assert.equal(manifest.config.searchSource.default, 'jacred');
-  assert.equal(manifest.config.searchSource.layoutRow, 'search-source');
-  assert.equal(manifest.config.jacredURL.type, 'string');
-  assert.equal(manifest.config.jacredURL.default, 'https://jacred.stream');
-  assert.equal(manifest.config.jacredURL.layoutRow, 'search-source');
-  assert.equal(manifest.config.searchEngineURL.default, '');
-  assert.equal(manifest.config.searchEngineURL.layoutRow, 'search-source');
-  assert.equal(manifest.config.jacredApiKey.type, 'string');
-  assert.equal(manifest.config.jacredApiKey.default, '');
+  assert.ok(Object.values(manifest.config).every(field => !field.default));
+  assert.equal(manifest.config.searchEngineURL, undefined);
+  assert.equal(manifest.config.searchSource, undefined);
 });
 
 test('settings keep host styles; only the extension page injects CSS', async () => {
@@ -27,7 +21,7 @@ test('settings keep host styles; only the extension page injects CSS', async () 
   assert.doesNotMatch(await readFile(new URL('../settings/ui.js', import.meta.url), 'utf8'), /injectHostCss/);
 });
 
-test('TV defaults, Web profile fallback and local overrides remain independent', async t => {
+test('TV and Web require explicit configuration, including when a profile has a player URL', async t => {
   const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url)));
   const config = Object.fromEntries(Object.entries(manifest.config).map(([k, v]) => [k, v.default]));
   const local = new Map();
@@ -35,21 +29,19 @@ test('TV defaults, Web profile fallback and local overrides remain independent',
   const previous = PotokSDK.runtime.context.config;
   t.after(() => { PotokSDK.runtime.context.config = previous; });
   PotokSDK.runtime.context.config = config;
-  assert.equal(await resolveSearchSource(), 'jacred');
-  assert.equal(await resolveJacredUrl(), 'https://jacred.stream');
-  assert.equal(await resolveTorrUrl(), 'https://torrent.potok.rip');
+  assert.equal(await resolveJacredUrl(), '');
+  assert.equal(await resolveTorrUrl(), '');
   assert.equal(await resolveSearchEngineUrl(), '');
   config.playerServerURL = 'https://profile.test';
   config.searchEngineURL = 'https://search.test';
   config.jacredApiKey = 'fixture';
-  assert.equal(await resolveTorrUrl(), 'https://profile.test');
+  assert.equal(await resolveTorrUrl(), '');
   assert.equal(await resolveSearchEngineUrl(), 'https://search.test');
   assert.equal(await resolveJacredApiKey(), 'fixture');
   local.set('searchSource', 'potok');
   local.set('torrentGoURL', 'https://local.test/');
   local.set('searchEngineURL', 'local.test/search');
   local.set('jacredApiKey', '');
-  assert.equal(await resolveSearchSource(), 'potok');
   assert.equal(await resolveTorrUrl(), 'https://local.test');
   local.set('torrentGoURL', 'localhost:8090///');
   assert.equal(await resolveTorrUrl(), 'http://localhost:8090');

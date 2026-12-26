@@ -47,7 +47,7 @@ const pending = {query:{...query,q:''},streamPage,loadingMediaDetails:true};
 const ok = value=>({type:'success',value});
 const nodes = n=>[n,...(n.children||[]).flatMap(nodes)];
 
-async function check({settings={},mode,expected='direct',failure=false}) {
+async function check({settings={},mode,expected='direct',failure=false,setup=false}) {
   memory.clear();
   const profileId = 'offline';
   const key = name=>`${profileId}\0${pluginId}\0${name}`;
@@ -66,14 +66,26 @@ async function check({settings={},mode,expected='direct',failure=false}) {
     const url = new URL(input.url??input);
     if (files.has(url.href)) return Object.defineProperty(new Response(files.get(url.href)),'url',{value:url.href});
     const token = new Headers(opts.headers).get('x-api-key');
-    if (url.href.includes(secret)) unsafe=true;
+    if (url.href.includes(secret) && url.hostname!=='jackett.invalid') unsafe=true;
     if (url.pathname.endsWith('/health')) return new Response('{}');
-    if (url.pathname.endsWith('/search/stream')) {
-      http.push('engine');
-      if (token) unsafe=true;
-      return new Response('');
+    if (mode==='multiple') {
+      if (opts.redirect!=='error' || opts.credentials!=='omit') unsafe=true;
+      if (url.hostname==='prowlarr.invalid') {
+        if (token!==secret || url.searchParams.get('query')!==title || url.searchParams.get('indexerIds')!=='-2') unsafe=true;
+        http.push('prowlarr');
+        return Response.json([{title,infoHash:'a'.repeat(40)}]);
+      }
+      if (url.hostname==='jackett.invalid') {
+        if (url.searchParams.get('apikey')!==secret || url.searchParams.get('q')!==title) unsafe=true;
+        http.push('jackett');
+        return new Response(`<rss><channel><item><title>${title}</title><torznab:attr name="infohash" value="${'a'.repeat(40)}"/></item></channel></rss>`);
+      }
+      if (url.hostname==='jacred.invalid') {
+        http.push('jacred');
+        return new Response(secret,{status:403});
+      }
     }
-    if (!['jacred.stream','legacy.invalid'].includes(url.hostname) ||
+    if (!['jacred.invalid','legacy.invalid'].includes(url.hostname) ||
         url.pathname!=='/api/v1.0/torrents' || url.searchParams.get('search')!==title || opts.method!=='GET') unsafe=true;
     if (token && (token!==secret || opts.redirect!=='error' || opts.credentials!=='omit')) unsafe=true;
     http.push(token?'direct':'public');
@@ -95,7 +107,10 @@ async function check({settings={},mode,expected='direct',failure=false}) {
       }
       if (e.type==='pluginReady') pluginInstanceId=e.pluginInstanceId;
       if (e.type==='invocationResult') response=e.value;
-      if (e.type==='renderSnapshot'||e.type==='renderPatch') session=store.consume(e);
+      if (e.type==='renderSnapshot'||e.type==='renderPatch') {
+        const next=store.consume(e);
+        if (e.target.renderScopeId===`slot:${pluginId}`) session=next;
+      }
       if (e.type!=='effectRequest') continue;
       const {capability,operation,payload}=e;
       let result=ok(null);
@@ -116,7 +131,8 @@ async function check({settings={},mode,expected='direct',failure=false}) {
         let status;
         const sink = {
           response(code,body,error) {
-            result=error||code!==200?{type:'failure',code:'HTTP',message:'Request failed'}:ok({status:code,data:JSON.parse(body),headers:{}});
+            result=error||code!==200?{type:'failure',code:'HTTP',message:`HTTP ${code}`}:
+              ok({status:code,data:body.startsWith('<')?body:JSON.parse(body),headers:{}});
           },
           streamStart(code){status=code;},streamChunk(){},streamDone(){result=ok({status,data:null,headers:{}});},
         };
@@ -149,6 +165,10 @@ async function check({settings={},mode,expected='direct',failure=false}) {
       const rows = await invoke(`stream:${source.id}`,'search',context);
       if (restricted) assert.ok(rows==='denied','missing terminal response for search request');
       else assert.equal(rows.length,1);
+    } else if (mode==='standalone') {
+      await render({query:{},streamPage});
+      assert.ok(nodes(session.tree).some(n=>n.id==='setup'));
+      assert.ok(nodes(session.tree).some(n=>n.props?.text?.includes('Перед началом работы')));
     } else {
       await render(pending);
       assert.equal(http.length,0);
@@ -172,23 +192,33 @@ async function check({settings={},mode,expected='direct',failure=false}) {
       assert.ok(!nodes(tree).some(n=>n.props?.className==='stream-skeleton-row'),'search never completed');
       assert.equal(nodes(tree).some(n=>n.id==='retry'),failure);
       if (restricted) assert.ok(nodes(tree).some(n=>n.props?.text?.includes('прямые запросы')));
-      if (!failure && expected!=='engine') assert.ok(nodes(tree).some(n=>n.id==='release-0'));
+      assert.equal(nodes(tree).some(n=>n.id==='setup'),setup);
+      if (!failure && !setup) assert.ok(nodes(tree).some(n=>n.id==='release-0'));
+      if (mode==='multiple') {
+        assert.ok(!nodes(tree).some(n=>n.id==='release-1'));
+        assert.ok(nodes(tree).some(n=>n.type==='Alert' && /JacRed.*403/.test(n.props.text)));
+      }
     }
     assert.equal(unsafe,false);
-    assert.deepEqual(http,expected?[expected]:[]);
+    if (mode==='multiple') assert.deepEqual(http.sort(),['jackett','jacred','prowlarr']);
+    else assert.deepEqual(http,expected?[expected]:[]);
     if (settings.jacredUrl) assert.equal(web.readCorePluginStorage(key('jacredURL')),settings.jacredUrl);
   } finally { core.free(); }
 }
 
-const auth = {jacredApiKey:secret};
+const player = {torrentBackend:'torrentgo',torrentGoURL:'https://player.invalid'};
+const auth = {...player,jacredURL:'https://jacred.invalid',jacredApiKey:secret};
 for (const [name,args] of Object.entries({
+  'multiple sources, duplicate hash and partial outage':{mode:'multiple',settings:{...player,
+    torrentSearchSources:JSON.stringify(['jacred','prowlarr','jackett'].map(type=>({
+      type,url:`https://${type}.invalid`,apiKey:secret,enabled:true,
+    }))) }},
   'MAL catalog → JacRed':{settings:auth},
   'page ready when source appears':{mode:'registration',settings:auth},
   'picker RPC':{mode:'picker',settings:auth},
-  'legacy URL':{settings:{...auth,jacredUrl:'https://legacy.invalid'}},
-  'explicit SearchEngine':{settings:{...auth,searchSource:'potok',searchEngineURL:'https://search.invalid'} ,expected:'engine'},
-  'unconfigured SearchEngine':{settings:{...auth,searchSource:'potok'},expected:null,failure:true},
-  'empty key':{settings:{jacredApiKey:''},expected:'public'},
+  'legacy URL':{settings:{...player,jacredApiKey:secret,jacredUrl:'https://legacy.invalid'}},
+  'removed source never queried':{settings:{...auth,searchSource:'potok',searchEngineURL:'https://search.invalid'},expected:null,setup:true},
+  'empty key':{settings:{...auth,jacredApiKey:''},expected:'public'},
   'declined upgrade':{mode:'decline',settings:auth},
   'partial grants':{mode:'restricted',settings:auth,expected:null,failure:true},
   'partial grants picker RPC':{mode:'restricted-picker',settings:auth,expected:null},
@@ -196,9 +226,10 @@ for (const [name,args] of Object.entries({
   'HTTP error':{settings:auth,failure:true},
   'empty source':{settings:{...auth,searchSource:''}},
   'invalid source':{settings:{...auth,searchSource:'obsolete'}},
-  'empty endpoint':{settings:{jacredURL:''},expected:'public'},
-  'unbound key':{settings:{...auth,jacredURL:''},expected:null,failure:true},
-  'no profile defaults':{mode:'no-profile',expected:'public'},
+  'empty endpoint':{settings:{...player,jacredURL:''},expected:null,setup:true},
+  'unbound key':{settings:{...auth,jacredURL:''},expected:null,setup:true},
+  'no profile defaults':{mode:'no-profile',expected:null,setup:true},
+  'opening plugin without media before setup':{mode:'standalone',expected:null},
   'delayed CSS':{mode:'css',settings:auth},
   'expired search':{mode:'timeout',settings:auth,expected:null,failure:true},
 })) {

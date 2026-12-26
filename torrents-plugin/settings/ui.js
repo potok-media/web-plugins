@@ -1,5 +1,8 @@
 import { PotokSDK } from 'potok-sdk';
 import { credentials, loadForm } from './form.js';
+import { safeAddress, sourceTypes } from '../utils/address.js';
+import { checkSource } from '../data/search.js';
+import { issueText, requestIssue, responseIssue, serviceName } from '../utils/issues.js';
 
 const { VStack, HStack, Text, Select, Input, Button, Heading } = PotokSDK.ui.components;
 const { SettingsPage, SettingsSection, SettingsRow, SettingsFooter } = PotokSDK.ui.components;
@@ -13,6 +16,7 @@ const players = [
   { value: 'realdebrid', label: 'Real-Debrid' },
 ];
 const t = key => PotokSDK.i18n.t(`potok-torrents:${key}`);
+const providers = sourceTypes.map(value => ({ value, label: serviceName(value) }));
 const description = text => Text(text).style('potok-settings-description');
 let initialized = false;
 
@@ -39,7 +43,7 @@ function row(id, label, controls, hint, nativeLabel = false) {
   ]);
 }
 
-export async function initSettings(checkConnection) {
+export async function initSettings(checkConnection, onSaved) {
   if (initialized) return;
   initialized = true;
   let form;
@@ -57,24 +61,31 @@ export async function initSettings(checkConnection) {
   let saving = false;
   let checking = false;
   let checkResult = '';
+  const results = new Map();
+  const pending = new Set();
   let error = '';
   const render = () => PotokSDK.ui.render(layout(), slotId);
   const reset = key => { versions[key] = (versions[key] || 0) + 1; };
   const action = (id, label, handler, variant = 'ghost', disabled = false) =>
     Button(t(`settings.${label}`)).id(id).variant(variant).disabled(disabled || saving).onClick(handler);
 
-  function change(key, value) {
-    if (saving) return;
-    form.edit(key, value);
-    if (key === 'torrServerURL') credentials.torrserver.forEach(reset);
-    if (key === 'jacredURL') reset('jacredApiKey');
+  function refresh() {
+    results.clear();
     checkResult = error = '';
     revision++;
     render();
   }
 
-  function selector(key, options) {
-    const label = t(`settings.${key}`);
+  function change(key, value) {
+    if (saving || value === form.value(key)) return;
+    form.edit(key, value);
+    if (key === 'torrServerURL') credentials.torrserver.forEach(reset);
+    if (/-(url|type)$/.test(key)) reset(key.replace(/-(url|type)$/, '-apiKey'));
+    refresh();
+  }
+
+  function selector(key, choices, label = t(`settings.${key}`)) {
+    const options = [{ value: '', label: t('settings.none') }, ...choices];
     const select = Select(key).id(key).options(options)
       .selected(form.value(key)).disabled(saving).onChange(selection => {
         const value = Array.isArray(selection) ? selection[0] : selection;
@@ -128,6 +139,7 @@ export async function initSettings(checkConnection) {
   async function testConnection() {
     if (checking || saving) return;
     const request = revision;
+    const name = form.value('torrentBackend');
     checking = true;
     checkResult = '';
     render();
@@ -135,23 +147,89 @@ export async function initSettings(checkConnection) {
     try {
       result = await form.check(checkConnection);
     } catch (failure) {
-      result = { status: Number(/\b(401|403)\b/.exec(failure?.message)?.[1]) };
+      result = {issue:failure?.reason ? failure : requestIssue(name,failure)};
     }
     checking = false;
     if (request === revision) {
-      if (result?.configured === false) checkResult = 'errors.backendNotConfigured';
-      else if (result?.online === true) checkResult = 'settings.connected';
-      else if ([401, 403].includes(result?.status)) checkResult = 'errors.backendUnauthorized';
-      else checkResult = 'errors.backendUnavailable';
+      if (result?.configured === false) checkResult = t('errors.backendNotConfigured');
+      else if (result?.online === true) checkResult = t('settings.connected');
+      else checkResult = issueText(result?.issue || responseIssue(name,result?.status));
     }
     render();
   }
 
   function finish() {
     revision++;
+    results.clear();
     checkResult = error = '';
     for (const key of Object.values(credentials).flat()) reset(key);
+    for (const id of form.sources()) reset(`${id}-apiKey`);
     for (const key of Object.keys(expanded)) delete expanded[key];
+  }
+
+  async function testSource(id) {
+    if (saving || pending.has(id) || !form.sources().includes(id)) return;
+    const source = form.source(id);
+    const request = revision;
+    pending.add(id);
+    results.delete(id);
+    render();
+    let message;
+    try {
+      if (!sourceTypes.includes(source.type)) message = t('errors.missingType');
+      else if (!safeAddress(source.url)) message = t('errors.invalidAddress');
+      else {
+        await checkSource(source);
+        message = t('settings.connected');
+      }
+    } catch (failure) {
+      message = issueText(failure);
+    } finally {
+      pending.delete(id);
+      if (request === revision) results.set(id, message);
+      render();
+    }
+  }
+
+  function searchRows() {
+    const rows = [];
+    const ids = form.sources();
+    for (const id of ids) {
+      const { type, enabled } = form.source(id);
+      const group = ids.filter(other => form.value(`${other}-type`) === type);
+      const provider = providers.find(p => p.value === type);
+      const title = provider?.label ?? t('settings.searchSource');
+      const name = group.length > 1 ? `${title} #${group.indexOf(id) + 1}` : title;
+      const changed = form.changedServer(`${id}-url`) || form.changedServer(`${id}-type`);
+      rows.push(
+        selector(`${id}-type`, providers, t('settings.sourceType')),
+        input(`${id}-url`, 'sourceUrl', changed ? t('settings.sourceChange') :
+          t(type === 'torznab' ? 'settings.feedUrl' : 'settings.baseUrl')),
+        input(`${id}-apiKey`, ['jackett','prowlarr'].includes(type) ? 'requiredKey' : 'sourceApiKey', t('settings.localStorage'), true),
+        row(`check-${id}`, `${t('settings.connection')}: ${name}`, [
+          action(`check-${id}`, pending.has(id) ? 'checking' : 'checkConnection',
+            () => testSource(id), 'secondary', pending.has(id)),
+        ], results.get(id)),
+        row(`toggle-${id}`, `${name}: ${t(enabled ? 'settings.enabled' : 'settings.disabled')}`, [
+          action(`toggle-${id}`, enabled ? 'disable' : 'enable', () => change(`${id}-enabled`, !enabled)),
+        ]),
+        row(`remove-${id}`, name, [
+          action(`remove-${id}`, 'removeSource', () => {
+            if (saving) return;
+            form.removeSource(id);
+            refresh();
+          }),
+        ]),
+      );
+    }
+    rows.push(row('add-source', t('settings.searchSource'), [
+      action('add-source', 'addSource', () => {
+        if (saving) return;
+        form.addSource();
+        refresh();
+      }, 'secondary'),
+    ]));
+    return rows;
   }
 
   function resetForm() {
@@ -167,7 +245,10 @@ export async function initSettings(checkConnection) {
     render();
     try {
       error = await form.commit();
-      if (!error) finish();
+      if (!error) {
+        finish();
+        void onSaved?.();
+      }
     } catch {
       error = 'errors.storage';
     }
@@ -189,22 +270,13 @@ export async function initSettings(checkConnection) {
       }
       playback.push(input('torrServerURL', 'torrServerURL', warnings.join(' ')), ...auth('torrserver', true));
     } else if (player) playback.push(...auth(backend, false));
-    else playback.push(description(t('errors.backendNotConfigured')));
     if (player && checkConnection) {
       const check = action('check-connection', checking ? 'checking' : 'checkConnection', testConnection, 'secondary', checking);
-      playback.push(row('connection', `${t('settings.connection')}: ${player.label}`, [check], checkResult && t(checkResult)));
+      playback.push(row('connection', `${t('settings.connection')}: ${player.label}`, [check], checkResult));
     }
-    const search = [];
-    if (form.value('searchSource') !== 'jacred') {
-      search.push(row('search-provider', t('settings.searchSource'), [
-        action('use-jacred', 'useJacred', () => change('searchSource', 'jacred'), 'secondary'),
-      ]));
-    }
-    search.push(input('jacredURL', 'jacredUrl', form.changedServer('jacredURL') && t('settings.jacredChange')));
-    search.push(...auth('jacred', true));
     const children = [
       section('pt-playback', 'playback', playback),
-      section('pt-search', 'search', search),
+      section('pt-search', 'search', searchRows()),
     ];
     if (error) children.push(description(t(error)));
     const dirty = form.dirty() || saving;
@@ -218,7 +290,7 @@ export async function initSettings(checkConnection) {
     const page = hasSettings ? SettingsPage({
       title: t('settings.title'),
       keywords: [
-        ...players.map(item => item.label), 'JacRed',
+        ...players.map(item => item.label), ...providers.map(item => item.label),
         t('settings.playback'), t('settings.search'), t('settings.authorization'),
       ],
       replacesConfig: true,

@@ -47,13 +47,13 @@ test('health rejects wrong servers, bad settings, auth failures and redacts erro
       e.message.includes('TorrServer') && !e.message.includes('a:🔑'));
   }
   const { backend } = setup([ok('MatriX.132'), { status: 401, data: 'secret' }]);
-  await assert.rejects(backend.health(), /401/);
+  await assert.rejects(backend.health(), {service:'torrserver',reason:'auth',status:401});
 });
 
 test('rejects URL credentials before transport or playback', async () => {
   const { backend, calls } = setup([], { torrServerURL: 'https://user:secret@server.invalid' });
-  await assert.rejects(backend.health(), /URL/);
-  await assert.rejects(backend.resolvePlayback({ hash, file }), /URL/);
+  await assert.rejects(backend.health(), {reason:'invalid'});
+  await assert.rejects(backend.resolvePlayback({ hash, file }), {reason:'invalid'});
   assert.equal(calls.length, 0);
 });
 
@@ -98,8 +98,8 @@ test('rejects missing or invalid IDs without guessing ordinal or requesting play
   for (const id of [undefined, 0, -1, '1&save']) {
     const invalid = { ...file, id };
     const { backend, calls } = setup([ok({ hash, file_stats: [invalid] })]);
-    await assert.rejects(backend.resolveFiles({ magnet }), /file/i);
-    await assert.rejects(backend.resolvePlayback({ hash, file: invalid }), /file/i);
+    await assert.rejects(backend.resolveFiles({ magnet }), {reason:'invalid'});
+    await assert.rejects(backend.resolvePlayback({ hash, file: invalid }), {reason:'invalid'});
     assert.equal(calls.length, 1);
   }
 });
@@ -108,7 +108,7 @@ test('metadata polling is bounded, spaced and never retries add or calls drop', 
   const delays = [];
   t.mock.method(globalThis, 'setTimeout', (callback, ms) => { delays.push(ms); callback(); });
   const { backend, calls } = setup(Array(100).fill(ok({ hash, stat: 1 })));
-  await assert.rejects(backend.resolveFiles({ magnet }), /timeout/i);
+  await assert.rejects(backend.resolveFiles({ magnet }), {reason:'timeout'});
   assert.ok(calls.length > 2 && calls.length <= 46);
   assert.ok(delays.length >= calls.length - 2 && delays.every(ms => ms >= 500));
   assert.ok(calls.slice(1).every(c => c.body.action === 'get'));
@@ -122,15 +122,15 @@ test('malformed metadata and changed torrent identity fail before playback', asy
     null,
   ]) {
     const { backend, calls } = setup([ok({ hash, stat: 1 }), ok(data)]);
-    await assert.rejects(backend.resolveFiles({ magnet }), /TorrServer: invalid metadata/);
+    await assert.rejects(backend.resolveFiles({ magnet }), {reason:'invalid'});
     assert.equal(calls.length, 2);
   }
 });
 
 test('no URL fallback for arbitrary links, failed or closed torrents stop immediately', async () => {
   const { backend, calls } = setup([ok({ hash, stat: 4 }), { status: 404 }]);
-  await assert.rejects(backend.resolveFiles({ magnet: 'https://other.invalid/file' }), /magnet/);
-  await assert.rejects(backend.resolveFiles({ magnet }), /closed/);
-  await assert.rejects(backend.resolveFiles({ magnet }), /404/);
+  await assert.rejects(backend.resolveFiles({ magnet: 'https://other.invalid/file' }), {reason:'invalid'});
+  await assert.rejects(backend.resolveFiles({ magnet }), {reason:'unknown'});
+  await assert.rejects(backend.resolveFiles({ magnet }), {reason:'http',status:404});
   assert.equal(calls.length, 2);
 });

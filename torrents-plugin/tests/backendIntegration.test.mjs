@@ -82,8 +82,8 @@ test('JacRed: deduplicates valid BTIH, batches cache checks, retains titles and 
   const progress = [];
   const results = await search(context, items => progress.push(items));
   assert.deepEqual(calls, [{ name:'torbox', hashes:[hash,other] }]);
-  assert.deepEqual(results.map(r => r.title), rows.map(r => r.title));
-  assert.deepEqual(results.map(r => r.hash), [hash,other,'',hash]);
+  assert.deepEqual(results.map(r => r.title), rows.slice(0,3).map(r => r.title));
+  assert.deepEqual(results.map(r => r.hash), [hash,other,'']);
   for (const [i,status] of ['cached','uncached','unknown'].entries()) {
     assert.ok(results[i].provider.includes(`cache.${status}`));
   }
@@ -94,17 +94,13 @@ test('JacRed: deduplicates valid BTIH, batches cache checks, retains titles and 
   assert.equal(request.headers.Authorization, 'secret');
 });
 
-test('SearchEngine stream: id can be a URL; only selected cloud checks, errors stay unknown', async () => {
-  settings.searchSource = 'potok';
+test('JacRed: only selected cloud checks, errors stay unknown with safe warning', async () => {
   settings.torrentBackend = 'realdebrid';
   cache = () => { throw new Error('rd-secret'); };
-  PotokSDK.http.stream = async (_, chunk) => {
-    for (const id of ['https://tracker.test',hash]) {
-      chunk(JSON.stringify({ type:'batch', results:[{ title:'Show S01', id, magnetUri:stream.magnet }] })+'\n');
-    }
-    return { status:200 };
-  };
-  const result = await search(context);
+  const warnings = [];
+  const result = await search(context,undefined,e=>warnings.push(e));
+  assert.deepEqual(warnings.map(e=>[e.service,e.reason]),[['realdebrid','unknown']]);
+  assert.doesNotMatch(warnings[0].stack+JSON.stringify(warnings),/secret/);
   assert.deepEqual(calls, [{name:'realdebrid',hashes:[hash]}]);
   assert.equal(result.length, 1);
   assert.match(result[0].provider, /cache\.accountUnknown/);
@@ -163,8 +159,15 @@ test('file identity, binding, private context, single resolve, window, refresh a
   assert.ok(requests.every(req=>!req.url.includes('/metadata')));
 });
 
-test('default TorrentGo is preserved and its history is safe after a backend switch', async () => {
+test('missing backend cannot open TorrentGo implicitly', async () => {
   delete settings.torrentBackend;
+  await assert.rejects(getEpisodes(stream,context),{reason:'unconfigured'});
+  await assert.rejects(playback.getPlaybackInfo({stream,episode:{id:'1'},context}),{reason:'unconfigured'});
+  assert.deepEqual(requests,[]);
+});
+
+test('explicit TorrentGo history is safe after a backend switch', async () => {
+  settings.torrentBackend='torrentgo';
   const { episodes } = await getEpisodes(stream,context);
   const info = await playback.getPlaybackInfo({stream,episode:episodes[0],episodes,context});
   assert.match(info.streamUrl,/master\.m3u8/);
@@ -206,22 +209,22 @@ test('credentials are restricted to active local playback; a failed refresh is s
 test('SDK timeout leaves rows unknown and does not create tasks',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   cache = () => new Promise(()=>{});
-  const pending = search(context);
+  const warnings = [];
+  const pending = search(context,undefined,e=>warnings.push(e));
   await new Promise(resolve=>setImmediate(resolve));
   t.mock.timers.tick(5000);
   assert.match((await pending)[0].provider,/cache\.unknown/);
+  assert.deepEqual(warnings.map(e=>[e.service,e.reason]),[['torbox','timeout']]);
   assert.deepEqual(calls,[{name:'torbox',hashes:[hash]}]);
 });
 
-test('streamed results reach the host before cloud availability and still use one cache batch', async()=>{
-  settings.searchSource = 'potok';
+test('JacRed results reach the host before cloud availability and still use one cache batch', async()=>{
+  rows.push({title:'Show S02',magnet:`magnet:?xt=urn:btih:${other}`});
   const partial = [];
   let seenDuringSearch;
-  PotokSDK.http.stream = async (_,chunk)=>{
-    chunk(JSON.stringify({type:'batch',results:[{title:'Show S01',id:hash}]})+'\n');
+  cache = ()=>{
     seenDuringSearch = partial[0]?.[0]?.title;
-    chunk(JSON.stringify({type:'batch',results:[{title:'Show S02',id:other}]})+'\n');
-    return {status:200};
+    return {[hash]:'cached',[other]:'uncached'};
   };
   const final = await search(context, rows=>partial.push(rows));
   assert.equal(seenDuringSearch,'Show S01');

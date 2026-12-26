@@ -99,13 +99,15 @@ export function browser(s,a) {
   const empty = (label, action, fn) => col('stream-empty-state stream-empty-state--padded',
     node('Icon','stream-empty-icon',{name:'shield-alert',size:40,opacity:0.5}),
     text('stream-empty-state-text stream-empty-state-text--center',label),
-    action && button('retry','stream-empty-retry',t(action),fn));
+    action && button(action === 'setup' ? 'setup' : 'retry','stream-empty-retry',t(action),fn));
   const visible = list.filter(entry => entry.index !== pinned).slice(0,s.limit);
   const contents = col('stream-list-container stream-list-container--gap',
-    toolbar(s,a,list.length),
+    !s.setup && toolbar(s,a,list.length),
     col('streams-results-list',col('streams-results-track',
-      s.error && empty(s.error,'retry',s.stream ? () => a.inspect(s.stream) : a.search),
-      s.last && release({item:s.streams[pinned] || s.last,index:pinned},s,a),
+      s.warnings?.map(text => node('Alert','',{variant:'warning',text})),
+      s.setup ? empty(s.error,'setup',a.setup) :
+        s.error && empty(s.error,'retry',s.stream ? () => a.inspect(s.stream) : a.search),
+      !s.setup && s.last && release({item:s.streams[pinned] || s.last,index:pinned},s,a),
       visible.map(entry => release(entry,s,a)),
       list.length > visible.length + Number(list.some(entry => entry.index === pinned)) &&
         button('more','filter-btn-trigger',t('more'),() => a.change({limit:s.limit + 40})),

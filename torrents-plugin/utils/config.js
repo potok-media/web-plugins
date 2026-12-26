@@ -1,24 +1,17 @@
 import { PotokSDK } from 'potok-sdk';
 import { runtimeConfig } from './runtime.js';
 
-// Single source of truth for the TorrentGo base URL. Was copy-pasted verbatim in getEpisodes,
-// getPlaybackInfo and status.js; deduped here. Prefers an explicitly-configured non-default
-// torrentGoURL, then the host's playerServerURL. A value changed in this runtime is read from
-// Core storage first so the settings UI takes effect without restarting the plugin.
-export async function resolveTorrUrl() {
-  const config = runtimeConfig();
-  const stored = (await PotokSDK.storage.local.getItem("torrentGoURL") || "").trim();
-  const cleanTorrentGo = (config.torrentGoURL || "").trim().replace(/\/$/, "");
-  const configured = cleanTorrentGo && cleanTorrentGo !== "https://torrent.potok.rip"
-    ? cleanTorrentGo : config.playerServerURL || cleanTorrentGo;
-  const base = (stored || configured).trim().replace(/\/+$/, "");
+export function normalizeUrl(value) {
+  const base = (value || '').trim().replace(/\/+$/, '');
   return !base || /^https?:\/\//i.test(base) ? base : `http://${base}`;
 }
 
-// The SearchEngine base URL (search AND overrides live there now). Runtime storage wins over
-// the initial config snapshot so a settings change applies immediately.
-// Returns "" when unset (callers decide: search throws, overrides skip gracefully). `http://` prefixed, trailing
-// slash stripped — matches the shape the search() call was building inline.
+export async function resolveTorrUrl() {
+  const stored = await PotokSDK.storage.local.getItem('torrentGoURL');
+  return normalizeUrl(stored ?? runtimeConfig().torrentGoURL);
+}
+
+// Legacy episode bindings only. Never used as a search provider.
 export async function resolveSearchEngineUrl() {
   let base = (await PotokSDK.storage.local.getItem("searchEngineURL") || "").trim();
   if (!base) base = (runtimeConfig().searchEngineURL || "").trim();
@@ -63,24 +56,28 @@ export async function resolveJacredApiKey() {
   return (stored ?? runtimeConfig().jacredApiKey ?? "").trim();
 }
 
-// Search source stored by the settings UI wins over the initial manifest config snapshot.
-export async function resolveSearchSource() {
-  const stored = await PotokSDK.storage.local.getItem("searchSource");
-  const config = runtimeConfig();
-  for (const value of [stored, config.searchSource]) {
-    const source = typeof value === 'string' && value.trim().toLowerCase();
-    if (source === 'potok' || source === 'jacred') return source;
+const sourcesKey = 'torrentSearchSources';
+export async function resolveSources() {
+  const storage = PotokSDK.storage.local;
+  const raw = await storage.getItem(sourcesKey);
+  if (raw != null) {
+    const sources = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(sources)) throw new Error('Invalid source settings');
+    return sources;
   }
-  // Pre-selector hosts supplied only the SearchEngine address.
-  if (stored == null && config.searchSource == null && config.searchEngineURL && !config.jacredURL) return 'potok';
-  return 'jacred';
+  const selected = await storage.getItem('searchSource') ?? runtimeConfig().searchSource;
+  if (selected === 'potok') return [];
+  const url = await resolveJacredUrl();
+  if (!url) return [];
+  return [{type:'jacred',url,apiKey:await resolveJacredApiKey(),enabled:true}];
 }
 
-// Resolve the search URL based on the selected source.
-// Returns the base URL (without trailing slash) for the active search backend.
-export async function resolveSearchUrl() {
-  const source = await resolveSearchSource();
-  return (source === "jacred")
-    ? await resolveJacredUrl()
-    : await resolveSearchEngineUrl();
+export async function saveSources(sources) {
+  const storage = PotokSDK.storage.local;
+  // Store endpoint and key together, including an explicit empty list.
+  await storage.setItem(sourcesKey,JSON.stringify(sources.map(({type,url,apiKey,enabled}) =>
+    ({type,url,apiKey:apiKey || '',enabled:enabled !== false}))));
+  for (const key of ['jacredApiKey','jacredURL','jacredUrl','searchSource']) {
+    if (await storage.getItem(key) != null) await storage.removeItem(key);
+  }
 }

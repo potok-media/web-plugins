@@ -1,4 +1,5 @@
 import { PotokSDK } from 'potok-sdk';
+import { issueText } from '../utils/issues.js';
 import { torrentPageCss } from './styles.js';
 import { t } from './labels.js';
 import { button, col, heading, node } from './nodes.js';
@@ -95,7 +96,9 @@ const inspectingFiles = s => s.busy === 'inspect' || (s.busy === 'play' && s.fil
 function tree(s,a) {
   if (isTv()) return tvTree(s, a);
   if (!s.context) return col('potok-torrent-page',col('media-not-found-container',
-    heading('media-not-found-title',t('unavailable'),2),button('back','streams-back',t('back'),a.back)));
+    heading('media-not-found-title',s.error || t('unavailable'),2),
+    s.setup && button('setup','stream-empty-retry',t('setup'),a.setup),
+    button('back','streams-back',t('back'),a.back)));
   if (s.editing) return col('potok-torrent-page',browser(s,a),bindingDialog(s,a));
   if (!s.files.length || inspectingFiles(s)) {
     return col('potok-torrent-page',browser(s,a),inspectingFiles(s) && loading(s));
@@ -153,7 +156,7 @@ function createPage(provider, pageId, context, access, skipSearch) {
     const start = initial && access.searchStartedAt || Date.now();
     const timeout = Number(provider.searchTimeoutMs) || 90000;
     const remaining = () => Math.max(0,Math.ceil((start + timeout - Date.now()) / 1000));
-    Object.assign(s,{searching:true,remaining:remaining(),menu:null,error:null,stream:null,streams:[],limit:40});
+    Object.assign(s,{searching:true,remaining:remaining(),menu:null,error:null,setup:false,warnings:[],stream:null,streams:[],limit:40});
     if (!initial) emit();
     timer = setInterval(() => {
       if (id !== searchId || disposed || !s.searching) return;
@@ -172,13 +175,23 @@ function createPage(provider, pageId, context, access, skipSearch) {
       if (s.last?.hash) s.last = items.find(row => row.hash === s.last.hash) || s.last;
       if (!s.files.length) emit();
     };
+    const warn = error => {
+      if (id !== searchId || disposed || !s.searching) return;
+      const message = issueText(error);
+      if (!s.warnings.includes(message)) s.warnings.push(message);
+      if (!s.files.length) emit();
+    };
     try {
-      const items = await provider.search(context,batch);
+      const items = await provider.search(context,batch,warn);
       if (id !== searchId || disposed) return;
       batch(items);
     } catch (error) {
-      if (id === searchId && !disposed && !s.streams.length) {
-        s.error = t(error?.code === 'JACRED_PERMISSION' ? 'directPermission' : 'failed');
+      if (id === searchId && !disposed) {
+        if (s.streams.length) warn(error);
+        else {
+          s.setup = error?.reason === 'setup';
+          s.error = issueText(error,t('failed'));
+        }
       }
     } finally {
       if (id === searchId && !disposed) {
@@ -253,8 +266,8 @@ function createPage(provider, pageId, context, access, skipSearch) {
       else if (s.files.length === 1 && s.access.canPlay) await play(file);
       else if (isTv() && s.files.length > 1 && await presentTvEpisodes(request, stream, s.files)) emit();
       else emit();
-    } catch {
-      if (current(request)) change({busy:null,error:t('inspectError')});
+    } catch (error) {
+      if (current(request)) change({busy:null,error:issueText(error,t('inspectError'))});
     }
   }
 
@@ -314,11 +327,12 @@ function createPage(provider, pageId, context, access, skipSearch) {
       change({busy:null,panelReorder,last:s.stream});
       const saved = summary(s.stream);
       if (saved) void PotokSDK.storage.local.setItem(lastKey,saved).catch(() => {});
-    } catch {
+    } catch (error) {
       if (!current(request)) return;
       if (!wasPlaying) void ui.dismissEpisodes();
-      change({playing:wasPlaying,active:previousActive,panelReorder:previousOrder,busy:null,error:t('playError')});
-      if (!isTv()) ui.showHUD?.('error',t('playError'));
+      const message = issueText(error,t('playError'));
+      change({playing:wasPlaying,active:previousActive,panelReorder:previousOrder,busy:null,error:message});
+      if (!isTv()) ui.showHUD?.('error',message);
     }
   }
 
@@ -380,6 +394,11 @@ function createPage(provider, pageId, context, access, skipSearch) {
       change({searching:false});
     },
     settings:() => ui.navigateTo('/settings?section=extensions'),
+    setup:() => {
+      disposed = true;
+      clearInterval(timer);
+      return ui.navigateTo('/settings?section=config-potok-torrents');
+    },
     change,inspect,play,edit,bind,close:() => close(),closed:() => close(false),
     back:() => {
       if (disposed) return;
@@ -401,6 +420,11 @@ function createPage(provider, pageId, context, access, skipSearch) {
     },
   };
   // Defer until render returns, independently of host CSS acknowledgement.
+  if (!context && provider.searchSetup) {
+    void provider.searchSetup().catch(error=>{
+      if (!disposed && error?.reason === 'setup') change({setup:true,error:issueText(error)});
+    });
+  }
   if (context && !skipSearch && !access.sourcesEmpty && !access.loadingMediaDetails) {
     void Promise.resolve().then(() => { if (!searchId) return search(true); });
     if (!s.last) void PotokSDK.storage.local.getItem(lastKey).then(value => {
