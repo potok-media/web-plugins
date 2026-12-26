@@ -273,6 +273,16 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
   // fake one-row episode selector to the host.
   const hit = card.childrenList.find(child => child.styleValue === 'online-grid-hit');
   assert.ok(hit, 'expected the full-card hit button');
+  assert.equal(hit.text, 'Тайтл', 'keyboard users can identify the card by its title');
+  const { resultList } = await import('../plugin/ui/results.js');
+  const single = resultList({
+    groups: [{id: 'missing', title: 'Без постера', variants: [state.items[0]], year: 2026}],
+    state: {...state, activeProvider:'all', activeQuality:'all', activeVoice:'all'},
+    actions: {}, registry,
+  }).childrenList[0];
+  assert.ok(findDeep(single, node => node.styleValue === 'online-grid-fallback'));
+  assert.ok(!findDeep(single, node => node.type === 'Skeleton'));
+  assert.ok(!findDeep(single, node => node.styleValue === 'online-grid-providers'));
   await context.test('TV toolbar and poster focus IDs coexist with the legacy web layout',
     () => checkPlatformLayouts(state, registry));
   hit.click();

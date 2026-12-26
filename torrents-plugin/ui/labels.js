@@ -30,6 +30,8 @@ const labels = {
   choose:['Выбор серии','Select an episode'], playError:['Не удалось открыть файл','Could not open file'],
   hint:['Часть файлов не распознана. Выберите файл для просмотра или укажите серию.','Some files are unidentified. Play a file or assign an episode.'],
   edit:['Изменить привязки','Edit bindings'], done:['Готово','Done'], pin:['Только этот файл','This file only'],
+  wholeSeason:['Привязать весь сезон','Assign entire season'],clearSeason:['Убрать привязку сезона','Clear season binding'],
+  apply:['Сохранить привязку','Save binding'],
   anchor:['Начиная с этого файла','From this file onward'], saving:['Сохраняем…','Saving…'],
   saveError:['Не удалось сохранить привязку','Could not save binding'],
   catalogError:['Не удалось загрузить серии','Could not load episodes'],

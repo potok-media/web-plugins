@@ -6,6 +6,7 @@ import {
   EmptyState,
   Grid,
   HStack,
+  Icon,
   Image,
   Skeleton,
   Text,
@@ -95,6 +96,7 @@ function providerLine(providers) {
 function gridCard(group, { state, actions, registry, tv }) {
   const aggregate = cardAggregates(group, registry);
   const metaParts = [
+    !tv && group.year,
     aggregate.quality,
     aggregate.voices.size > 1
       ? t('chips.voices', { count: aggregate.voices.size })
@@ -103,15 +105,19 @@ function gridCard(group, { state, actions, registry, tv }) {
 
   const poster = group.poster
     ? Image(group.poster).style('online-grid-poster').rounded('var(--radius-m)').fit('cover')
-    : Skeleton().height('15rem').rounded('var(--radius-m)');
+    : tv ? Skeleton().height('15rem').rounded('var(--radius-m)')
+    : VStack().spacing(8).style('online-grid-fallback').children([
+        Icon('film'),
+        Text(group.title).style('online-fallback-title'),
+      ]);
   if (tv && group.poster) poster.alt(group.title);
   const sourceBadge = aggregate.providers.length > 1
     ? t('card.sources', { count: aggregate.providers.length })
     : aggregate.providers[0] || '';
-  const providers = tv && aggregate.providers.length === 1 ? '' : providerLine(aggregate.providers);
+  const providers = aggregate.providers.length > 1 ? providerLine(aggregate.providers) : '';
 
   const card = VStack();
-  const hit = Button('');
+  const hit = Button(tv ? '' : group.title);
   if (tv) {
     card.id(`online-card:${group.id}`);
     hit.id(`online-open:${group.id}`);

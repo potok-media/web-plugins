@@ -1,13 +1,13 @@
 import { PotokSDK } from 'potok-sdk';
 import { torrentPageCss } from './styles.js';
 import { t } from './labels.js';
-import { button, col, heading } from './nodes.js';
+import { button, col, heading, node } from './nodes.js';
 import { browser } from './releases.js';
 import { bindingLayout, buildEpisodeBindingOverride, defaults, mediaContext } from '../data/page.js';
-import { loading, sourceSeason, workspace } from './files.js';
+import { bindingDialog, loading, sourceSeason } from './files.js';
 import { tvTree } from './tv.js';
 import { streamHash } from '../utils/hash.js';
-import { canPresentOrder, movedFiles, presentedOrder, reorderMode, supportsMove } from './reorder.js';
+import { canPresentOrder, presentedOrder, reorderMode, supportsMove } from './reorder.js';
 
 const ui = PotokSDK.ui;
 const path = value => typeof value === 'string' && /^\/(?!\/)/.test(value) && !/[\\\r\n]/.test(value) ? value : null;
@@ -47,7 +47,10 @@ function panelItem(file) {
   const {id,title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
     overview,runtime,durationMinutes,stillPath,airDate,displayOrdinal,resolutionState} = file;
   return {
-    id:String(id),title,fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
+    id:String(id),title:resolutionState && resolutionState !== 'resolved' && fileName ? fileName : title || fileName,
+    fileName,sizeLabel,season,episode,mediaId,videoId,episodeId,progressId,groupTitle,
+    entryId:file.entryId || mediaId,workId:file.workId,groupDisplayNumber:file.groupDisplayNumber,
+    groupKind:file.groupKind,rawSeason:file.rawSeason,rawEpisode:file.rawEpisode,
     ...(overview ? {overview} : {}),
     ...(runtime ? {runtime} : {}),
     ...(durationMinutes ? {durationMinutes} : {}),
@@ -93,18 +96,39 @@ function tree(s,a) {
   if (isTv()) return tvTree(s, a);
   if (!s.context) return col('potok-torrent-page',col('media-not-found-container',
     heading('media-not-found-title',t('unavailable'),2),button('back','streams-back',t('back'),a.back)));
-  // Without a rail the host sizes the player from its width. The torrent
-  // preview's centered grid and percentage height collapse that surface.
-  if (s.playing && s.files.length === 1) return workspace(s,a);
-  const inspecting = inspectingFiles(s);
-  return col('potok-torrent-page',s.files.length && !inspecting ? workspace(s,a) : browser(s,a),
-    inspecting && loading(s));
+  if (s.editing) return col('potok-torrent-page',browser(s,a),bindingDialog(s,a));
+  if (!s.files.length || inspectingFiles(s)) {
+    return col('potok-torrent-page',browser(s,a),inspectingFiles(s) && loading(s));
+  }
+  // The host manages the active queue via presentEpisodes. Before playback,
+  // its schema selector can reorder the whole release without resolving URLs.
+  const snapshot = s.files;
+  const canReorder = !!reorderMode(s);
+  const selector = !s.playing && node('EpisodeSelector','',{
+    id:'episodes',presentation:snapshot.length === 1 ? 'modal' : 'panel',isOpen:true,title:s.stream.title,
+    subtitle:s.error || (!s.access.canPlay ? t('blocked') : s.data.parsingSuspect ? t('hint') : undefined),
+    backdropSrc:s.context.backdropSrc,episodes:snapshot.map(panelItem),canReorder,
+    onClose:() => { if (s.files === snapshot && !s.playing) a.close(); },
+    onPlay:({episode}={}) => {
+      if (s.files !== snapshot || s.playing || s.editing) return;
+      const file = snapshot.find(f=>String(f.id) === String(episode?.id));
+      if (file) return a.play(file);
+    },
+    ...(canReorder && {onReorder:rows=>a.reorder(snapshot,rows)}),
+  });
+  // The host hides an inline queue with a single item (e.g. after a binding refresh).
+  if (selector && snapshot.length === 1) return col('potok-torrent-page',browser(s,a),selector);
+  return node('InlinePlayer','streams-playback',{
+    id:'player',backdropSrc:s.context.backdropSrc,loading:s.busy === 'play',
+    onClose:s.playing ? a.closed : a.close,
+  },selector);
 }
 
 function createPage(provider, pageId, context, access, skipSearch) {
-  const s = {context,access,...defaults,sort:'seedersDesc',limit:40,streams:[],files:[],fileLimit:40,groups:[],
+  const s = {context,access,...defaults,sort:'seedersDesc',limit:40,streams:[],files:[],groups:[],
     searching:!skipSearch && !access.sourcesEmpty,remaining:access.loadingMediaDetails ? 0 : 90,last:access.lastSelected};
   let generation = 0;
+  let panelGeneration = 0;
   let searchId = 0;
   let timer;
   let cancelTimer;
@@ -167,12 +191,13 @@ function createPage(provider, pageId, context, access, skipSearch) {
 
   function close(stop = true) {
     generation++;
+    panelGeneration++;
     if (s.playing || s.tvPanelOpen) {
       void ui.dismissEpisodes?.();
       if (stop && s.playing) void ui.stopVideo?.();
     }
     change({busy:null,editor:null,editing:false,stream:null,data:null,files:[],menu:null,
-      playing:false,tvPanelOpen:false,panelReorder:false,active:null,error:null,fileLimit:40});
+      playing:false,tvPanelOpen:false,panelReorder:false,active:null,error:null,bindingId:null});
   }
 
   async function presentTvEpisodes(request, selected, files) {
@@ -197,8 +222,8 @@ function createPage(provider, pageId, context, access, skipSearch) {
     return true;
   }
 
-  async function inspect(stream) {
-    if (s.busy || disposed) return;
+  async function inspect(stream,bindings = false) {
+    if (s.busy || disposed || (bindings && !s.access.canEdit)) return;
     const request = ++generation;
     clearCancelTimer();
     // Keep the same countdown when inspection proceeds directly to preparing
@@ -224,7 +249,8 @@ function createPage(provider, pageId, context, access, skipSearch) {
       const [file] = s.files;
       // Only a release click reaches this branch. Refreshing bindings never
       // implies consent to start a newly single-file release.
-      if (s.files.length === 1 && s.access.canPlay) await play(file);
+      if (bindings) change({editing:!!s.access.canEdit,bindingId:String(file.id)});
+      else if (s.files.length === 1 && s.access.canPlay) await play(file);
       else if (isTv() && s.files.length > 1 && await presentTvEpisodes(request, stream, s.files)) emit();
       else emit();
     } catch {
@@ -237,6 +263,8 @@ function createPage(provider, pageId, context, access, skipSearch) {
     const id = String(file.id);
     const request = ++generation;
     const wasPlaying = s.playing;
+    const previousOrder = s.panelReorder;
+    const previousActive = s.active;
     change({busy:'play',menu:null,panelReorder:false,error:null,editing:false,editor:null});
     try {
       const info = await provider.getPlaybackInfo({stream:s.stream,episode:file,context,
@@ -248,22 +276,25 @@ function createPage(provider, pageId, context, access, skipSearch) {
       const panelReorder = canPresentOrder(s,info);
       if (s.files.length > 1 && !s.tvPanelOpen) {
         const selected = s.stream;
+        // A failed resolution must not invalidate callbacks on the still-visible queue.
+        const panel = ++panelGeneration;
+        const ownsPanel = () => !disposed && panel === panelGeneration && s.stream === selected;
         await ui.presentEpisodes({
           title:isTv() ? (context?.title || selected.title) : selected.title,
-          ...(isTv() && context?.backdropSrc ? {backdropSrc:context.backdropSrc} : {}),
-          ...(isTv() ? {episodeSource:episodeSourceFor(context, selected, s.files)} : {}),
+          ...(context?.backdropSrc ? {backdropSrc:context.backdropSrc} : {}),
+          ...(isTv() && {episodeSource:episodeSourceFor(context, selected, s.files)}),
           episodes:s.files.map(panelItem), canReorder:panelReorder, closePlaybackOnDismiss:true,
           onPlay:item => {
-            if (!current(request) || s.stream !== selected) return;
+            if (!ownsPanel()) return;
             const next = s.files.find(f => String(f.id) === String(item.id));
             if (next) return play(next);
           },
           ...(panelReorder && {onReorder:rows => {
-            if (!current(request) || s.stream !== selected || reorderMode(s) !== 'presentedEpisodes') return;
+            if (!ownsPanel() || reorderMode(s) !== 'presentedEpisodes') return;
             const files = presentedOrder(s.files,rows);
             if (files) change({files,menu:null});
           }}),
-          onClose:() => { if (current(request) && s.stream === selected) close(); },
+          onClose:() => { if (ownsPanel()) close(); },
         });
       }
       if (!current(request)) return;
@@ -286,7 +317,8 @@ function createPage(provider, pageId, context, access, skipSearch) {
     } catch {
       if (!current(request)) return;
       if (!wasPlaying) void ui.dismissEpisodes();
-      change({playing:wasPlaying,busy:null,error:t('playError')});
+      change({playing:wasPlaying,active:previousActive,panelReorder:previousOrder,busy:null,error:t('playError')});
+      if (!isTv()) ui.showHUD?.('error',t('playError'));
     }
   }
 
@@ -295,7 +327,7 @@ function createPage(provider, pageId, context, access, skipSearch) {
     const request = ++generation;
     const groups = (bindingLayout(context.media)?.groups || []).map(g => ({...g,videos:g.episodes}));
     const group = Math.max(0,groups.findIndex(p => p.id === (editor.file.mediaId || context.media.mediaId)));
-    change({editor,groups,group,targetLimit:48,error:null});
+    change({editor,groups,group,target:0,error:null});
     if (groups.length || !provider.getSeasonsMetadata) return;
     change({busy:'catalog'});
     try {
@@ -362,9 +394,9 @@ function createPage(provider, pageId, context, access, skipSearch) {
     endEdit:() => { if (s.busy !== 'save') { generation++; change({busy:null,editor:null,error:null,menu:null}); } },
     clearFile:file => save('clearFileOverride',String(file.id)),
     clearSeason:season => save('clearSeasonOverride',season),
-    move(snapshot,mode,payload) {
-      if (disposed || s.playing || snapshot !== s.files || !mode || mode !== reorderMode(s)) return;
-      const files = movedFiles(snapshot,payload);
+    reorder(snapshot,rows) {
+      if (disposed || s.playing || snapshot !== s.files || !reorderMode(s)) return;
+      const files = presentedOrder(snapshot,rows);
       if (files) change({files,menu:null});
     },
   };

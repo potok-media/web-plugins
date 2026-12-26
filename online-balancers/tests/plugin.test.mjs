@@ -204,7 +204,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.equal(slots.length, 2);
   assert.equal(injectedCss.length, 1);
   assert.match(injectedCss[0].css, /\.online-page/);
-  assert.match(injectedCss[0].css, /\.online-results-toolbar/);
+  assert.match(injectedCss[0].css, /\.online-results-grid\s*\{[^}]*grid-template-columns:/);
   assert.match(injectedCss[0].css, /\.online-filter-row/);
   assert.match(injectedCss[0].css, /flex-wrap: nowrap !important/);
   assert.match(injectedCss[0].css, /overflow-x: auto/);

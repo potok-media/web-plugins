@@ -69,87 +69,70 @@ async function setup(overrides = {}, initialProps = {}) {
 }
 
 const modern = {...props.streamPage,features:{reorder:1}};
-const listProps = p => p.byClass('episode-popup-rows-list')[0].props;
-const orderedIds = p => p.byClass('file-card-row').map(n => n.props.reorderId);
-
-test('episode group titles and rows scroll together, outside the panel controls', async () => {
-  const episodes = Array.from({length:18}, (_, i) => ({
-    id:String(i), mediaId:i < 16 ? 'mal:40028' : 'mal:48583',
-    groupTitle:i < 16 ? 'Атака титанов: Финал' : 'Часть 2',
-    title:i === 1 ? 'Поезд во тьме' : `Серия ${i+1}`,
-  }));
-  const p = await setup({getEpisodes:async () => ({episodes})});
+const selector = p => nodes(p.state().tree).find(n => n.type === 'EpisodeSelector')?.props;
+const orderedIds = p => selector(p).episodes.map(e=>e.id);
+const choose = async (p,id) => {
+  await selector(p).onPlay({episode:{id}});
   await tick();
-  p.render(modern);
-  await p.click('release-0');
-  const [list] = p.byClass('episode-popup-rows-scroll');
-  assert.deepEqual(list.children, p.byClass('episode-season-group'));
-  assert.deepEqual(list.children.map(group => group.children[1].children.length), [16, 2]);
-  for (const [i, group] of list.children.entries()) {
-    const [header, rows] = group.children;
-    assert.equal(header.props.className, 'season-section-header');
-    assert.equal(header.children[0].props.text, episodes[i ? 16 : 0].groupTitle);
-    assert.equal(rows.props.className, 'episode-playlist-flat');
-  }
-  assert.ok(nodes(p.byClass('modal-header')[0]).some(n => n.props.id === 'close-files'));
-  assert.ok(!nodes(list).some(n => n.props.id === 'close-files'));
-});
+};
 
-test('one move across sections keeps zero, full order, hidden files and pagination',async () => {
-  const episodes = Array.from({length:44},(_,id) => ({id,season:id<2 ? 0 : 1,fileName:`${id}.mkv`}));
-  const p = await setup({getEpisodes:async () => ({episodes})});
-  await tick();
-  p.render(modern);
-  await p.click('release-0');
-  assert.equal(p.control('move-0').reorderHandle,true);
-  const {onMove} = listProps(p);
-  assert.equal(orderedIds(p).length,40);
-  onMove({sourceId:'0',targetId:'2'});
-  assert.deepEqual(orderedIds(p).slice(0,4),['1','2','0','3']);
-  assert.equal(p.byClass('episode-season-group').length,4);
-  onMove({sourceId:'1',targetId:'0'}); // stale render
-  await p.click('more-files');
-  const expected = ['1','2','0',...episodes.slice(3).map(e => String(e.id))];
-  assert.deepEqual(orderedIds(p),expected);
-  await p.click('move-2');
-  assert.equal(p.control('up-2').reorderHandle,'up');
-  assert.equal(p.control('down-2').reorderHandle,'down');
-  assert.equal(p.control('up-2').onClick,undefined);
-  listProps(p).onMove({sourceId:'0',targetId:'2'});
-  assert.equal(p.state().resolve,undefined);
-  await p.click('play-1');
-  assert.equal(p.state().resolve.activeEpisodeId,'0');
-  assert.equal(p.state().resolve.episodes.length,44);
-  assert.equal(p.state().panel.canReorder,false);
-  assert.equal(p.state().panel.onReorder,undefined);
-  assert.equal(listProps(p).reorderSource,undefined);
-  assert.equal(p.control('move-1'),undefined);
-});
-
-test('guest, invalid payloads, old runtime and replaced releases cannot use a stale move',async () => {
+test('native player owns the only selector and receives public episode identities before playback', async () => {
   const p = await setup();
   await tick();
   await p.click('release-1');
-  assert.equal(listProps(p).onMove,undefined);
-  assert.equal(p.control('move-0').reorderHandle,undefined);
-  await p.click('move-0');
-  const old = p.control('down-0').onClick;
-  p.render(modern);
-  old();
-  const {onMove} = listProps(p);
-  for (const payload of [null,{}, {sourceId:'0',targetId:'0'},{sourceId:'0',targetId:'invalid'}]) onMove(payload);
+  const stage = p.state().tree;
+  assert.equal(stage.type,'InlinePlayer');
+  assert.deepEqual(stage.children.map(n=>n.type),['EpisodeSelector']);
+  assert.equal(selector(p).presentation,'panel');
+  assert.equal(selector(p).isOpen,true);
   assert.deepEqual(orderedIds(p),['0','5','7']);
-  p.render({...modern,canReorder:false});
-  assert.equal(listProps(p).onMove,undefined);
-  assert.equal(p.control('move-1'),undefined);
-  onMove({sourceId:'0',targetId:'5'});
+  assert.equal(selector(p).episodes[0].fileName,'file-0.mkv');
+  assert.doesNotMatch(JSON.stringify(stage),/private|headers|file-card-row/);
+  await choose(p,'unknown');
+  assert.equal(p.state().resolve,undefined);
+  selector(p).onClose();
+  assert.equal(p.byClass('stream-row').length,2);
+});
+
+test('native reorder preserves numeric zero, hidden items, private data and rejects stale snapshots',async () => {
+  const episodes = Array.from({length:44},(_,id) => ({id,season:id<2 ? 0 : 1,fileName:`${id}.mkv`,secret:id}));
+  const p = await setup({getEpisodes:async () => ({episodes})});
+  await tick();
   p.render(modern);
-  onMove({sourceId:'0',targetId:'7'});
-  assert.deepEqual(orderedIds(p),['0','5','7']);
-  const stale = listProps(p).onMove;
-  await p.click('close-files');
+  await p.click('release-0');
+  const {onReorder,episodes:rows} = selector(p);
+  assert.equal(rows.length,44);
+  onReorder([rows[1],rows[2],{id:'0',secret:'forged'},...rows.slice(3)]);
+  onReorder(rows);
+  assert.deepEqual(orderedIds(p).slice(0,4),['1','2','0','3']);
+  await choose(p,0);
+  assert.equal(p.state().resolve.episode.secret,0);
+  assert.equal(p.state().resolve.episodes.length,44);
+  assert.equal(p.state().panel.canReorder,false);
+  assert.equal(p.state().panel.onReorder,undefined);
+  assert.equal(p.state().tree.children.length,0);
+});
+
+test('guest, invalid payloads and replaced releases cannot use a stale move',async () => {
+  const p = await setup();
+  await tick();
   await p.click('release-1');
-  stale({sourceId:'0',targetId:'5'});
+  const old = selector(p);
+  for (const payload of [null,{},[],[{id:0},{id:0},{id:7}]]) old.onReorder(payload);
+  assert.deepEqual(orderedIds(p),['0','5','7']);
+  p.render({...modern,canReorder:false,canPlay:false});
+  assert.equal(selector(p).onReorder,undefined);
+  await old.onPlay({episode:{id:5}});
+  assert.equal(p.state().resolve,undefined);
+  p.render(modern);
+  old.onReorder(old.episodes.reverse());
+  assert.deepEqual(orderedIds(p),['0','5','7']);
+  const stale = selector(p);
+  stale.onClose();
+  await p.click('release-1');
+  stale.onReorder(stale.episodes.reverse());
+  await stale.onPlay({episode:{id:0}});
+  assert.equal(p.state().resolve,undefined);
   assert.deepEqual(orderedIds(p),['0','5','7']);
 });
 
@@ -162,10 +145,10 @@ test('a complete list with unresolved URLs cannot advertise active reordering or
   await tick();
   p.render(modern);
   await p.click('release-1');
-  await p.click('play-0');
+  await choose(p,'0');
   assert.equal(p.state().panel.canReorder,false);
   assert.equal(p.state().panel.onReorder,undefined);
-  assert.equal(listProps(p).reorderSource,undefined);
+  assert.equal(selector(p),undefined);
   assert.equal(p.control('move-1'),undefined);
   assert.deepEqual(starts,['0']);
 });
@@ -179,27 +162,24 @@ test('full active queue is reordered by the presented panel only; host payload c
   await tick();
   p.render(modern);
   await p.click('release-1');
-  const stale = listProps(p).onMove;
-  await p.click('play-0');
-  assert.equal(listProps(p).reorderSource,'presentedEpisodes');
-  assert.equal(listProps(p).onMove,undefined);
-  const {onReorder,canReorder} = p.state().panel;
-  assert.equal(canReorder,true);
-  stale({sourceId:'7',targetId:'0'});
-  onReorder([{id:'0'},{id:'0'},{id:'7'}]);
-  assert.deepEqual(orderedIds(p),['0','5','7']);
-  onReorder([{id:'7',title:'forged'},{id:0},{id:'5'}]);
-  assert.deepEqual(orderedIds(p),['7','0','5']);
-  assert.equal(p.byClass('file-card-title')[0].props.text,'file-7.mkv');
+  const stale = selector(p);
+  await choose(p,'0');
+  assert.equal(p.state().tree.children.length,0);
+  const active = p.state().panel;
+  assert.equal(active.canReorder,true);
+  stale.onReorder(stale.episodes.slice().reverse());
+  active.onReorder([{id:'0'},{id:'0'},{id:'7'}]);
+  active.onReorder([{id:'7',title:'forged'},{id:0},{id:'5'}]);
   assert.equal(resolutions,1);
   p.render({...modern,canReorder:false});
-  onReorder(files);
-  assert.equal(listProps(p).reorderSource,undefined);
+  active.onReorder(files);
   p.render(modern);
-  assert.deepEqual(orderedIds(p),['7','0','5']);
-  await p.click('play-0');
-  onReorder(files);
-  assert.deepEqual(orderedIds(p),['7','0','5']);
+  await active.onPlay({id:'7'});
+  assert.deepEqual(p.state().panel.episodes.map(e=>e.id),['7','0','5']);
+  assert.equal(p.state().panel.episodes[0].fileName,'file-7.mkv');
+  assert.equal(p.state().panel.episodes[0].title,'file-7.mkv');
+  await active.onPlay({id:0});
+  assert.equal(resolutions,2);
 });
 
 test('93be3d8 browser skeleton, sort, filter, return and manual playback retain opaque file identities', async () => {
@@ -215,14 +195,14 @@ test('93be3d8 browser skeleton, sort, filter, return and manual playback retain 
   await p.click('quality-1080p');
   assert.deepEqual(titles(), ['B 1080p']);
   await p.click('release-1');
-  assert.equal(p.byClass('file-card-row').length, 3);
-  await p.click('play-0');
+  assert.equal(selector(p).episodes.length,3);
+  await choose(p,'0');
   assert.equal(p.state().resolve.activeEpisodeId, '0');
   assert.equal(p.state().resolve.context.media.mediaId, 'mal:60636');
   assert.equal(p.state().info.mount, 'inline');
   assert.equal(p.state().panel.episodes.length, 3);
   assert.ok(p.state().panel.episodes.every(f => !('url' in f) && !('headers' in f)));
-  await p.click('close-files');
+  p.state().panel.onClose();
   assert.deepEqual(titles(), ['B 1080p']);
   await p.click('back');
   assert.equal(p.state().url, '/media/tv/42');
@@ -256,15 +236,14 @@ test('direct MAL URL waits for the verified catalog and survives rerender withou
 test('MAL anchor binds only the selected tail, guest cannot launch a file', async () => {
   const p = await setup();
   await tick();
-  await p.click('release-1');
-  await p.click('options');
-  await p.click('edit');
-  await p.click('anchor-1');
-  await p.click('target-0-0');
+  await p.click('bindings-1');
+  p.control('binding-file').onChange('5');
+  await p.click('anchor');
+  await p.click('apply-binding');
   assert.deepEqual(p.state().binding, {fileId:'5', mode:'anchor', scopeFileIds:['5','7'],
     armTarget:{workId:'mal:269',entryId:'mal:60636',episodeId:'v:1'}});
   p.render({...props.streamPage, canPlay:false, canReorder:false});
-  await p.click('play-1');
+  await choose(p,'5');
   assert.equal(p.state().resolve, undefined);
 });
 
@@ -317,7 +296,7 @@ test('inspection timeout is cleared on failure, success and route replacement',a
   finish({episodes:files});
   await second;
   assert.equal(timers.size,0);
-  await p.click('close-files');
+  selector(p).onClose();
   const third = p.click('release-1');
   assert.equal(timers.size,1);
   p.render({...props.streamPage,sourcesEmpty:true});
@@ -327,7 +306,7 @@ test('inspection timeout is cleared on failure, success and route replacement',a
   assert.equal(p.state().info,undefined);
 });
 
-test('SDK playback progress is a childless identity-only host projection for the entire queue',async () => {
+test('native selector receives progress identities without private watch state',async () => {
   const episodes = Array.from({length:42},(_,i) => ({
     id:String(i),progressId:`hash:${i}`,fileName:`${i}.mkv`,season:1,
     mediaId:'mal:60636',videoId:`v:${i}`,resolutionState:i ? 'unresolved' : 'resolved',
@@ -337,26 +316,13 @@ test('SDK playback progress is a childless identity-only host projection for the
   await tick();
   p.render({...modern,features:{reorder:1,playbackProgress:1}});
   await p.click('release-0');
-  const [panel] = p.byClass('torrent-files-panel');
-  const progress = nodes(panel).filter(n => n.props.playbackProgress);
-  for (const n of progress) {
-    assert.equal(n.type,'ProgressBar');
-    assert.equal(n.children.length,0);
-    assert.ok(!Object.keys(n.props).some(k => k.startsWith('on')));
-  }
-  const byMode = mode => progress.filter(n=>n.props.playbackProgress.mode === mode);
-  assert.equal(byMode('bar').length,40);
-  assert.equal(byMode('empty').length,40);
-  assert.equal(byMode('watched').length,40);
-  const {items} = byMode('count')[0].props.playbackProgress;
-  assert.equal(items.length,42);
-  assert.deepEqual(items[0],{progressId:'hash:0',mediaId:'mal:60636',videoId:'v:0'});
-  assert.deepEqual(items[1],{progressId:'hash:1'});
+  const panel = selector(p);
+  assert.equal(panel.episodes.length,42);
+  assert.equal(panel.episodes[0].progressId,'hash:0');
+  assert.equal(panel.episodes[0].videoId,'v:0');
+  assert.equal(panel.episodes[1].progressId,'hash:1');
   assert.doesNotMatch(JSON.stringify(panel),/isWatched|progressSeconds|durationSeconds|02:03/);
-  p.render(props.streamPage);
-  assert.equal(nodes(p.byClass('torrent-files-panel')[0]).some(n=>n.props.playbackProgress),false);
-  assert.equal(p.byClass('file-card-subtitle').length,40);
-  await p.click('play-1');
+  await choose(p,'1');
   assert.doesNotMatch(JSON.stringify(p.state().panel),/isWatched|progressSeconds|durationSeconds/);
 });
 
@@ -369,10 +335,14 @@ test('filter content matches the three Web sections; catalog KP rating and backd
   assert.equal(p.byClass('streams-page-backdrop')[0].props.src,part.backdropSrc);
   await p.click('filters');
   assert.equal(p.byClass('filter-section-title').length,3);
-  assert.equal(p.byClass('filter-popover-divider').length,2);
+  assert.equal(p.byClass('filter-choice-group').length,3);
+  assert.equal(p.control('reset'),undefined);
   assert.equal(p.byClass('streams-search').length,0);
   await p.click('quality-720p');
-  assert.equal(p.byClass('filter-popover-divider').length,3);
+  assert.equal(p.control('quality-720p').icon,'check');
+  await p.click('reset');
+  assert.equal(p.byClass('torrent-choices').length,0);
+  assert.equal(p.byClass('stream-row').length,2);
 });
 
 test('only explicit release selection starts a sole unidentified file, exactly once', async () => {
@@ -405,14 +375,39 @@ test('binding refresh from many files to one never launches playback', async () 
   let inspections = 0;
   const p = await setup({getEpisodes:async () => ({episodes:++inspections === 1 ? files : [files[0]]})});
   await tick();
-  await p.click('release-0');
-  await p.click('options');
-  await p.click('edit');
-  await p.click('pin-0');
-  await p.click('target-0-0');
+  await p.click('bindings-0');
+  await p.click('pin');
+  await p.click('apply-binding');
   assert.equal(inspections,2);
-  assert.equal(p.byClass('file-card-row').length,1);
+  assert.equal(selector(p).episodes.length,1);
+  assert.equal(selector(p).presentation,'modal','a one-item inline rail would be hidden');
   assert.equal(p.state().resolve,undefined);
+});
+
+test('opening bindings on a single file does not autoplay; guests cannot open them',async () => {
+  const p = await setup({getEpisodes:async()=>({episodes:[files[0]]})});
+  await tick();
+  await p.click('bindings-0');
+  assert.ok(p.control('pin'));
+  assert.equal(p.state().info,undefined);
+  await p.click('cancel-binding');
+  p.render({...props.streamPage,canEdit:false});
+  assert.equal(p.control('bindings-0'),undefined);
+});
+
+test('a failed source switch keeps the native panel usable for a retry',async () => {
+  const started = [];
+  const p = await setup({getPlaybackInfo:async ({activeEpisodeId:id})=>{
+    started.push(id);
+    if (id === '5') throw Error('unavailable');
+    return {playlistIndex:0,playlist:[{id,streamUrl:'https://test.invalid/file'}]};
+  }});
+  await tick();
+  await p.click('release-1');
+  await choose(p,'0');
+  await p.state().panel.onPlay({id:'5'});
+  await p.state().panel.onPlay({id:'7'});
+  assert.deepEqual(started,['0','5','7']);
 });
 
 test('metadata cancel returns once and late catalog data cannot start a search', async () => {
@@ -498,11 +493,13 @@ test('pinned result is merged by hash; tokens and display order survive reorderi
   await tick();
   assert.equal(p.byClass('stream-row--last').length,1);
   assert.deepEqual(p.byClass('stream-row-title').map(n=>n.props.text),['A 720p','B 1080p']);
-  assert.deepEqual(p.byClass('stream-tag-badge').slice(0,3).map(n=>n.props.text),['🎙️ Дубляж','🌐 Original','💬 Субтитры']);
+  assert.equal(p.byClass('stream-voices')[0].props.text,'Дубляж · Original · Субтитры');
+  assert.deepEqual(p.byClass('stream-tag-badge').map(n=>n.props.text),['720p','1080p']);
+  assert.equal(p.byClass('streams-mobile-media-header__poster').length,0);
   await p.click('release-0');
-  await p.click('move-1');
-  await p.click('up-1');
-  await p.click('play-0');
+  const {episodes,onReorder} = selector(p);
+  onReorder([episodes[1],episodes[0],episodes[2]]);
+  await choose(p,'5');
   assert.deepEqual(p.state().resolve.episodes.map(f=>f.id),['5','0','7']);
   assert.equal(p.state().resolve.activeEpisodeId,'5');
 });
@@ -512,7 +509,7 @@ test('permission revoked during resolution prevents the playback effect', async 
   const p = await setup({getPlaybackInfo:() => new Promise(resolve => {finish = resolve;})});
   await tick();
   await p.click('release-0');
-  const pending = p.click('play-0');
+  const pending = choose(p,'0');
   p.render({...props.streamPage,canPlay:false,canReorder:false,canEdit:false});
   finish({playlistIndex:0,playlist:[{id:'0',streamUrl:'https://test.invalid/file'}]});
   await pending;
@@ -529,7 +526,7 @@ test('a successful play persists only the public release summary for the matchin
   await tick();
   await p.click('release-0');
   assert.equal(saved.size,0);
-  await p.click('play-1');
+  await choose(p,'5');
   assert.equal(saved.size,1);
   assert.doesNotMatch(JSON.stringify([...saved]),/private/);
   const restored = await setup({search:async () => []});

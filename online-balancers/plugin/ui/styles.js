@@ -2,35 +2,17 @@ import { PotokSDK } from './sdk.js';
 
 export function installStyles() {
   PotokSDK.ui.injectHostCss('online-page', `
-    .online-page { width: 100%; }
+    .online-page {
+      width: 100%;
+      min-width: 0;
+      --online-line: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    }
 
     .online-page .online-shell {
       width: 100%;
       max-width: var(--wide-shell-max-width);
       margin: 0 auto;
     }
-
-    .online-page .online-results-toolbar {
-      width: 100%;
-      display: flex !important;
-      align-items: flex-start !important;
-      justify-content: space-between !important;
-      gap: var(--space-xl);
-    }
-
-    .online-page .online-results-heading {
-      flex: 1 1 auto;
-      min-width: 16rem;
-    }
-
-    .online-page .online-results-controls {
-      flex: 0 1 auto;
-      min-width: 0;
-      align-items: center !important;
-      justify-content: flex-end !important;
-    }
-
-    .online-page .online-accounts-button { flex: 0 0 auto; }
 
     .overlay-panel--modal.online-account-modal {
       width: min(38rem, calc(100vw - (2 * var(--space-l, 1.25rem))));
@@ -97,18 +79,19 @@ export function installStyles() {
       width: 100%;
     }
 
-    .online-account-provider {
-      width: 100%;
-      min-width: 0;
-    }
-
     .online-account-list,
     .online-account-provider {
       width: 100%;
       min-width: 0;
     }
 
-    .online-account-card { width: 100%; }
+    .online-account-card {
+      width: 100%;
+      min-width: 0;
+      border-radius: var(--radius-m);
+      background: var(--bg-surface);
+      box-shadow: none;
+    }
 
     .online-account-actions {
       width: 100%;
@@ -161,53 +144,24 @@ export function installStyles() {
     .online-page .online-filter-source { width: 8.5rem; }
     .online-page .online-filter-quality { width: 6.75rem; }
     .online-page .online-filter-voice { width: 10rem; }
-    .online-page .online-results-grid { width: 100%; }
-    .online-page .online-result-card { min-width: 0; }
-    .online-page .online-result-card .media-card { width: 100%; }
 
-    .online-page .online-result-selected .media-poster-wrap {
-      outline: 2px solid var(--accent);
-      outline-offset: 0.2rem;
-    }
-
-    @media (max-width: 1100px) {
-      .online-page .online-results-toolbar {
-        flex-wrap: wrap !important;
-        gap: var(--space-m);
-      }
-
-      .online-page .online-results-controls {
-        width: 100%;
-        justify-content: space-between !important;
-      }
-
-      .online-page .online-results-controls {
-        align-items: flex-start !important;
-        flex-wrap: wrap !important;
-      }
-    }
-
-      /* Result cards with provider chips (mock-driven layout; the host restyles on port). */
-      .online-page .online-results-list,
-      .online-page .online-loading-list { width: 100%; }
-
-      /* ── Reference header: brand + query pill, filters row beneath ── */
       .online-page .online-header { width: 100%; align-items: center; flex-wrap: wrap; flex: 0 0 auto; }
-      .online-page .online-brand { flex: 0 0 auto; font-size: 1.0625rem; font-weight: 700; letter-spacing: .3px; }
+      .online-page .online-brand { flex: 0 0 auto; font-size: 1.5rem; font-weight: 700; letter-spacing: -.025em; }
+      .online-page .online-brand .potok-text { font: inherit; }
+      .online-page .online-accounts-button { flex: none; margin-left: auto; border-radius: var(--radius-full); }
       .online-page .online-brand-base { color: var(--text-primary); }
       .online-page .online-brand-accent { color: var(--accent); }
       .online-page .online-query-pill {
-        flex: 1 1 auto; min-width: 12rem;
+        flex: 1 1 0; min-width: 0;
         display: flex; align-items: center; gap: .5rem;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.04));
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: .625rem;
-        padding: .5625rem .875rem;
+        border-inline-start: 1px solid var(--online-line);
+        padding-inline-start: 1rem;
         color: var(--text-secondary);
       }
       .online-page .online-query-pill-text {
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        color: var(--text-primary);
+        min-width: 0;
+        color: var(--text-secondary);
       }
       .online-page .online-filters-row {
         width: auto;
@@ -227,6 +181,9 @@ export function installStyles() {
         width: 100%;
         min-width: 0;
         min-height: 2.5rem;
+        padding-bottom: var(--space-m);
+        border-bottom: 1px solid var(--online-line);
+        flex-wrap: wrap !important;
         align-items: center !important;
         justify-content: space-between !important;
       }
@@ -235,7 +192,7 @@ export function installStyles() {
         min-width: 0;
         flex: 1 1 auto;
         align-items: center !important;
-        flex-wrap: nowrap !important;
+        flex-wrap: wrap !important;
       }
 
       .online-page .online-search-summary-stack {
@@ -280,9 +237,8 @@ export function installStyles() {
         font-size: 0.8125rem;
         font-weight: 600;
         font-variant-numeric: tabular-nums;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
 
       .online-page .online-search-progress {
@@ -349,7 +305,8 @@ export function installStyles() {
       .online-page .online-badge-adult,
       .online-page .online-badge-adult * {
         background: transparent !important;
-        color: #e5534b !important;
+        color: var(--error, #ed6868) !important;
+        box-shadow: none !important;
         font-size: 0.625rem !important;
         font-weight: 700;
         letter-spacing: 0.06em;
@@ -360,26 +317,64 @@ export function installStyles() {
       }
 
       /* Poster grid cards (the classic results view). */
-      .online-page .online-results-grid { width: 100%; align-items: start; }
+      .online-page .online-results-grid {
+        width: 100%;
+        align-items: start;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.75rem), 1fr)) !important;
+        gap: var(--space-xl) var(--space-m) !important;
+      }
       .online-page .online-grid-card {
         position: relative;
         width: 100%;
         min-width: 0;
         flex: 0 0 auto;
+        gap: .375rem !important;
       }
-      .online-page .online-grid-poster-wrap { position: relative; width: 100%; flex: 0 0 auto; }
-      .online-page .online-grid-provider-badge,
-      .online-page .online-grid-provider-badge * {
+      .online-page .online-grid-poster-wrap {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 2 / 3;
+        flex: 0 0 auto;
+        margin-bottom: .25rem;
+        border-radius: var(--radius-m);
+        overflow: hidden;
+        background: var(--bg-surface);
+      }
+      .online-page .online-grid-fallback {
+        width: 100%;
+        height: 100%;
+        padding: 1rem;
+        align-items: center !important;
+        justify-content: center !important;
+        color: var(--text-secondary);
+        background: color-mix(in srgb, var(--accent) 7%, var(--bg-surface));
+      }
+      .online-page .online-fallback-title {
+        text-align: center;
+        font-weight: 600;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 4;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .online-page .online-grid-provider-badge {
         position: absolute !important;
         top: 0.375rem;
         right: 0.375rem;
         background: rgba(10, 11, 16, 0.72) !important;
-        color: var(--text-primary) !important;
-        font-size: 0.625rem !important;
+        color: white !important;
+        box-shadow: none !important;
+        max-width: calc(100% - .75rem);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 0.6875rem !important;
         font-weight: 600;
         letter-spacing: 0.02em;
         padding: 2px 8px !important;
-        border-radius: 999px !important;
+        border-radius: var(--radius-s) !important;
         line-height: 1.4;
         backdrop-filter: blur(4px);
       }
@@ -390,8 +385,17 @@ export function installStyles() {
         display: block;
         flex: 0 0 auto;
       }
-      .online-page .online-grid-title-row { flex-wrap: wrap; width: 100%; flex: 0 0 auto; }
-      .online-page .online-grid-title { font-weight: 600; font-size: 0.875rem; }
+      .online-page .online-grid-title-row { width: 100%; min-width: 0; align-items: baseline !important; }
+      .online-page .online-grid-title {
+        font-weight: 600; font-size: .9375rem;
+        line-height: 1.3;
+        min-width: 0;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+      }
       .online-page .online-grid-providers {
         width: 100%;
         color: var(--text-secondary);
@@ -400,19 +404,31 @@ export function installStyles() {
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .online-page .online-grid-meta { font-size: 0.75rem; opacity: 0.7; width: 100%; flex: 0 0 auto; }
+      .online-page .online-grid-meta {
+        font-size: .8125rem; color: var(--text-secondary); width: 100%;
+        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      }
       .online-page .online-grid-hit {
         position: absolute;
         inset: 0;
         width: 100% !important;
-        height: 100%;
-        opacity: 0;
+        height: 100% !important;
+        opacity: 0 !important;
+        overflow: hidden;
         cursor: pointer;
         border-radius: var(--radius-m, 0.75rem);
       }
-      .online-page .online-result-selected .online-grid-poster {
+      .online-page .online-grid-card:focus-within .online-grid-poster-wrap,
+      .online-page .online-result-selected .online-grid-poster-wrap {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
+      }
+      @media (hover: hover) {
+        .online-page .online-grid-card:hover .online-grid-title { color: var(--accent); }
+      }
+      @media (prefers-reduced-motion: no-preference) and (hover: hover) {
+        .online-page .online-grid-poster { transition: transform 180ms ease-out; }
+        .online-page .online-grid-card:hover .online-grid-poster { transform: scale(1.035); }
       }
       .online-page .online-grid-card-skeleton {
         pointer-events: none;
@@ -436,39 +452,42 @@ export function installStyles() {
         flex: 0 0 auto;
       }
 
-      .online-page .online-progress-pill {
-        padding: 0.125rem 0.5rem;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.08);
-        font-size: 0.75rem;
-        opacity: 0.85;
-      }
-      .online-page .online-progress-pill-error { color: var(--warning, #d9a03f); }
-
     @media (max-width: 720px) {
-      .online-page .online-results-heading { min-width: 100%; }
+      .online-page .online-header { gap: .625rem !important; }
+      .online-page .online-brand { font-size: 1.25rem; }
+      .online-page .online-query-pill {
+        order: 1; flex-basis: 100%; border: 0; padding: 0;
+      }
+      .online-page .online-results-grid {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, max(8rem, 27vw)), 1fr)) !important;
+        gap: 1.25rem .75rem !important;
+      }
+      .online-page .online-filter-control {
+        flex: 1 1 0;
+        min-width: 0;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        justify-content: flex-start !important;
+        gap: .375rem !important;
+      }
+      .online-page .online-filter-label { font-size: .75rem; }
 
       .online-page .online-filter-row {
         gap: var(--space-s) !important;
         align-items: center !important;
       }
 
-      .online-page .online-filter-control {
-        flex: 0 0 auto;
-        justify-content: flex-start !important;
-      }
-
-      /* Narrow screens size the trigger to its content (see the host SDK-Select exception), so the
-         wrapper must stay auto too: a fixed width would leave dead space beside the button. */
       .online-page .online-filter-source,
       .online-page .online-filter-quality,
       .online-page .online-filter-voice {
         width: auto;
+        max-width: 100%;
         min-width: 0;
       }
 
       .online-page .online-filter .filter-btn-trigger-relative {
-        width: auto;
+        width: 100% !important;
+        min-width: 0;
       }
 
       .online-page .online-search-summary {
@@ -476,9 +495,7 @@ export function installStyles() {
         flex-wrap: wrap !important;
       }
 
-      .online-page .online-search-summary-text {
-        flex: 1 1 auto;
-      }
+      .online-page .online-search-summary-text { flex: 1 1 calc(100% - 2rem); }
 
       .online-page .online-search-progress {
         flex: 1 1 6rem;

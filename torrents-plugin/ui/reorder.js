@@ -29,18 +29,6 @@ export function reorderMode(s) {
   return supportsMove(s.access) ? 'local' : 'legacy';
 }
 
-export function movedFiles(files,payload) {
-  const source = fileId(payload?.sourceId);
-  const target = fileId(payload?.targetId);
-  if (source === null || target === null || source === target) return null;
-  const from = files.findIndex(file => fileId(file.id) === source);
-  const to = files.findIndex(file => fileId(file.id) === target);
-  if (from < 0 || to < 0) return null;
-  const next = files.slice();
-  next.splice(to,0,next.splice(from,1)[0]);
-  return next;
-}
-
 export function presentedOrder(files,rows) {
   if (!Array.isArray(rows) || rows.length !== files.length) return null;
   const remaining = new Map(files.map(file => [fileId(file.id),file]));

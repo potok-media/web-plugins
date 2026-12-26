@@ -127,9 +127,7 @@ function tvContent({ state, actions, registry, groups }) {
 }
 
 function pageContent({ state, actions, registry, groups }) {
-  // Reference header (see /tmp/online-mock.html): brand + query pill on one row,
-  // filter row beneath. No separate "results" heading — the pill carries the query.
-  const brand = HStack().spacing(0).style('online-brand').children([
+  const brand = HStack().spacing(5).style('online-brand').children([
     Text('Potok ').style('online-brand-base'),
     Text('Online').style('online-brand-accent'),
   ]);

@@ -43,11 +43,18 @@ export function results({streams,term='',quality='all',tracker:source='all',seas
   }).sort((a,b)=>(sorters[sort] || sorters.seedersDesc)(a.item,b.item));
 }
 
+export function voiceLabels(item) {
+  return [...new Set(String(item.voice || '').split(/[,;]+/).map(v=>v.trim()).filter(Boolean))];
+}
+
+export function releaseTags(item) {
+  return item.badges ?? TorrentParser.evidence(()=>TorrentParser.parseRelease(item.title)).badges ?? [];
+}
+
 export function badges(item) {
-  const voices = String(item.voice || '').split(/[,;]+/).map(v=>v.trim()).filter(Boolean)
+  const voices = voiceLabels(item)
     .map(v=>`${/sub|суб/i.test(v) ? '💬' : /original|japan|eng/i.test(v) ? '🌐' : '🎙️'} ${v}`);
-  const tags = item.badges ?? TorrentParser.evidence(()=>TorrentParser.parseRelease(item.title)).badges;
-  return [...new Set([...voices,...(tags || [])])].slice(0,6);
+  return [...new Set([...voices,...releaseTags(item)])].slice(0,6);
 }
 
 export function size(item, locale=PotokSDK.i18n.language) {
