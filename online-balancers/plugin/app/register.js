@@ -34,7 +34,7 @@ export function registerPlugin({ controller, renderLayout, searchService, episod
       return playbackService.resolvePlayback(
         payload.stream,
         payload.episode,
-        withMedia(payload.context, payload),
+        withMedia(payload.lastSource ? { ...payload.context, lastSource: payload.lastSource } : payload.context, payload),
         payload.episodes,
         payload.activeEpisodeId,
       );

@@ -73,6 +73,7 @@ export function mergePlaybackPlayers(responses) {
           if (voice.qualityIds.has(qualityId)) continue;
           voice.qualityIds.add(qualityId);
           voice.qualities.push({
+            candidate: response.candidate,
             id: qualityId,
             name: text(rawQuality?.name) || qualityId,
             streamUrl,
@@ -110,19 +111,36 @@ export function selectPlaybackOption(players, preferred = {}) {
   return { player, voice, quality };
 }
 
-export function selectionForResponses(players, responses, preferredVoice) {
+export function selectionForResponses(players, responses, preferredVoice, preferred = {}) {
   const primary = (responses || [])[0] || {};
-  const player = findByIdentity(players, primary.player);
+  const player = players.find(item => same(item.id, preferred.playerId))
+    || findByIdentity(players, primary.player);
   const voice = player?.voices.find(item =>
     same(item.id, preferredVoice) || same(item.name, preferredVoice));
+  const selectedVoice = voice || findByIdentity(player?.voices || [], primary.voice);
+  const quality = selectedVoice?.qualities.find(item =>
+    same(item.id, preferred.quality) || same(item.name, preferred.quality));
   return selectPlaybackOption(players, {
-    playerId: primary.player,
-    playerName: primary.player,
+    playerId: player?.id,
     voiceId: voice?.id || primary.voice,
     voiceName: voice?.name || primary.voice,
-    qualityId: primary.quality,
-    qualityName: primary.quality,
+    qualityId: quality?.id || primary.quality,
   });
+}
+
+export function selectionSource(base, selection) {
+  const candidate = selection.quality.candidate;
+  const providerId = candidate?.providerId || base.providerId;
+  const sourceId = candidate?.sourceId || base.sourceId;
+  return {
+    ...base,
+    ...(providerId && sourceId ? { id: `${providerId}:${sourceId}` } : {}),
+    providerId, sourceId,
+    query: candidate?.query ?? base.query,
+    playerId: selection.player.id,
+    voice: selection.voice.name || selection.voice.id,
+    quality: selection.quality.name || selection.quality.id,
+  };
 }
 
 export function playbackVariants(voice) {
@@ -151,6 +169,7 @@ export function playbackAudios(player, preferredQuality) {
 }
 
 export function createPlaybackSettings({
+  sourceStream,
   players,
   selection,
   itemId,
@@ -164,6 +183,7 @@ export function createPlaybackSettings({
     if (!next) return;
     switchCurrentItemSource({
       ...identity,
+      sourceStream: selectionSource(sourceStream, next),
       playlistIndex: context.playlistIndex,
       // The host checks the playlist row id; SDK callbacks can lack episodeId.
       episodeId: context.episodeId ?? itemId ?? null,
@@ -175,6 +195,7 @@ export function createPlaybackSettings({
       variants: playbackVariants(next.voice),
       audios: playbackAudios(next.player, next.quality.name || next.quality.id),
       settings: createPlaybackSettings({
+        sourceStream,
         players,
         selection: next,
         itemId,
@@ -218,6 +239,7 @@ export function createPlaybackSettings({
 }
 
 export function createLazyPlaybackSettings({
+  sourceStream,
   candidates,
   selectedProviderId = null,
   activeResponses = null,
@@ -284,6 +306,7 @@ export function createLazyPlaybackSettings({
     const quality = nextSelection.quality.name || nextSelection.quality.id;
     switchCurrentItemSource({
       ...identity,
+      sourceStream: selectionSource(sourceStream, nextSelection),
       playlistIndex: context?.playlistIndex ?? 0,
       episodeId: context?.episodeId ?? itemId ?? null,
       startAt: Number.isFinite(context?.positionSec) ? context.positionSec : 0,
@@ -294,6 +317,7 @@ export function createLazyPlaybackSettings({
       variants: playbackVariants(nextSelection.voice),
       audios: playbackAudios(nextSelection.player, quality),
       settings: createLazyPlaybackSettings({
+        sourceStream,
         candidates,
         selectedProviderId: currentProviderId,
         activeResponses,
@@ -319,12 +343,13 @@ export function createLazyPlaybackSettings({
       if (valid.length === 0) return;
 
       const players = mergePlaybackPlayers(valid);
-      const selection = selectionForResponses(players, valid, preferredVoice);
+      const selection = selectionForResponses(players, valid, preferredVoice, { quality: context?.quality });
       if (!selection) return;
 
       const quality = selection.quality.name || selection.quality.id;
       switchCurrentItemSource({
         ...identity,
+        sourceStream: selectionSource(sourceStream, selection),
         playlistIndex: context?.playlistIndex ?? 0,
         episodeId: context?.episodeId ?? itemId ?? null,
         startAt: Number.isFinite(context?.positionSec) ? context.positionSec : 0,
@@ -335,6 +360,7 @@ export function createLazyPlaybackSettings({
         variants: playbackVariants(selection.voice),
         audios: playbackAudios(selection.player, quality),
         settings: createLazyPlaybackSettings({
+          sourceStream,
           candidates,
           selectedProviderId: nextProviderId,
           activeResponses: valid,
@@ -384,7 +410,7 @@ export function createLazyPlaybackSettings({
         applyInternalSelection(next, context);
         return;
       }
-      void performProviderSwitch(optionId, context);
+      return performProviderSwitch(optionId, context);
     },
   }];
 }

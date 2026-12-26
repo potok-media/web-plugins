@@ -9,6 +9,152 @@ const pseudoUrl = 'online-balancers://kodik/serial-4898';
 
 const currentItem = (payload) => payload.playlist[payload.playlistIndex];
 
+test('dynamic source and internal player survive a cold restart with a native dub and quality', async () => {
+  const calls = [];
+  const updates = [];
+  const player = (id, names) => ({
+    id, name: id, voices: names.map(name => ({
+      id: name, name, qualities: ['720p', '4K'].map(quality => ({
+        id: quality, streamUrl: `https://cdn.test/${id}/${name}/${quality}`,
+      })),
+    })),
+  });
+  const service = () => createPlaybackService({
+    client: { async resolvePlayback({provider, sourceId}) {
+      calls.push([provider, sourceId]);
+      return {
+        streamUrl: 'https://cdn.test/default', quality: '720p', voice: 'rus0',
+        players: provider === 'a' ? [player('one', ['rus0'])]
+          : [player('two', ['rus0']), player('three', ['Dub', 'Studio'])],
+      };
+    } },
+    sessionStore: createSessionStore(), translate: key => key, pluginId: 'owner',
+    switchCurrentItemSource: update => updates.push(update),
+  });
+  const a = { providerId: 'a', sourceId: '1', voice: 'rus0', provider: 'First' };
+  const b = { providerId: 'b', sourceId: '2', voice: 'rus0', provider: 'Second' };
+  const episode = { id: 'movie', audios: [a, b] };
+  const first = await service().resolvePlayback({ ...a, id: 'a:1', mediaType: 'movie' }, episode, {});
+  const ctx = { playlistIndex: 0, positionSec: 42, quality: '4K' };
+  currentItem(first).settings[0].onChange('b', ctx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates[0].sourceStream?.providerId, 'b');
+  assert.equal(updates[0].sourceStream.sourceId, '2');
+  updates[0].settings[0].onChange('internal:three', ctx);
+  const saved = JSON.parse(JSON.stringify(updates[1].sourceStream));
+  assert.equal(saved.playerId, 'three');
+  assert.equal(saved.voice, 'Dub');
+  assert.equal(saved.quality, '4K');
+  assert.doesNotMatch(JSON.stringify(saved), /https:/);
+  const resumed = await service().resolvePlayback(saved, { ...episode, audios: [b], voice: 'Studio' }, {});
+  assert.deepEqual(calls, [['a', '1'], ['b', '2'], ['b', '2']]);
+  assert.equal(currentItem(resumed).streamUrl, 'https://cdn.test/three/Studio/4K');
+  assert.equal(resumed.sourceStream.voice, 'Studio');
+  assert.equal(resumed.quality, '4K');
+  const setting = currentItem(resumed).settings[0];
+  assert.equal(setting.selectedId, 'internal:three');
+  assert.ok(setting.options.some(o => o.id === 'a' && !o.disabled));
+  await setting.onChange('a', ctx);
+  assert.equal(updates[2].sourceStream.providerId, 'a');
+  assert.equal(updates[2].sourceStream.sourceId, '1');
+  assert.equal(updates[2].sourceStream.playerId, 'one');
+  assert.equal(updates[2].quality, '4K');
+  assert.deepEqual(calls.at(-1), ['a', '1']);
+});
+
+test('single balancer restores the matching locator and internal player, falling back to response quality', async () => {
+  const calls = [];
+  const updates = [];
+  const service = createPlaybackService({
+    client: { async resolvePlayback({locator}) {
+      calls.push(locator);
+      return {
+        streamUrl: 'https://cdn.test/default', quality: '1080p', voice: locator,
+        players: ['main', 'backup'].map(id => ({
+          id, voices: [{ id: locator, qualities: ['720p', '1080p'].map(quality => ({
+            id: quality, streamUrl: `https://cdn.test/${id}/${locator}/${quality}`,
+          })) }],
+        })),
+      };
+    } },
+    sessionStore: createSessionStore(), translate: key => key, pluginId: 'owner',
+    switchCurrentItemSource: update => updates.push(update),
+  });
+  const stream = { providerId: 'p', sourceId: '1', playerId: 'backup', quality: '4K', mediaType: 'movie' };
+  const episode = { id: 'movie', voice: 'Second', audios: ['First','Second'].map(name => ({
+    providerId: 'p', sourceId: '1', name, locator: name,
+  })) };
+  const resumed = await service.resolvePlayback(stream, episode, { lastSource: { sourceStream: stream } });
+  assert.equal(calls[0], 'Second');
+  assert.equal(currentItem(resumed).streamUrl, 'https://cdn.test/backup/Second/1080p');
+  assert.equal(currentItem(resumed).settings[0].selectedId, 'backup');
+  currentItem(resumed).settings[0].onChange('main', { playlistIndex: 0, positionSec: 4, quality: '720p' });
+  assert.equal(updates[0].sourceStream.playerId, 'main');
+  assert.equal(updates[0].sourceStream.voice, 'Second');
+  assert.equal(updates[0].sourceStream.quality, '720p');
+  const saved = updates[0].sourceStream;
+  const fromHistory = await service.resolvePlayback(saved, { ...episode, voice: 'First' }, {
+    lastSource: { sourceStream: saved, voice: 'Second' },
+  });
+  assert.equal(currentItem(fromHistory).streamUrl, 'https://cdn.test/main/Second/720p');
+});
+
+test('restoring a saved source breaks duplicate voice ties without replacing an explicit audio choice', async () => {
+  const calls = [];
+  const service = createPlaybackService({
+    client: { async resolvePlayback({provider}) {
+      calls.push(provider);
+      return { streamUrl: 'https://cdn.test/play', voice: 'Dub' };
+    } },
+    sessionStore: createSessionStore(), translate: key => key,
+  });
+  const audios = ['a', 'b'].map(id => ({ id, providerId: id, sourceId: id, voice: 'Dub' }));
+  const stream = { ...audios[1], mediaType: 'movie', playerId: 'main' };
+  await service.resolvePlayback(stream, { audios, voice: 'Dub' }, {});
+  await service.resolvePlayback(stream, { audios, voice: 'Dub', selectedAudioId: 'a' }, {});
+  assert.deepEqual(calls, ['b', 'a']);
+});
+
+test('a restored alternative fetches its own episode locator only on demand and respects stop', async () => {
+  const calls = [];
+  const updates = [];
+  let release;
+  const service = createPlaybackService({
+    client: { async resolvePlayback({provider, locator}) {
+      calls.push([provider, locator]);
+      return { streamUrl: `https://cdn.test/${provider}`, player: provider };
+    } },
+    episodeService: { async fetchEpisodes(stream) {
+      calls.push(['episodes', stream.providerId]);
+      await new Promise(resolve => { release = resolve; });
+      return { episodes: [
+        { season: 1, episode: 1, locator: 'wrong' },
+        { season: 1, episode: 2, locator: 'fresh' },
+      ] };
+    } },
+    sessionStore: createSessionStore(), translate: key => key, pluginId: 'owner',
+    switchCurrentItemSource: update => updates.push(update),
+  });
+  const sources = [{ providerId: 'a', sourceId: '1' }, { providerId: 'b', sourceId: '2' }];
+  const stream = { ...sources[0], mediaType: 'tv', playerId: 'a', sources };
+  const episode = { id: '1:2', season: 1, episode: 2, locator: 'current' };
+  const payload = await service.resolvePlayback(stream, episode, {});
+  assert.deepEqual(calls, [['a', 'current']]);
+  const setting = currentItem(payload).settings[0];
+  const cancelled = setting.onChange('b', {});
+  assert.deepEqual(calls.at(-1), ['episodes', 'b']);
+  service.cancelPlayback();
+  release();
+  await cancelled;
+  assert.equal(updates.length, 0);
+  assert.equal(calls.length, 2);
+  const active = setting.onChange('b', {});
+  release();
+  await active;
+  assert.deepEqual(calls.at(-1), ['b', 'fresh']);
+  assert.equal(updates[0].sourceStream.sourceId, '2');
+});
+
 const kodikStream = {
   id: 'kodik:serial-4898',
   title: 'Serial',

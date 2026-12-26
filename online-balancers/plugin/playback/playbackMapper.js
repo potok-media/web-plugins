@@ -1,4 +1,4 @@
-import { isPlayableUrl } from '../search/searchController.js';
+import { isPlayableUrl, sourceId } from '../search/searchController.js';
 import { PotokSDK } from 'potok-sdk';
 import { episodeSource, sdkMedia } from '../search/mediaParts.js';
 import { restoreEpisode } from '../episodes/mediaEpisodes.js';
@@ -8,6 +8,7 @@ import {
   playbackAudios,
   playbackVariants,
   selectionForResponses,
+  selectionSource,
 } from './playbackOptions.js';
 
 function catalogIdentity({ mediaId, videoId, tmdbId, tmdbSeason, tmdbEpisode }) {
@@ -31,6 +32,36 @@ export function resolvedAudioUrl(client, response, index) {
   return withAudioIndex(response?.streamUrl, index);
 }
 
+export function playbackSource(stream, primary, candidates) {
+  const sources = new Map();
+  const activeSourceId = primary.target?.sourceId || sourceId(stream);
+  for (const candidate of candidates || []) {
+    const providerId = candidate.providerId || primary.providerId;
+    const id = candidate.sourceId || (providerId === primary.providerId && activeSourceId);
+    if (!providerId || !id) continue;
+    sources.set(JSON.stringify([providerId, id]), {
+      providerId, sourceId: id, provider: candidate.provider || (providerId === primary.providerId ? stream.provider : undefined),
+    });
+  }
+  return {
+    id: stream.id,
+    mediaId: stream.mediaId,
+    ...(stream.releaseSeason ? {releaseSeason:stream.releaseSeason} : {}),
+    ...(stream.sharedSeasons ? {sharedSeasons:true} : {}),
+    ...(stream.episodeSource ? {episodeSource:stream.episodeSource} : {}),
+    titleId: stream.titleId,
+    title: stream.title,
+    originalTitle: stream.originalTitle,
+    year: stream.year,
+    mediaType: stream.mediaType,
+    providerId: primary.providerId,
+    sourceId: activeSourceId,
+    query: primary.target?.query ?? stream.query ?? null,
+    voice: primary.target?.voice || stream.voice || null,
+    ...(sources.size > 1 ? { sources: [...sources.values()].slice(0, 32) } : {}),
+  };
+}
+
 export function createPlaybackPayload({
   client,
   primary,
@@ -38,6 +69,7 @@ export function createPlaybackPayload({
   resolved,
   candidates,
   stream,
+  sourceStream = playbackSource(stream, primary, candidates),
   selected,
   context,
   pluginId,
@@ -85,17 +117,18 @@ export function createPlaybackPayload({
     const availableResponses = (responses || []).filter(response => response?.streamUrl);
     if (
       typeof switchCurrentItemSource !== 'function'
-      || !availableResponses.some(response => Array.isArray(response.players) && response.players.length > 0)
+      || !availableResponses.some(response => response.players?.length || (stream.playerId && response.variants?.length))
     ) {
       return item;
     }
     const players = mergePlaybackPlayers(availableResponses);
     // A provider may expose its dubs only inside players, without episode.audios.
-    const selection = selectionForResponses(players, availableResponses,
+    const selection = primary.selection || selectionForResponses(players, availableResponses,
       primary.target.voice || primary.response.voice || item.voice);
     if (!selection) return item;
     return {
       ...item,
+      sourceStream: selectionSource(sourceStream, selection),
       streamUrl: selection.quality.streamUrl,
       streamType: selection.quality.streamType,
       voice: selection.voice.name || selection.voice.id,
@@ -106,6 +139,7 @@ export function createPlaybackPayload({
         selection.quality.name || selection.quality.id,
       ),
       settings: createPlaybackSettings({
+        sourceStream,
         players,
         selection,
         itemId: item.id,
@@ -225,29 +259,13 @@ export function createPlaybackPayload({
     ...catalogIdentity(active),
     providerId: pluginId,
     onlineProviderId: primary.providerId,
-    voice: primary.target.voice || primary.response.voice || stream?.voice
+    voice: active.voice || primary.target.voice || primary.response.voice || stream?.voice
       || translate('playback.fallbackVoice'),
-    quality: primary.response.quality,
-    variants: primary.response.variants || undefined,
+    quality: active.quality,
+    variants: active.variants || undefined,
     playlist,
     playlistIndex: resolvedPlaylistIndex,
-    sourceStream: {
-      id: stream.id,
-      mediaId: stream.mediaId,
-      ...(stream.releaseSeason ? {releaseSeason:stream.releaseSeason} : {}),
-      ...(stream.sharedSeasons ? {sharedSeasons:true} : {}),
-      ...(stream.episodeSource ? {episodeSource:stream.episodeSource} : {}),
-      titleId: stream.titleId,
-      title: stream.title,
-      originalTitle: stream.originalTitle,
-      year: stream.year,
-      mediaType: stream.mediaType,
-      providerId: primary.providerId,
-      sourceId: primary.target?.sourceId,
-      // The host echoes these back when re-windowing the release.
-      query: stream.query ?? null,
-      voice: primary.target?.voice || stream?.voice || null,
-    },
+    sourceStream: active.sourceStream || { ...sourceStream, quality: active.quality },
   };
   PotokSDK.logging.log('[PlaybackMapper] createPlaybackPayload RETURN', {
     title: payload.title,
