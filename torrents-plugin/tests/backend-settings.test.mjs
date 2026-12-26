@@ -47,6 +47,10 @@ function nodes(tree = trees.at(-1)) {
 const field = id => nodes().find(node => node.id === id);
 const change = (id, value) => field(id).onChange(value);
 const click = id => field(id).onClick();
+function openDetails() {
+  if (field('source-details') && !field('source-1-url')) click('source-details');
+  if (field('playback-details') && !field('check-connection')) click('playback-details');
+}
 const styled = (name, tree) => nodes(tree).filter(node => node.style === `potok-settings-${name}`);
 
 test('one host-styled page contains two sections, labelled rows and no persistent footer', () => {
@@ -58,20 +62,58 @@ test('one host-styled page contains two sections, labelled rows and no persisten
     'potok-torrents:settings.search', 'potok-torrents:settings.playback',
   ]);
   assert.equal(styled('footer', tree).length, 0);
-  assert.equal(nodes(tree).filter(n => n.type === 'Divider').length, 6);
+  assert.equal(nodes(tree).filter(n => n.type === 'Divider').length, 3);
   const rows = styled('row', tree);
-  assert.ok(rows.length >= 5);
+  assert.deepEqual(rows.map(row => nodes(row).find(n => ['Select','Button'].includes(n.type)).id),
+    ['source-1-type', 'source-details', 'torrentBackend', 'playback-details']);
+  assert.equal(nodes(tree).some(n => n.type === 'Input'), false);
   for (const row of rows) {
     const nativeLabels = nodes(row).filter(n => typeof n.label === 'string');
     assert.equal(styled('label', row).length + nativeLabels.length, 1);
     assert.equal(styled('control', row).length, 1);
   }
-  assert.ok(styled('description', tree).some(n => n.name.endsWith('localStorage')));
+  assert.ok(styled('description', tree).some(n => n.name === 'JacRed'));
+});
+
+test('folds preserve address drafts and cannot hide pending credentials', async () => {
+  const before = new Map(local);
+  await click('source-details');
+  assert.ok(styled('description').some(n => n.name.endsWith('localStorage')));
+  assert.equal(field('torrentGoURL'), undefined);
+  assert.equal(field('save-settings'), undefined);
+  await change('source-1-url', 'https://draft.test');
+  await click('source-details');
+  assert.equal(field('source-1-url'), undefined);
+  await click('playback-details');
+  await change('torrentGoURL', 'server:');
+  await click('playback-details');
+  assert.equal(field('torrentGoURL'), undefined);
+  await click('source-details');
+  await click('playback-details');
+  assert.equal(field('source-1-url').value, 'https://draft.test');
+  assert.equal(field('torrentGoURL').value, 'server:');
+  await change('source-1-apiKey', 'private-draft');
+  await change('torrentBackend', 'torrserver');
+  await change('torrServerPassword', 'private-pass-draft');
+  for (const id of ['source-details','playback-details','auth-torrserver']) {
+    assert.equal(field(id).disabled, true);
+    await click(id);
+  }
+  assert.match(field('source-1-apiKey').placeholder, /replacement/);
+  assert.match(field('torrServerPassword').placeholder, /replacement/);
+  assert.doesNotMatch(JSON.stringify(trees), /private-/);
+  await click('cancel-settings');
+  assert.deepEqual(local, before);
+  assert.equal(field('source-details').disabled, false);
+  assert.equal(field('playback-details').disabled, false);
+  await click('source-details');
+  await click('playback-details');
 });
 
 test('TV keeps native labels and focusable controls without a second copy of the label', async () => {
   PotokSDK.platform = { current: 'androidTv' };
   try {
+    openDetails();
     const tree = slot.render().layout;
     for (const input of nodes(tree).filter(n => ['Input', 'Select'].includes(n.type))) {
       assert.equal(typeof input.label, 'string');
@@ -103,9 +145,13 @@ test('first install starts with no player, address or sources', async () => {
     assert.equal(nodes().filter(n=>n.type==='Divider').length,1);
     assert.equal(field('check-connection'), undefined);
     assert.equal(field('save-settings'), undefined);
+    assert.equal(field('source-details'), undefined);
+    assert.equal(field('playback-details'), undefined);
     await change('torrentBackend', 'torrentgo');
+    await click('playback-details');
     assert.equal(field('torrentGoURL').value, '');
     await change('source-1-type','jackett');
+    await click('source-details');
     assert.equal(field('source-1-url').value, '');
     await click('save-settings');
     assert.equal(local.size, 0);
@@ -117,6 +163,7 @@ test('first install starts with no player, address or sources', async () => {
 });
 
 test('settings tab preserves search and TorrentGo, with no backend credentials in config or layouts', () => {
+  openDetails();
   assert.equal(slot.slotName, 'settings-tabs');
   assert.ok(manifest.slots.some(s => s.id === slot.id && s.slotName === slot.slotName));
   assert.equal(field('torrentBackend').selected, 'torrentgo');
@@ -135,6 +182,7 @@ test('settings tab preserves search and TorrentGo, with no backend credentials i
 });
 
 test('one draft spans selection and slot rerenders; cancel restores saved values', async () => {
+  openDetails();
   const before = new Map(local);
   assert.equal(field('save-settings'), undefined);
   await change('torrentGoURL', 'https://draft.test');
@@ -158,6 +206,7 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
 });
 
 test('URL fields round-trip drafts without validating, normalizing or saving each keystroke', async () => {
+  openDetails();
   const before = new Map(local);
   try {
     for (const [id,address] of [
@@ -178,6 +227,7 @@ test('URL fields round-trip drafts without validating, normalizing or saving eac
 });
 
 test('a failed URL submission keeps the draft and blocks every storage write', async () => {
+  openDetails();
   const before = new Map(local);
   try {
     for (const draft of ['https:', 'https://', 'host:', 'host:65536','http://[:::]:8080']) {
@@ -191,6 +241,7 @@ test('a failed URL submission keeps the draft and blocks every storage write', a
 });
 
 test('save commits all changes once; removal can be cancelled', async () => {
+  openDetails();
   await change('torrentBackend', 'realdebrid');
   assert.equal(field('realDebridToken').inputType, 'password');
   await change('realDebridToken', 'private-token');
@@ -210,6 +261,7 @@ test('save commits all changes once; removal can be cancelled', async () => {
 });
 
 test('TorrServer refuses unsafe URLs and never checks a different server with old credentials', async () => {
+  openDetails();
   const requests = [];
   PotokSDK.http.request = async request => {
     requests.push(request);
@@ -238,6 +290,7 @@ test('TorrServer refuses unsafe URLs and never checks a different server with ol
 });
 
 test('connection check only reports sanitized outcomes', async () => {
+  openDetails();
   for (const [response, expected] of [
     [{ configured: false, online: false }, 'backendNotConfigured'],
     [{ configured: true, online: false, status: 401 }, 'TorrServer.*401.*Доступ запрещён'],
@@ -252,6 +305,7 @@ test('connection check only reports sanitized outcomes', async () => {
 });
 
 test('source checks and saves never reuse a key after changing type or endpoint', async () => {
+  openDetails();
   const requests = [];
   PotokSDK.http.request = async request => {
     requests.push(request);
@@ -274,6 +328,7 @@ test('source checks and saves never reuse a key after changing type or endpoint'
 });
 
 test('a failed source check reports localized details without leaking the request or saving', async () => {
+  openDetails();
   const before = new Map(local);
   PotokSDK.http.request = async () => ({ status: 401, data: 'private-response' });
   await change('source-1-apiKey', 'private-test');
@@ -285,6 +340,7 @@ test('a failed source check reports localized details without leaking the reques
 });
 
 test('one selector replaces the source; clearing hides all fields and cancel restores it', async () => {
+  openDetails();
   await change('source-1-type', ['prowlarr']);
   await change('source-1-url', 'https://second.test');
   await change('source-1-apiKey', 'private-second');
@@ -305,6 +361,7 @@ test('legacy manifest labels still resolve without promoting SearchEngine or sea
   for (const lang of ['en', 'ru']) {
     const bundle = translations[lang]['potok-torrents'];
     assert.ok(bundle.settings.searchSource);
+    assert.ok(bundle.settings.access);
     assert.equal(bundle.ui.correctSeason, undefined);
     for (const group of Object.values(bundle)) {
       for (const text of Object.values(group)) assert.doesNotMatch(text, /SearchEngine/i);
@@ -337,6 +394,7 @@ test('deleting every source overrides a stale runtime snapshot', async () => {
 });
 
 test('a pending login is preserved across a provider switch without appearing in a layout', async () => {
+  openDetails();
   await change('torrentBackend', 'torbox');
   await change('torboxApiKey', 'private-pending');
   await change('torrentBackend', 'realdebrid');
@@ -380,7 +438,11 @@ test('new SDK receives one page, native rows, safe keywords and a working reset 
     assert.deepEqual(sections.map(s => s.props.title), ['potok-torrents:settings.search','potok-torrents:settings.playback']);
     assert.ok(sections.every(section => section.children.every((row,i) => i%2 ? row.type==='Divider' : row.type === 'SettingsRow' && row.props.label)));
     assert.ok(!nodes(page).some(n => n.type === 'Heading'));
+    assert.equal(field('torboxApiKey'), undefined);
+    assert.deepEqual(sections[1].children.filter(n => n.type === 'SettingsRow').map(row => row.children[0].id),
+      ['torrentBackend', 'playback-details']);
     await change('torrentBackend', 'realdebrid');
+    await click('playback-details');
     await change('realDebridToken', 'private-draft');
     const edited = trees.at(-1);
     assert.equal(edited.props.dirty, true);

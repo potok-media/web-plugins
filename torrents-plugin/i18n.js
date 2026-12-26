@@ -48,10 +48,11 @@ PotokSDK.i18n.registerTranslations({
         jacred: "JacRed"
       },
       settings: {
-        title: "Torrent playback and search",
-        torrentBackend: "Torrent player",
+        title: "Torrents",
+        torrentBackend: "Service",
+        access: "Access to",
         playback: "Playback",
-        search: "Search",
+        search: "Torrent search",
         localStorage: "Stored on this device without extra encryption.",
         basicAuthHttp: "HTTP does not encrypt your Basic Auth username or password. Use HTTPS.",
         serverChange: "Saving this address removes the previous login. Enter new credentials if needed.",
@@ -73,7 +74,7 @@ PotokSDK.i18n.registerTranslations({
         checkConnection: "Test connection",
         checking: "Testing…",
         connected: "Connection successful",
-        searchSource: "Search source"
+        searchSource: "Source"
       },
       status: {
         mediaSearch: "Media Search",
@@ -136,10 +137,11 @@ PotokSDK.i18n.registerTranslations({
         jacred: "JacRed"
       },
       settings: {
-        title: "Воспроизведение и поиск торрентов",
-        torrentBackend: "Торрент-плеер",
+        title: "Торренты",
+        torrentBackend: "Сервис",
+        access: "Доступ к",
         playback: "Воспроизведение",
-        search: "Поиск",
+        search: "Поиск торрентов",
         localStorage: "Хранится на устройстве без дополнительного шифрования.",
         basicAuthHttp: "По HTTP логин и пароль Basic Auth передаются открыто. Используйте HTTPS.",
         serverChange: "При сохранении нового адреса прежние логин и пароль удалятся. При необходимости введите новые.",
@@ -161,7 +163,7 @@ PotokSDK.i18n.registerTranslations({
         checkConnection: "Проверить подключение",
         checking: "Проверяем…",
         connected: "Соединение установлено",
-        searchSource: "Источник поиска"
+        searchSource: "Источник"
       },
       status: {
         mediaSearch: "Поиск медиа",

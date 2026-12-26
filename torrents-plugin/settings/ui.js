@@ -121,15 +121,25 @@ export async function initSettings(checkConnection, onSaved) {
     return row(`${key}-${version}`, label, children, hint, true);
   }
 
+  function details(rows, id, label, keys, hint, defaultOpen = false) {
+    const open = expanded[id] ?? defaultOpen;
+    // The host's password buffer cannot be restored from a rendered layout.
+    const locked = () => open && keys.some(form.changed);
+    const button = action(id, open ? 'hideAuth' : 'addAuth', () => {
+      if (saving || locked()) return;
+      expanded[id] = !open;
+      render();
+    }, 'ghost', locked());
+    rows.push(row(id, label, [button], hint));
+    return open;
+  }
+
   function auth(provider, optional) {
     const keys = credentials[provider];
-    const open = expanded[provider] ?? keys.some(key => form.saved(key) || form.changed(key));
     const children = [];
     if (optional) {
-      const toggle = action(`auth-${provider}`, open ? 'hideAuth' : 'addAuth',
-        () => { expanded[provider] = !open; render(); });
-      children.push(row(`auth-${provider}`, t('settings.authorization'), [toggle]));
-      if (!open) return children;
+      const configured = keys.some(key => form.saved(key) || form.changed(key));
+      if (!details(children, `auth-${provider}`, t('settings.authorization'), keys, '', configured)) return children;
     }
     for (const key of keys) {
       const hint = key === keys[keys.length - 1] ? t('settings.localStorage') : '';
@@ -167,7 +177,7 @@ export async function initSettings(checkConnection, onSaved) {
     checkResult = error = '';
     for (const key of Object.values(credentials).flat()) reset(key);
     reset('source-1-apiKey');
-    for (const key of Object.keys(expanded)) delete expanded[key];
+    delete expanded['auth-torrserver'];
   }
 
   async function testSource() {
@@ -199,6 +209,7 @@ export async function initSettings(checkConnection, onSaved) {
     const rows = [selector('source-1-type', providers, t('settings.searchSource'))];
     const type = form.value('source-1-type');
     if (!type) return rows;
+    if (!details(rows, 'source-details', t('settings.connection'), ['source-1-apiKey'], serviceName(type))) return rows;
     const changed = form.changedServer('source-1-url') || form.changedServer('source-1-type');
     const hint = changed ? t('settings.sourceChange') : type === 'torznab' ? t('settings.feedUrl') : '';
     rows.push(
@@ -235,10 +246,12 @@ export async function initSettings(checkConnection, onSaved) {
     render();
   }
 
-  function layout() {
+  function playbackRows() {
     const backend = form.value('torrentBackend');
     const player = players.find(item => item.value === backend);
     const playback = [selector('torrentBackend', players)];
+    if (!player || !details(playback, 'playback-details', `${t('settings.access')} ${player.label}`,
+      credentials[backend] || [])) return playback;
     if (backend === 'torrentgo') playback.push(input('torrentGoURL', 'torrentGoUrl'));
     else if (backend === 'torrserver') {
       const url = form.value('torrServerURL');
@@ -248,15 +261,19 @@ export async function initSettings(checkConnection, onSaved) {
         warnings.push(t('settings.basicAuthHttp'));
       }
       playback.push(input('torrServerURL', 'torrServerURL', warnings.join(' ')), ...auth('torrserver', true));
-    } else if (player) playback.push(...auth(backend, false));
-    if (player && checkConnection) {
+    } else playback.push(...auth(backend, false));
+    if (checkConnection) {
       const check = action('check-connection', checking ? 'checking' : 'checkConnection', testConnection, 'secondary', checking);
       playback.push(row('connection', t('settings.connection'), [check], checkResult));
     }
+    return playback;
+  }
+
+  function layout() {
     const children = [
       section('pt-search', 'search', searchRows()),
       Divider().margin(0),
-      section('pt-playback', 'playback', playback),
+      section('pt-playback', 'playback', playbackRows()),
     ];
     if (error) children.push(description(t(error)));
     const dirty = form.dirty() || saving;

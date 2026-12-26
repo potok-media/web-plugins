@@ -105,6 +105,7 @@ async function exercise(platform, mode='saved') {
       assert.equal(field('source-1-type').props.selected,'');
       for (const id of ['source-1-url','source-1-apiKey','check-source-1','add-source']) assert.equal(field(id),undefined);
       await change('source-1-type','torznab');
+      await click('source-details');
       await change('source-1-url','https://feed.invalid/api');
       await click('save-settings');
       assert.deepEqual(JSON.parse(storage.get('torrentSearchSource')),
@@ -114,6 +115,10 @@ async function exercise(platform, mode='saved') {
       console.log(platform,'empty install and first source OK');
       return;
     }
+    assert.equal(field('source-1-url'),undefined);
+    assert.equal(field('torrentGoURL'),undefined);
+    await click('source-details');
+    await click('playback-details');
     if (mode === 'legacy') {
       assert.equal(field('source-1-url').props.value,'');
       await click('check-source-1');
