@@ -126,6 +126,7 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
             }
             catch (Exception exception) when (exception is HttpRequestException or JsonException or ProviderException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return null;
             }
         })))
@@ -251,6 +252,7 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
             }
             catch (Exception exception) when (exception is HttpRequestException or JsonException or ProviderException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return null;
             }
         })))
@@ -320,6 +322,7 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
                 }
                 catch (Exception exception) when (exception is HttpRequestException or JsonException or ProviderException)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     return await GetLegacyPlaylistAsync(sourceId, cancellationToken);
                 }
             });

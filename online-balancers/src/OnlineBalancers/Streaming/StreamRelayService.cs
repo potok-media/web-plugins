@@ -14,6 +14,14 @@ public sealed partial class StreamRelayService(
         HttpResponse outgoing,
         CancellationToken cancellationToken)
     {
+        var aborted = incoming.HttpContext.RequestAborted;
+        using var linked = aborted.CanBeCanceled && aborted != cancellationToken
+            ? CancellationTokenSource.CreateLinkedTokenSource(aborted, cancellationToken)
+            : null;
+        cancellationToken = linked?.Token ?? cancellationToken;
+        if (cancellationToken.IsCancellationRequested)
+            return;
+
         if (!tickets.TryGet(token, out var ticket) || ticket is null)
         {
             outgoing.StatusCode = StatusCodes.Status404NotFound;
@@ -83,7 +91,8 @@ public sealed partial class StreamRelayService(
                     ticket.Headers,
                     PublicUrl.Origin(incoming),
                     ticket.Proxy,
-                    ticket.DirectRutubeVariants);
+                    ticket.DirectRutubeVariants,
+                    cancellationToken);
                 outgoing.ContentType = "application/vnd.apple.mpegurl";
                 var bytes = Encoding.UTF8.GetBytes(rewritten);
                 outgoing.ContentLength = bytes.Length;
@@ -107,11 +116,13 @@ public sealed partial class StreamRelayService(
         IReadOnlyDictionary<string, string> headers,
         string publicOrigin,
         ProxyEndpoint? proxy = null,
-        bool directRutubeVariants = false)
+        bool directRutubeVariants = false,
+        CancellationToken cancellationToken = default)
     {
         var lines = manifest.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         for (var index = 0; index < lines.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var line = lines[index];
             if (line.Length == 0)
                 continue;

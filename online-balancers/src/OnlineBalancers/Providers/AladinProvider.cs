@@ -68,6 +68,7 @@ public sealed partial class AladinProvider(HttpClient http, IMemoryCache? cache 
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             throw new ProviderException("Aladin search request failed.");
         }
     }
@@ -237,11 +238,8 @@ public sealed partial class AladinProvider(HttpClient http, IMemoryCache? cache 
             if (qualities.Length == 0)
                 throw new ProviderException("Aladin did not return a playable stream.");
 
-            if (!string.IsNullOrEmpty(bnsi.Pnr) && !string.IsNullOrEmpty(bnsi.Pnk))
-                AladinSessionManager.GetOrCreate(bnsi.Pnr, bnsi.Pnk, LinkHost);
-
             var edgeHash = await _guard.GetTokenAsync(Http, cancellationToken)
-                ?? AladinSessionManager.GetLiveEdgeHash(bnsi.Pnk);
+                ?? await AladinWsSession.TryGetEdgeHashAsync(bnsi.Pnr, bnsi.Pnk, LinkHost, cancellationToken);
 
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -265,6 +263,7 @@ public sealed partial class AladinProvider(HttpClient http, IMemoryCache? cache 
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             throw new ProviderException("Aladin playback request failed.");
         }
     }

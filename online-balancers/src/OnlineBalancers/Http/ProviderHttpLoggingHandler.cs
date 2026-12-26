@@ -22,7 +22,7 @@ public sealed class ProviderHttpLoggingHandler(ILogger<ProviderHttpLoggingHandle
         {
             response = await base.SendAsync(request, cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(
                 exception,
@@ -37,7 +37,7 @@ public sealed class ProviderHttpLoggingHandler(ILogger<ProviderHttpLoggingHandle
 
         try
         {
-            var responseBody = await response.Content.ReadAsStringAsync(CancellationToken.None);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
             logger.LogError(
                 """
                 Provider HTTP response failed: {Method} {RequestUri}
@@ -50,6 +50,11 @@ public sealed class ProviderHttpLoggingHandler(ILogger<ProviderHttpLoggingHandle
                 (int)response.StatusCode,
                 response.ReasonPhrase,
                 responseBody);
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            response.Dispose();
+            throw;
         }
         catch (Exception exception)
         {

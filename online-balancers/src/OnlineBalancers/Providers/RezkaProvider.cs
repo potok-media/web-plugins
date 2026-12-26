@@ -240,6 +240,7 @@ public sealed partial class RezkaProvider(HttpClient http, IMemoryCache? cache =
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             throw new ProviderException("Rezka account request failed.");
         }
     }

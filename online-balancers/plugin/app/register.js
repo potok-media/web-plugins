@@ -4,6 +4,9 @@ import { Button, PotokSDK, t } from '../ui/sdk.js';
 import { sdkMedia } from '../search/mediaParts.js';
 
 export function registerPlugin({ controller, renderLayout, searchService, episodeService, playbackService }) {
+  PotokSDK.playback?.onPlaybackStopped?.(event => {
+    if (!event?.providerId || event.providerId === PLUGIN_ID) playbackService.cancelPlayback();
+  });
   // Keep the layout out of URLs and provider requests. Only reuse it for the same route.
   let pageMedia = null;
   const withMedia = (value, context) => {

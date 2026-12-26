@@ -183,6 +183,7 @@ public sealed partial class GencitProvider(HttpClient http, IMemoryCache? cache 
                 }
                 catch (HttpRequestException)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     return null;
                 }
             });
@@ -207,6 +208,7 @@ public sealed partial class GencitProvider(HttpClient http, IMemoryCache? cache 
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
     }

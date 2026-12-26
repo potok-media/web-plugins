@@ -214,6 +214,7 @@ public sealed class AniDubProvider(HttpClient http, IMemoryCache? cache = null)
         }
         catch (HttpRequestException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Не разрешилось — отдадим исходный адрес с Referer.
         }
         return null;

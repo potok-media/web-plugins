@@ -22,6 +22,7 @@ internal sealed class SessionRoutingHandler : HttpMessageHandler
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var endpoint = ProxyRouteScope.Current;
         var invoker = endpoint is not null && _proxied.TryGetValue(endpoint.Key, out var proxied)
             ? proxied
@@ -47,6 +48,8 @@ internal sealed class SessionRoutingHandler : HttpMessageHandler
             AutomaticDecompression = DecompressionMethods.All,
             AllowAutoRedirect = true,
             UseCookies = false,
+            // A discarded segment must not keep downloading for HTTP/1.1 connection reuse.
+            MaxResponseDrainSize = 0,
             ConnectTimeout = TimeSpan.FromSeconds(8),
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             UseProxy = endpoint is not null,

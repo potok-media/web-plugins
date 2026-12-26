@@ -51,6 +51,26 @@ function createController(overrides = {}) {
   };
 }
 
+test('closing the episode panel before the player mounts cancels pending playback silently', async () => {
+  const pending = deferred();
+  let cancelled = false;
+  const { controller, state, hud } = createController({
+    playbackService: {
+      play: () => pending.promise,
+      cancelPlayback: () => { cancelled = true; },
+    },
+  });
+  state.selectedStream = { variants: [{ providerId: 'kodik' }] };
+  controller.actions.playEpisode({ id: '1:1' });
+  assert.equal(state.playbackPending, true);
+  controller.actions.closeEpisodeSelector();
+  pending.reject(new Error('disconnected'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cancelled, true);
+  assert.equal(state.playbackPending, false);
+  assert.equal(hud.some(item => item.level === 'error'), false);
+});
+
 test('late search response cannot overwrite a newer route', async () => {
   const first = deferred();
   const second = deferred();

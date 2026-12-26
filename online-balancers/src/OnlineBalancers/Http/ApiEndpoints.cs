@@ -27,7 +27,8 @@ public static class ApiEndpoints
             // error), then a final "done" chunk with the full ranked response. Chunked
             // writes flush per line so the client draws results as they land.
             response.ContentType = "application/x-ndjson; charset=utf-8";
-            var writeLock = new SemaphoreSlim(1, 1);
+            using var writeLock = new SemaphoreSlim(1, 1);
+            using var search = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var final = await coordinator.SearchStreamingAsync(
                 request.Query,
                 request.Providers,
@@ -50,7 +51,9 @@ public static class ApiEndpoints
                     }
                     catch (IOException)
                     {
-                        // Client went away mid-stream — nothing more to send to.
+                        // Stop the other providers even if RequestAborted hasn't fired yet.
+                        search.Cancel();
+                        throw new OperationCanceledException(search.Token);
                     }
                     finally
                     {
@@ -58,7 +61,7 @@ public static class ApiEndpoints
                     }
                 },
                 OnlineSession.Read(httpRequest),
-                cancellationToken);
+                search.Token);
             await writeLock.WaitAsync(cancellationToken);
             try
             {

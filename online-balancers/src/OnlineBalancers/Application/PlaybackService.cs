@@ -116,12 +116,9 @@ public sealed class PlaybackService
                     item.Id,
                     ToResponse(resolved, item.Provider, publicOrigin, proxy));
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
             catch (Exception exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return new PlaybackBatchItemResponse(item.Id, Error: exception.Message);
             }
             finally
@@ -140,22 +137,26 @@ public sealed class PlaybackService
         string? proxySessionId,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var provider = _registry.Get(providerId);
         var context = ProviderRequestContext.For(provider, account);
         var proxy = _proxyRouter.Select(providerId, proxySessionId ?? string.Empty);
         using var route = ProxyRouteScope.Pin(proxy);
-        if (_cache is null)
-            return (await provider.ResolveAsync(selection, context, cancellationToken), proxy);
-
-        var playback = await _cache.GetOrCreateAsync(
-            ProviderCacheKeys.Playback(providerId, selection, account, proxy?.Key),
-            async sharedCancellationToken =>
-            {
-                using var sharedRoute = ProxyRouteScope.Pin(proxy);
-                return await provider.ResolveAsync(selection, context, sharedCancellationToken);
-            },
-            CacheOptions,
-            cancellationToken: cancellationToken);
+        var playback = _cache is null
+            ? await provider.ResolveAsync(selection, context, cancellationToken)
+            : await _cache.GetOrCreateAsync(
+                ProviderCacheKeys.Playback(providerId, selection, account, proxy?.Key),
+                async sharedCancellationToken =>
+                {
+                    using var sharedRoute = ProxyRouteScope.Pin(proxy);
+                    sharedCancellationToken.ThrowIfCancellationRequested();
+                    var result = await provider.ResolveAsync(selection, context, sharedCancellationToken);
+                    sharedCancellationToken.ThrowIfCancellationRequested();
+                    return result;
+                },
+                CacheOptions,
+                cancellationToken: cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         return (playback, proxy);
     }
 

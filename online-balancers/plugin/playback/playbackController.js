@@ -29,6 +29,10 @@ const canonicalValue = (value) => {
 const resolutionKey = ({ provider, sourceId: source, query, season, episode, locator }) =>
   JSON.stringify(canonicalValue({ provider, source, query, season, episode, locator }));
 
+export function isPlaybackCancelled(error) {
+  return error?.name === 'AbortError' || /(?:Effect|Playback) cancelled/i.test(error?.message ?? '');
+}
+
 export function selectAudio(episode, audioId) {
   const audios = episode?.audios || [];
   const audio = audios.find(item => item.id === audioId) || audios[0];
@@ -63,6 +67,16 @@ export function createPlaybackService({
 }) {
 
   const rememberedSelection = { providerId: null, voice: null };
+  // The SDK may finish an effect after a stop, including while reading an account.
+  // Check ownership before issuing more work or publishing the result.
+  let generation = 0;
+  function cancelPlayback() {
+    generation++;
+  }
+
+  function checkCurrent(token, error) {
+    if (token !== generation || isPlaybackCancelled(error)) throw new Error('Playback cancelled');
+  }
 
   const normalizeVoiceKey = (value) =>
     (typeof value === 'string' && value.trim()) ? value.trim().toLowerCase() : null;
@@ -78,6 +92,7 @@ export function createPlaybackService({
   }
 
   function clearRememberedSelection() {
+    cancelPlayback();
     rememberedSelection.providerId = null;
     rememberedSelection.voice = null;
   }
@@ -96,13 +111,15 @@ export function createPlaybackService({
     return byProvider[0];
   }
 
-  async function resolveSingleDescriptor({ provider, source, query, season, episode, locator = null }) {
+  async function resolveSingleDescriptor({ provider, source, query, season, episode, locator = null }, token) {
+    checkCurrent(token);
     const cached = sessionStore.getResolution(provider, source, season, episode, locator);
     if (cached) return cached;
 
     const account = provider && accountVault
       ? await accountVault.getAccount(provider)
       : null;
+    checkCurrent(token);
     const response = await client.resolvePlayback({
       provider,
       sourceId: source,
@@ -112,13 +129,15 @@ export function createPlaybackService({
       locator: locator || null,
       ...(account ? { account: providerAccountEnvelope(provider, account) } : {}),
     });
+    checkCurrent(token);
     if (response?.streamUrl) {
       sessionStore.setResolution(provider, source, season, episode, response, locator);
     }
     return response;
   }
 
-  async function resolveProviderCandidates(providerKey, providerCandidates, stream, selected, context) {
+  async function resolveProviderCandidates(providerKey, providerCandidates, stream, selected, context, token) {
+    checkCurrent(token);
     const entries = [];
     const uniqueByKey = new Map();
     for (const candidate of providerCandidates) {
@@ -162,9 +181,10 @@ export function createPlaybackService({
 
     if (uncached.length === 1) {
       try {
-        const response = await resolveSingleDescriptor(uncached[0].descriptor);
+        const response = await resolveSingleDescriptor(uncached[0].descriptor, token);
         if (response?.streamUrl) results.set(uncached[0].key, response);
-      } catch {
+      } catch (error) {
+        checkCurrent(token, error);
         // Ignore individual voice failures when resolving sibling voices.
       }
     } else if (uncached.length > 1 && typeof client.resolvePlaybacks === 'function') {
@@ -179,7 +199,9 @@ export function createPlaybackService({
         episode: entry.descriptor.episode,
         locator: entry.descriptor.locator,
       }));
+      checkCurrent(token);
       const batch = await client.resolvePlaybacks(batchItems, accounts);
+      checkCurrent(token);
       const byId = new Map((batch?.items || []).map(item => [item.id, item]));
       for (let idx = 0; idx < uncached.length; idx += 1) {
         const entry = uncached[idx];
@@ -199,9 +221,10 @@ export function createPlaybackService({
     } else if (uncached.length > 1) {
       await Promise.all(uncached.map(async (entry) => {
         try {
-          const response = await resolveSingleDescriptor(entry.descriptor);
+          const response = await resolveSingleDescriptor(entry.descriptor, token);
           if (response?.streamUrl) results.set(entry.key, response);
-        } catch {
+        } catch (error) {
+          checkCurrent(token, error);
           // Ignore individual voice failures.
         }
       }));
@@ -213,6 +236,7 @@ export function createPlaybackService({
   }
 
   async function resolvePlayback(stream, episode, context, episodes, activeEpisodeId) {
+    const token = ++generation;
     let selected = episode || stream;
     // Host-side refs may carry the OWNING PLUGIN id in providerId (web uses that field to
     // address the sandbox). It is NOT a balancer slug — resolving with it makes the backend
@@ -223,6 +247,7 @@ export function createPlaybackService({
     }
     if (!episode && selected?.episode == null && stream?.mediaType !== 'movie') {
       const episodeResponse = await episodeService.fetchEpisodes(stream, context);
+      checkCurrent(token);
       const { mediaId, videoId } = sdkMedia(context) || {};
       const match = videoId && episodeResponse.episodes.find(row =>
         row.videoId === videoId && (!mediaId || row.mediaId === mediaId));
@@ -443,7 +468,8 @@ export function createPlaybackService({
           season: candidateTarget?.season ?? context?.season ?? null,
           episode: candidateTarget?.episode ?? context?.episode ?? null,
           locator: candidateTarget?.locator || null,
-        });
+        }, token);
+        checkCurrent(token);
         if (response?.streamUrl) {
           primaryResponse = response;
           primaryCandidateIndex = index;
@@ -451,6 +477,7 @@ export function createPlaybackService({
           break;
         }
       } catch (error) {
+        checkCurrent(token, error);
         lastPrimaryError = error;
         PotokSDK.logging.warn('[Playback] candidate resolve failed, trying the next one', {
           voice: candidateTarget?.voice,
@@ -476,9 +503,6 @@ export function createPlaybackService({
     const primaryEpisode = target?.episode ?? context?.episode ?? null;
     const primaryVoice = target?.voice || null;
 
-    if (primaryResponse.session) {
-      sessionStore.set(primaryResponse.session, primaryProvider);
-    }
     const primary = {
       candidateIndex: primaryCandidateIndex,
       target,
@@ -517,7 +541,9 @@ export function createPlaybackService({
         stream,
         selected,
         context,
+        token,
       );
+      checkCurrent(token);
       for (const { candidate, response } of siblingResolved) {
         const match = sameProviderSiblings.find(item => item.candidate === candidate);
         if (match && response?.streamUrl) {
@@ -541,7 +567,6 @@ export function createPlaybackService({
       });
     }
 
-    rememberCandidate(primaryTarget, primaryProvider);
     const resolvedActiveId = activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null;
 
     // Mint lazy /stream/lazy/{token} URLs (zero upstream balancer calls) so external players
@@ -667,6 +692,7 @@ export function createPlaybackService({
             const validAccounts = entries.filter(Boolean);
             if (validAccounts.length > 0) lazyAccounts = Object.fromEntries(validAccounts);
           }
+          checkCurrent(token);
           const lazyResponse = await client.createLazyStreams(lazyRequests, lazyAccounts);
           const urlById = new Map((lazyResponse?.items || []).map(item => [item.id, item.streamUrl]));
           for (const meta of lazyMeta) {
@@ -683,11 +709,15 @@ export function createPlaybackService({
             });
           }
         }
-      } catch {
+      } catch (error) {
+        checkCurrent(token, error);
         // Lazy URL minting is best-effort for external players; never block playback.
       }
     }
 
+    checkCurrent(token);
+    if (primaryResponse.session) sessionStore.set(primaryResponse.session, primaryProvider);
+    rememberCandidate(primaryTarget, primaryProvider);
     const activeItemMeta = (episodes || []).find(ep => String(ep?.id) === String(resolvedActiveId)) || selected || {};
     const distinctProviders = new Set(candidates.map(c => c?.providerId || primaryProvider).filter(Boolean));
     const lazySettings = distinctProviders.size > 1 && typeof switchCurrentItemSource === 'function'
@@ -709,7 +739,9 @@ export function createPlaybackService({
           },
           resolveProvider: async (nextProviderId) => {
             const matching = candidates.filter(c => (c?.providerId || primaryProvider) === nextProviderId);
-            const entries = await resolveProviderCandidates(nextProviderId, matching, stream, selected, context);
+            const switchToken = ++generation;
+            const entries = await resolveProviderCandidates(nextProviderId, matching, stream, selected, context, switchToken);
+            checkCurrent(switchToken);
             if (entries.length > 0) rememberCandidate(entries[0].candidate, nextProviderId);
             return entries.map(entry => entry.response);
           },
@@ -744,6 +776,7 @@ export function createPlaybackService({
   }
 
   function openPending(stream, episode, context, episodes = undefined, activeEpisodeId = undefined) {
+    cancelPlayback();
     if (typeof playVideo !== 'function') throw new Error(translate('playback.failed'));
     const selected = episode || {};
     const candidates = Array.isArray(selected?.audios) && selected.audios.length > 0
@@ -767,7 +800,9 @@ export function createPlaybackService({
       },
       resolveProvider: async (nextProviderId) => {
         const matching = candidates.filter(c => (c?.providerId || providerId(stream)) === nextProviderId);
-        const entries = await resolveProviderCandidates(nextProviderId, matching, stream, selected, context);
+        const switchToken = ++generation;
+        const entries = await resolveProviderCandidates(nextProviderId, matching, stream, selected, context, switchToken);
+        checkCurrent(switchToken);
         if (entries.length > 0) rememberCandidate(entries[0].candidate, nextProviderId);
         return entries.map(entry => entry.response);
       },
@@ -813,6 +848,7 @@ export function createPlaybackService({
   }
 
   async function refresh(payload) {
+    const token = generation;
     const stored = sessionStore.get();
     const session = payload?.session || payload?.playbackInfo?.session || stored?.session;
     const sourceProviderId = payload?.onlineProviderId || payload?.playbackInfo?.onlineProviderId
@@ -821,10 +857,12 @@ export function createPlaybackService({
     const account = sourceProviderId && accountVault
       ? await accountVault.getAccount(sourceProviderId)
       : null;
+    checkCurrent(token);
     const response = await client.refreshPlayback(
       session,
       account ? providerAccountEnvelope(sourceProviderId, account) : null,
     );
+    checkCurrent(token);
     sessionStore.set(response.session || session, sourceProviderId);
     return {
       streamUrl: response.streamUrl,
@@ -834,7 +872,10 @@ export function createPlaybackService({
   }
 
   async function play(stream, episode, context, episodes, activeEpisodeId) {
-    const payload = await resolvePlayback(stream, episode, context, episodes, activeEpisodeId);
+    const pending = resolvePlayback(stream, episode, context, episodes, activeEpisodeId);
+    const token = generation;
+    const payload = await pending;
+    checkCurrent(token);
     PotokSDK.logging.log('[Playback] play — payload built', {
       streamType: payload.streamType,
       title: payload.title,
@@ -856,6 +897,7 @@ export function createPlaybackService({
   }
 
   return Object.freeze({
+    cancelPlayback,
     resolvePlayback,
     play,
     openPending,

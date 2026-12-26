@@ -57,6 +57,12 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Provider search removes irrelevant title matches", ProviderSearchRelevanceContract),
     ("Provider search respects its concurrency bound", ProviderSearchConcurrencyContract),
     ("Provider search propagates request cancellation", ProviderSearchCancellationContract),
+    ("Shared playback stops when the last caller disconnects", SharedPlaybackCancellation),
+    ("Relay stops reading on disconnect", RelayCancellation),
+    ("Provider logging stops reading failed responses on cancellation", LoggingCancellation),
+    ("Routing closes incomplete responses without draining", RoutingCancellation),
+    ("Aladin preserves caller cancellation", AladinCancellation),
+    ("Aladin disconnect closes the pending WebSocket handshake", AladinSocketCancellation),
     ("Episode and playback services return opaque relayed stream URLs", ApplicationServicesContract),
     ("Playback batches deduplicate, cache and isolate partial failures", PlaybackBatchCacheContract),
     ("Playback batch fan-out respects its concurrency bound", PlaybackBatchConcurrencyContract),
@@ -1798,19 +1804,121 @@ static async Task ProviderSearchCancellationContract()
     var provider = new CancellableProvider();
     var coordinator = new ProviderSearchCoordinator(new ProviderRegistry([provider]));
     using var cancellation = new CancellationTokenSource();
+    var pending = coordinator.SearchAsync(
+        new MediaQuery("tv", "Anime", null, null, null, null, null), null, cancellation.Token);
+    await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
     cancellation.Cancel();
+    await ExpectCancellation(pending);
+}
 
+static async Task ExpectCancellation(Task pending)
+{
     try
     {
-        await coordinator.SearchAsync(
-            new MediaQuery("tv", "Anime", null, null, null, null, null),
-            null,
-            cancellation.Token);
+        await pending.WaitAsync(TimeSpan.FromSeconds(2));
         throw new InvalidOperationException("Expected cancellation to propagate.");
     }
     catch (OperationCanceledException)
     {
     }
+}
+
+static async Task SharedPlaybackCancellation()
+{
+    using var services = CacheServices();
+    var provider = new CancellableProvider();
+    var service = new PlaybackService(new ProviderRegistry([provider]),
+        new StreamTicketService(services.GetRequiredService<IMemoryCache>()),
+        services.GetRequiredService<HybridCache>());
+    var request = new PlaybackRequest(provider.Id, "video",
+        new MediaQuery("tv", "Anime", null, null, null, null, null), 1, 1, null, null);
+    using var a = new CancellationTokenSource();
+    using var b = new CancellationTokenSource();
+    var first = service.ResolveAsync(request, "https://plugin.test", a.Token);
+    var upstream = await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    var second = service.ResolveAsync(request, "https://plugin.test", b.Token);
+    a.Cancel();
+    await ExpectCancellation(first);
+    Equal(false, upstream.IsCancellationRequested);
+    b.Cancel();
+    await ExpectCancellation(second);
+    await ExpectCancellation(Task.Delay(Timeout.Infinite, upstream));
+}
+
+static async Task RelayCancellation()
+{
+    using var cache = new MemoryCache(new MemoryCacheOptions());
+    var tickets = new StreamTicketService(cache);
+    var url = tickets.Issue("https://plugin.test", "https://cdn.test/video.ts", null);
+    using var cancellation = new CancellationTokenSource();
+    var body = new BlockingContent();
+    using var http = FakeHttp.CreateResponse(_ => new HttpResponseMessage { Content = body });
+    var relay = new StreamRelayService(new StubHttpClientFactory(http), tickets);
+    var context = new DefaultHttpContext { RequestAborted = cancellation.Token };
+    var pending = relay.RelayAsync(new Uri(url).Segments[^1], context.Request, context.Response, default);
+    await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    cancellation.Cancel();
+    await pending.WaitAsync(TimeSpan.FromSeconds(2));
+    Equal(true, body.Disposed);
+}
+
+static async Task LoggingCancellation()
+{
+    using var cancellation = new CancellationTokenSource();
+    var body = new BlockingContent();
+    using var client = new HttpClient(new ProviderHttpLoggingHandler(new CapturingProviderHttpLogger())
+    {
+        InnerHandler = new StaticResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = body }),
+    });
+    var pending = client.GetAsync("https://provider.test", HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
+    await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    cancellation.Cancel();
+    await ExpectCancellation(pending);
+    Equal(true, body.Disposed);
+}
+
+static async Task RoutingCancellation()
+{
+    using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    using var client = new HttpClient(new SessionRoutingHandler([]));
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var pending = client.GetAsync($"http://{listener.LocalEndpoint}/", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+    using var server = await listener.AcceptTcpClientAsync(timeout.Token);
+    var stream = server.GetStream();
+    using var reader = new StreamReader(stream);
+    while (await reader.ReadLineAsync(timeout.Token) is { Length: > 0 }) { }
+    await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\n"u8.ToArray(), timeout.Token);
+    (await pending).Dispose();
+    Equal(0, await stream.ReadAsync(new byte[1], timeout.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(1)));
+}
+
+static async Task AladinCancellation()
+{
+    using var cancellation = new CancellationTokenSource();
+    using var http = FakeHttp.CreateResponse(_ =>
+    {
+        cancellation.Cancel();
+        throw new TaskCanceledException();
+    });
+    await ExpectCancellation(new AladinProvider(http).SearchAsync(
+        new MediaQuery("tv", "Anime", null, null, null, null, null), cancellation.Token));
+}
+
+static async Task AladinSocketCancellation()
+{
+    using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    using var cancellation = new CancellationTokenSource();
+    var pending = AladinWsSession.TryGetEdgeHashAsync(
+        $"ws://{listener.LocalEndpoint}/", "session", "https://plugin.test", cancellation.Token);
+    using var server = await listener.AcceptTcpClientAsync(timeout.Token);
+    using var reader = new StreamReader(server.GetStream());
+    while (await reader.ReadLineAsync(timeout.Token) is { Length: > 0 }) { }
+    cancellation.Cancel();
+    await ExpectCancellation(pending);
+    Equal(true, await reader.ReadLineAsync(timeout.Token) is null);
 }
 
 static async Task ApplicationServicesContract()
@@ -2751,13 +2859,34 @@ file sealed class DelayedProvider(string id, SearchConcurrencyTracker tracker) :
         throw new NotSupportedException();
 }
 
+file sealed class BlockingContent : HttpContent
+{
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool Disposed { get; private set; }
+    protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+        SerializeToStreamAsync(stream, context, default);
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
+    {
+        Started.TrySetResult();
+        return Task.Delay(TimeSpan.FromSeconds(5), token);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        Disposed = true;
+        base.Dispose(disposing);
+    }
+}
+
 file sealed class CancellableProvider : IOnlineProvider
 {
+    public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public string Id => "cancellable";
     public string Name => "Cancellable";
 
     public async Task<IReadOnlyList<SourceItem>> SearchAsync(MediaQuery query, CancellationToken cancellationToken)
     {
+        Started.TrySetResult(cancellationToken);
         await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
         return [];
     }
@@ -2765,8 +2894,12 @@ file sealed class CancellableProvider : IOnlineProvider
     public Task<EpisodesResult> GetEpisodesAsync(SourceSelection source, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    public async Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
+    {
+        Started.SetResult(cancellationToken);
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        throw new InvalidOperationException();
+    }
 }
 
 file sealed class PlaybackStubProvider(string id = "playback", ResolvedPlayback? playback = null) : IOnlineProvider

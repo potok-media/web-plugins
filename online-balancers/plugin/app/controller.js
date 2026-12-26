@@ -1,6 +1,6 @@
 import { pageContextFromRoute } from '../routing/mediaContext.js';
 import { episodeSource } from '../search/mediaParts.js';
-import { selectAudio } from '../playback/playbackController.js';
+import { isPlaybackCancelled, selectAudio } from '../playback/playbackController.js';
 import { sourceSubtitle } from '../media/sourceMeta.js';
 import { resetPageFilters, resetPageSelection } from './state.js';
 
@@ -17,6 +17,7 @@ export function createAppController({
 }) {
   let render = () => {};
   let searchRevision = 0;
+  let playbackRevision = 0;
   let searchWaitTimer = null;
 
   function emit() {
@@ -224,6 +225,7 @@ export function createAppController({
     const routeKey = JSON.stringify(context);
     if (routeKey === state.routeKey) return;
 
+    if (state.playbackPending) cancelPendingPlayback();
     searchRevision += 1;
     state.routeKey = routeKey;
     state.context = context;
@@ -264,6 +266,7 @@ export function createAppController({
   }
 
   async function playEpisode(group, episode, audioId = null) {
+    const revision = ++playbackRevision;
     try {
       ui.showHUD('info', translate('playback.opening'), 1200);
       state.playbackPending = true;
@@ -282,14 +285,17 @@ export function createAppController({
         group.mediaType === 'movie' ? undefined : state.selectedEpisodes,
         group.mediaType === 'movie' ? undefined : String(selected?.id || ''),
       );
+      if (revision !== playbackRevision) return;
       // Publish the completed transition as well as mutating the local state. While the host player
       // is mounted it masks this stage, but after the player closes the latest plugin schema becomes
       // visible again; leaving the last emitted schema at loading=true resurrects a phantom loader.
       state.playbackPending = false;
       emit();
     } catch (error) {
+      if (revision !== playbackRevision) return;
       state.playbackPending = false;
       emit();
+      if (isPlaybackCancelled(error)) return;
       ui.showHUD('error', error instanceof Error ? error.message : String(error));
     }
   }
@@ -334,7 +340,13 @@ export function createAppController({
     }
   }
 
+  function cancelPendingPlayback() {
+    playbackRevision++;
+    playbackService.cancelPlayback?.();
+  }
+
   function restoreResults({ stopPlayback = false } = {}) {
+    if (state.playbackPending || stopPlayback) cancelPendingPlayback();
     ui.dismissEpisodes?.();
     if (stopPlayback) ui.stopVideo?.();
     resetPageSelection(state);

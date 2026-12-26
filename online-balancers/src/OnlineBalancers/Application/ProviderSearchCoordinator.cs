@@ -133,7 +133,11 @@ public sealed class ProviderSearchCoordinator
                 items = await SearchProviderAsync(
                     provider, query, context, providerAccount, proxy, budget.Token);
             }
-            catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+            catch (OperationCanceledException) when (budget.IsCancellationRequested)
             {
                 error = $"Search timed out after {(int)_perProviderTimeout.TotalSeconds} s.";
                 items = [];
@@ -163,6 +167,7 @@ public sealed class ProviderSearchCoordinator
                 semaphore.Release();
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (error is not null)
                 errors[provider.Id] = error;
             if (onChunk is not null)
@@ -205,7 +210,10 @@ public sealed class ProviderSearchCoordinator
             async sharedCancellationToken =>
             {
                 using var route = ProxyRouteScope.Pin(proxy);
-                return (await provider.SearchAsync(query, context, sharedCancellationToken)).ToArray();
+                sharedCancellationToken.ThrowIfCancellationRequested();
+                var results = await provider.SearchAsync(query, context, sharedCancellationToken);
+                sharedCancellationToken.ThrowIfCancellationRequested();
+                return results.ToArray();
             },
             CacheOptions,
             cancellationToken: cancellationToken);
