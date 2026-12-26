@@ -23,7 +23,9 @@ function release({item,index}, s, a) {
   const stat = (key, value, icon, color) => row(`stream-stat-item ${key}`,
     text('stat-label', t(key)), text(`stat-icon ${color}`, icon), text('stream-peer-num', value));
   const stats = [item.seeds,item.seeders,item.peers,item.leechers].some(n => n != null);
-  const card = col(`stream-row${last ? ' stream-row--last' : ''}${busy ? ' stream-row--busy stream-row--active' : ''}`,
+  // Keep the card and both actions together when the SDK patches a reordered list.
+  const card = node('VStack',`stream-row${last ? ' stream-row--last' : ''}${busy ? ' stream-row--busy stream-row--active' : ''}`,
+    {id:`stream-card-${index}`,spacing:0},
     row('stream-header-row',
       col('stream-row-header-left', heading('stream-title-text stream-row-title', title, 3),
         last && index < 0 && !s.searching && text('stream-row-last-hint',t('missing'))),

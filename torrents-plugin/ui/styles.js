@@ -716,6 +716,7 @@ export const torrentPageCss = `
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .potok-torrent-page .streams-header-actions .safe-select-trigger-content { justify-content: center; }
   .potok-torrent-page .streams-header-actions .filter-btn-trigger-relative > svg { display: none; }
 }
 @media (pointer: coarse) {

@@ -31,7 +31,7 @@ const source = buildSync({
       async search(query, progress) {
         const rows = Array.from({length:11},(_,i) => ({
           title:'Show '+i,quality:i%2 ? '1080p' : '720p',seeds:11-i,voice:'Дубляж, Original, Субтитры',
-          provider:'Tracker',season:i%2+1,hash:'item-'+i,
+          provider:'Tracker',season:i%2+1,hash:'item-'+i,size:i+1,
         }));
         progress(rows.slice(0,2));
         return rows;
@@ -117,6 +117,21 @@ try {
   await send({type:'renderEvent',target:session.target,generation:session.generation,nodeId:'filters',
     eventName:'onChange',payload:['quality:1080p']});
   assert.equal(count('stream-row'),5);
+  // An event can still be dispatched by ID even if its button moved to a different card.
+  function checkCards(indices) {
+    const cards = nodes(session.tree).filter(n=>n.props?.className?.split(' ').includes('stream-row'));
+    assert.deepEqual(cards.map(card=>nodes(card).find(n=>n.type==='Heading').props.text),
+      indices.map(i=>`Show ${i}`));
+    assert.deepEqual(cards.map(card=>card.children.filter(n=>/^(release|bindings)-/.test(n.id)).map(n=>n.id)),
+      indices.map(i=>[`release-${i}`,`bindings-${i}`]));
+  }
+  checkCards([1,3,5,7,9]);
+  const sort = payload=>send({type:'renderEvent',target:session.target,generation:session.generation,
+    nodeId:'sort',eventName:'onChange',payload});
+  await sort('sizeDesc');
+  checkCards([9,7,5,3,1]);
+  await sort('seedersDesc');
+  checkCards([1,3,5,7,9]);
   await click('release-1');
   const modal = frames.flatMap(nodes).find(n => n.type === 'Modal');
   assert.equal(modal.props.className,'potok-torrent-page torrent-loading-modal-container potok-modal-backdrop-standard');
