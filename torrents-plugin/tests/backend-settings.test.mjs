@@ -265,7 +265,7 @@ test('TorrServer refuses unsafe URLs and never checks a different server with ol
   const requests = [];
   PotokSDK.http.request = async request => {
     requests.push(request);
-    return { status: 200, data: request.url.endsWith('/echo') ? 'MatriX.152' : { CacheSize: 1 } };
+    return { status: 200, data: '' };
   };
   await change('torrentBackend', 'torrserver');
   await change('torrServerURL', 'http://user:private-pass@host');
@@ -276,7 +276,7 @@ test('TorrServer refuses unsafe URLs and never checks a different server with ol
   await change('torrServerURL', 'http://server.test');
   assert.match(JSON.stringify(trees.at(-1)), /serverChange/);
   await click('check-connection');
-  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(r => r.url), ['potok-direct:http://server.test/echo']);
   assert.ok(requests.every(r => !r.headers?.Authorization && r.url.includes('server.test')));
   assert.equal(local.get('torrServerPassword'), 'private-pass');
   await change('torrServerUsername', 'private-user2');

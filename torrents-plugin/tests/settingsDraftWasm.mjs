@@ -65,7 +65,7 @@ async function exercise(platform, mode='saved') {
           assert.doesNotMatch(JSON.stringify(payload), /fixture-/);
         }
         requests.push(url.href);
-        value={status:200,headers:{},data:url.pathname.endsWith('/echo')?'MatriX.152':url.pathname.endsWith('/settings')?{CacheSize:1}:[]};
+        value={status:200,headers:{},data:url.pathname.endsWith('/echo')?'':[]};
       }
       queue.push(...await core.handle({type:'resolveEffect',pluginInstanceId:e.pluginInstanceId,
         effectId:e.effectId,result:{type:'success',value}}));
@@ -185,7 +185,7 @@ async function exercise(platform, mode='saved') {
     await change('torrentBackend','torrserver');
     await type('torrServerURL','https://new.invalid:8443/');
     await click('check-connection');
-    assert.deepEqual(requests,['https://new.invalid:8443/echo','https://new.invalid:8443/settings']);
+    assert.deepEqual(requests,['https://new.invalid:8443/echo']);
     await change('source-1-url','https://new.invalid:9443');
     await click('check-source-1');
     assert.equal(new URL(requests.at(-1)).host,'new.invalid:9443');
@@ -198,7 +198,7 @@ async function exercise(platform, mode='saved') {
     // The host can still be supplying the original config after a successful save.
     requests.length=0;
     await click('check-connection');
-    assert.deepEqual(requests,['https://new.invalid:8443/echo','https://new.invalid:8443/settings']);
+    assert.deepEqual(requests,['https://new.invalid:8443/echo']);
     await send({type:'invoke',pluginInstanceId,service:`stream:${manifest.id}`,method:'search',
       payload:[{type:'tv',title:'Example'}]});
     assert.equal(requests.at(-1),'https://new.invalid:9443/api/v1.0/torrents?search=Example');

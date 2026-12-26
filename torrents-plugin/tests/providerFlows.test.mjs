@@ -140,7 +140,10 @@ test('Real-Debrid: one personal scan for the search, linkless and missing tasks 
 test('TorrServer: preserve actual sorted ID and Basic auth, resume by hash on another device',async()=>{
   const calls = transport('torrserver',()=>sdk({hash,file_stats:[{id:9,path:'Show/Show.S01E01.mkv',length:80}]}));
   const [stream] = await search(context);
+  assert.ok(!calls.some(r=>r.url.endsWith('/torrents')));
   const {episodes} = await getEpisodes(stream,context);
+  const add = calls.find(r=>r.url.endsWith('/torrents'));
+  assert.deepEqual(add.body,{action:'add',link:release.magnet,title:'[potok.rip] Show',save_to_db:true});
   const info = await getPlaybackInfo({stream,episode:episodes[0],episodes,context});
   assert.equal(info.fileIndex,'torrserver.9');
   const item = info.playlist[0];
@@ -156,6 +159,19 @@ test('TorrServer: preserve actual sorted ID and Basic auth, resume by hash on an
   const restored = await getEpisodes({...info.sourceStream,title:'Show'},context);
   assert.equal(restored.episodes[0].id,item.id);
   assert.equal(next.find(r=>r.url.endsWith('/torrents')).url,'https://second.test/torrents');
+  assert.equal(next.find(r=>r.url.endsWith('/torrents')).body.title,'[potok.rip] Show');
+});
+
+test('TorrServer: movie title falls back to release name without repeating the prefix',async()=>{
+  const hash = '12'.repeat(20);
+  const calls = transport('torrserver',()=>sdk({hash,file_stats:[{id:1,path:'Movie.mkv'}]}));
+  const movie = {title:' ',type:'movie',tmdbId:123};
+  const stream = {hash,title:'  [potok.rip] Дюна  '};
+  await getEpisodes(stream,movie);
+  await getEpisodes(stream,movie);
+  const adds = calls.filter(r=>r.url.endsWith('/torrents'));
+  assert.equal(adds.length,1);
+  assert.equal(adds[0].body.title,'[potok.rip] Дюна');
 });
 
 test('legacy history with only a public hash stays on TorrentGo after backend switch',async()=>{

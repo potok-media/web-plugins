@@ -7,8 +7,7 @@ PotokSDK.i18n.registerTranslations({
     "potok-torrents": {
       manifest: {
         name: "Torrent Search",
-        watch: "Watch",
-        statusTitle: "Torrents Status"
+        watch: "Watch"
       },
       config: {
         torrServerURL: "TorrServer address",
@@ -76,12 +75,6 @@ PotokSDK.i18n.registerTranslations({
         connected: "Connection successful",
         searchSource: "Source"
       },
-      status: {
-        mediaSearch: "Media Search",
-        torrentPlayer: "Torrent Player",
-        off: "off",
-        offline: "offline"
-      },
       ui: {
         seasonNotDetected: "Season not detected",
         subtitles: "Subtitles",
@@ -96,8 +89,7 @@ PotokSDK.i18n.registerTranslations({
     "potok-torrents": {
       manifest: {
         name: "Поиск торрентов",
-        watch: "Смотреть",
-        statusTitle: "Статус Торрентов"
+        watch: "Смотреть"
       },
       config: {
         torrServerURL: "Адрес TorrServer",
@@ -164,12 +156,6 @@ PotokSDK.i18n.registerTranslations({
         checking: "Проверяем…",
         connected: "Соединение установлено",
         searchSource: "Источник"
-      },
-      status: {
-        mediaSearch: "Поиск медиа",
-        torrentPlayer: "Торрент-плеер",
-        off: "выкл",
-        offline: "оффлайн"
       },
       ui: {
         seasonNotDetected: "Сезон не определен",

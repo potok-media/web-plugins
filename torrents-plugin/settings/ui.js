@@ -49,7 +49,7 @@ function row(id, label, controls, hint, nativeLabel = false, icon) {
   ]);
 }
 
-export async function initSettings(checkConnection, onSaved) {
+export async function initSettings(checkConnection) {
   if (initialized) return;
   initialized = true;
   let form;
@@ -263,7 +263,6 @@ export async function initSettings(checkConnection, onSaved) {
       error = await form.commit();
       if (!error) {
         finish();
-        void onSaved?.();
       }
     } catch {
       error = 'errors.storage';

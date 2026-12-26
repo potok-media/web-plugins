@@ -30,11 +30,6 @@
       "id": "torrents-media-actions",
       "slotName": "media-actions",
       "title": "potok-torrents:manifest.watch"
-    },
-    {
-      "id": "torrents-sidebar-status",
-      "slotName": "sidebar-status",
-      "title": "potok-torrents:manifest.statusTitle"
     }
   ],
   "config": {

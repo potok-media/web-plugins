@@ -1,7 +1,8 @@
 import { PotokSDK } from 'potok-sdk';
 import './i18n.js';
 import { registerTorrentUI } from './ui/index.js';
-import { registerSidebarStatus } from './utils/status.js';
+import { checkConnection } from './utils/status.js';
+import { initSettings } from './settings/ui.js';
 import { search, searchSetup } from './data/search.js';
 import { getEpisodes } from './data/episodes.js';
 import { getSeasonsMetadata, saveSeasonOverride, clearSeasonOverride, saveFileOverride, clearFileOverride, saveEpisodeBinding } from './data/overrides.js';
@@ -30,8 +31,7 @@ const provider = {
 const page = registerTorrentUI({...provider,searchSetup});
 PotokSDK.streams.registerStreamSource(provider);
 
-// Sidebar service status and settings.
-registerSidebarStatus();
+initSettings(checkConnection);
 
 // Older hosts do not advertise the page contract; keep their native route.
 PotokSDK.registerSlotContribution({

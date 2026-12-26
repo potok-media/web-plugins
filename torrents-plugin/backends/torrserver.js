@@ -68,13 +68,7 @@ export function createBackend({ request, config }) {
   }
 
   async function health() {
-    const version = await call('/echo');
-    if (typeof version !== 'string' || !/^matrix\.\d+(?:\.\d+)*$/i.test(version.trim())) {
-      throw error('invalid');
-    }
-    // /echo is public even when the management API requires Basic auth.
-    const settings = await call('/settings', { action: 'get' });
-    if (!Number.isFinite(settings?.CacheSize)) throw error('invalid');
+    await call('/echo');
     return true;
   }
 
@@ -82,9 +76,11 @@ export function createBackend({ request, config }) {
     return Object.fromEntries(hashes.map(hash => [hash.toLowerCase(), 'unknown']));
   }
 
-  async function resolveFiles({ magnet, hash }) {
+  async function resolveFiles({ magnet, hash, title }) {
     const link = torrentLink(magnet, hash);
-    let state = await call('/torrents', { action: 'add', link, save_to_db: false });
+    const film = typeof title === 'string' ? title.trim().replace(/^(?:\[potok\.rip\]\s*)+/i, '') : '';
+    const label = film || cleanHash(hash) || cleanHash(link);
+    let state = await call('/torrents', { action: 'add', link, title: `[potok.rip] ${label}`, save_to_db: true });
     const id = cleanHash(typeof state?.hash === 'string' ? state.hash : hash);
     if (!HEX_HASH.test(id)) throw error('invalid');
 

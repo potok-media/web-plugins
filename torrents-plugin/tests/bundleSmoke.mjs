@@ -77,8 +77,7 @@ function http(req,capability) {
   }
   if (url.hostname==='private.invalid') {
     assert.ok(req.headers.Authorization.startsWith('Basic '));
-    if (path==='/echo') return ok('MatriX.152');
-    if (path==='/settings') return ok({CacheSize:100});
+    if (path==='/echo') return ok('');
     if (path==='/torrents') return ok({hash,file_stats:videos.map(f=>({...f,id:f.id+1}))});
   }
   if (url.hostname==='api.torbox.app') {

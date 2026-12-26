@@ -17,23 +17,12 @@ function prepare(source) {
   return {type:source.type,label,url,apiKey};
 }
 
-// Use actual searches and explicit connection tests for the sidebar.
-// Periodic synthetic searches would consume the user's indexer allowance.
-let onStatus;
-export function observeSearchStatus(callback) {
-  onStatus = callback;
-}
-
 async function request(ready,query) {
-  const start = Date.now();
   try {
-    const result = ready.type === 'jacred'
+    return ready.type === 'jacred'
       ? await searchJacred(ready,query || {title:'potok-connection-test'})
       : query ? await searchIndexer(ready,query) : await checkIndexer(ready);
-    onStatus?.(ready,true,Date.now()-start);
-    return result;
   } catch (error) {
-    onStatus?.(ready,false,-1);
     throw error?.reason ? error : issue(ready.label,'unknown');
   }
 }

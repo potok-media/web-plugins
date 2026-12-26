@@ -10,17 +10,13 @@ test('manifest requests both HTTP permissions and only reviewed capabilities', (
   assert.deepEqual([...manifest.permissions].sort(),[...reviewedPermissions].sort());
 });
 
-test('plugin starts against the current Core SDK surface', async () => {
-  const originalSetInterval = globalThis.setInterval;
-  globalThis.setInterval = () => 1;
-  PotokSDK.http.request = async () => ({ status: 503, data: null });
-
-  try {
-    await import('../index.js');
-    await new Promise((resolve) => setImmediate(resolve));
-  } finally {
-    globalThis.setInterval = originalSetInterval;
-  }
+test('plugin starts without sidebar or background health checks', async t => {
+  const timers = t.mock.method(globalThis,'setInterval',()=>1);
+  const requests = t.mock.method(PotokSDK.http,'request',async () => ({ status: 503, data: null }));
+  await import('../index.js');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(timers.mock.callCount(), 0);
+  assert.equal(requests.mock.callCount(), 0);
 
   assert.equal(registrations.streams.length, 1);
   const source = registrations.streams[0];
@@ -42,7 +38,7 @@ test('plugin starts against the current Core SDK surface', async () => {
   }
   assert.deepEqual(
     registrations.slots.map((slot) => slot.id).sort(),
-    ['torrents-media-actions', 'torrents-search-source', 'torrents-sidebar-status'],
+    ['torrents-media-actions', 'torrents-search-source'],
   );
 });
 

@@ -23,12 +23,11 @@ function setup(responses, config = {}) {
 }
 const ok = data => ({ status: 200, data });
 
-test('health checks Matrix version and protected settings with UTF-8 Basic auth', async () => {
-  const { backend, calls } = setup([ok('MatriX.147.2\n'), ok('{"CacheSize":0}')], credentials);
+test('health accepts any HTTP 200 from echo with UTF-8 Basic auth', async () => {
+  const { backend, calls } = setup([ok('custom fork')], credentials);
   assert.equal(await backend.health(), true);
   assert.deepEqual(calls.map(c => [c.method, c.url, c.body]), [
     ['GET', root + '/echo', undefined],
-    ['POST', root + '/settings', { action: 'get' }],
   ]);
   for (const call of calls) {
     assert.equal(call.headers.Authorization, 'Basic ' + Buffer.from('юзер:a:🔑').toString('base64'));
@@ -36,17 +35,16 @@ test('health checks Matrix version and protected settings with UTF-8 Basic auth'
   }
 });
 
-test('health rejects wrong servers, bad settings, auth failures and redacts errors', async () => {
+test('health rejects non-200 responses and redacts errors', async () => {
   for (const responses of [
-    [ok('<html>MatriX.152</html>')],
-    [ok('MatriX.152'), ok({})],
-    [ok('MatriX.152'), ok('a:🔑')],
+    [{ status: 204 }],
+    [{ status: 503, data: 'a:🔑' }],
     [new Error('a:🔑')],
   ]) {
     await assert.rejects(setup(responses, credentials).backend.health(), e =>
       e.message.includes('TorrServer') && !e.message.includes('a:🔑'));
   }
-  const { backend } = setup([ok('MatriX.132'), { status: 401, data: 'secret' }]);
+  const { backend } = setup([{ status: 401, data: 'secret' }]);
   await assert.rejects(backend.health(), {service:'torrserver',reason:'auth',status:401});
 });
 
@@ -63,7 +61,12 @@ test('cache state is always unknown without transport', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('temporary add and get preserve server IDs when filtering non-video files', async () => {
+test('health accepts an empty echo response', async () => {
+  const { backend } = setup([ok('')]);
+  assert.equal(await backend.health(), true);
+});
+
+test('persistent add and get preserve server IDs when filtering non-video files', async () => {
   const { backend, calls } = setup([
     ok({ hash: hash.toUpperCase(), stat: 1 }),
     ok(JSON.stringify({ hash, file_stats: [{ id: 1, path: 'info.txt', length: 10 }, file] })),
@@ -72,7 +75,7 @@ test('temporary add and get preserve server IDs when filtering non-video files',
   assert.equal(result.hash, hash);
   assert.deepEqual(result.items, [file]);
   assert.deepEqual(calls.map(c => [c.url, c.method, c.body]), [
-    [root + '/torrents', 'POST', { action: 'add', link: magnet, save_to_db: false }],
+    [root + '/torrents', 'POST', { action: 'add', link: magnet, title: '[potok.rip] Test', save_to_db: true }],
     [root + '/torrents', 'POST', { action: 'get', hash }],
   ]);
   assert.equal(calls[0].headers['Content-Type'], 'application/json');
@@ -87,6 +90,7 @@ test('hash-only add accepts ready metadata, keeps Basic out of file result and U
   const result = await backend.resolveFiles({ hash });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.link, `magnet:?xt=urn:btih:${hash}`);
+  assert.equal(calls[0].body.title, `[potok.rip] ${hash}`);
   assert.deepEqual(result, { hash, items: [file] });
   const playback = await backend.resolvePlayback({ hash, file });
   assert.equal(playback.streamUrl, `${root}/stream/${encodeURIComponent('Серия #1&2.mkv')}?link=${hash}&index=7&play`);

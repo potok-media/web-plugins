@@ -50,7 +50,9 @@ async function fetchTorrentData(stream, context, cleanTorrUrl, hash, name) {
     if (!Array.isArray(resJson?.items) || resJson.items.some(file =>
       !/^[1-9]\d*$/.test(file?.id) || typeof (file.path || file.title) !== 'string')) throw issue(name,'invalid');
   } else {
-    resJson = await inspectFiles(name, stream);
+    // Keep the release title intact for season parsing; use the catalog title in TorrServer.
+    const film = name === 'torrserver' && typeof context.title === 'string' && context.title.trim();
+    resJson = await inspectFiles(name, film ? { ...stream, title: film } : stream);
     overrideRes = await overrides(resJson.hash);
   }
   const rawFiles = resJson.items || [];
