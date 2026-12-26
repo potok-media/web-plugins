@@ -46,38 +46,50 @@ function release({item,index}, s, a) {
 function toolbar(s, a, count) {
   const available = [...new Set(s.streams.flatMap(seasons))].sort((a,b) => a-b).map(String);
   const trackers = [...new Set(s.streams.map(tracker).filter(Boolean))];
-  const active = Object.keys(defaults).some(k => s[k] !== defaults[k]);
-  function options(key, values, label) {
-    return values.map((value,i) => button(`${key}-${key === 'tracker' ? i : value}`,
-      `filter-popover-item${s[key] === value ? ' active' : ''}`, label(value),
-      () => a.change({[key]:value, menu:key === 'sort' ? null : s.menu,limit:40}), s[key] === value ? 'check' : undefined));
+  const options = [];
+  const selected = [];
+  const filters = new Map();
+  function group(key,values,label) {
+    if (options.length) options.push({type:'divider'});
+    options.push({type:'header',label:t(key)});
+    for (const value of values) {
+      const id = `${key}:${value}`;
+      filters.set(id,{key,value});
+      options.push({value:id,label:label(value)});
+    }
+    if (s[key] !== defaults[key]) selected.push(`${key}:${s[key]}`);
   }
-  const toggle = menu => () => a.change({menu:s.menu === menu ? null : menu});
-  const header = row('streams-results-header',
+  group('quality',['all','2160p','1080p','720p','480p'], v => v === 'all' ? t('allQuality') : v);
+  if (available.length || s.season !== 'all') group('season',['all',...available,'none'],
+    v => available.includes(v) ? t('seasonNumber',{count:Number(v)}) : t(v === 'all' ? 'allSeasons' : v));
+  group('tracker',['all',...trackers], v => v === 'all' ? t('allTrackers') : v);
+  // Select appends the most recent choice. Keep only the last value per group.
+  function changeFilters(ids) {
+    if (!Array.isArray(ids)) return;
+    const next = {...defaults};
+    for (const id of ids) {
+      const filter = filters.get(id);
+      if (filter) next[filter.key] = filter.value;
+    }
+    a.change({...next,limit:40});
+  }
+  return row('streams-results-header',
     iconButton('mobile-back','streams-header-back','arrow-left',t('back'),a.back),
     text('streams-results-count', t('count',{count})),
     row('streams-header-actions',
       button('refresh','filter-btn-trigger',s.searching
         ? `${t('cancel')} ${Math.floor(s.remaining/60)}:${String(s.remaining%60).padStart(2,'0')}` : t('refresh'),
         a.search,s.searching ? 'x' : 'rotate-cw'),
-      col('filter-popover-wrapper',
-        button('sort','filter-btn-trigger',t(s.sort),toggle('sort'),
-          {seedersDesc:'flame',publishDateDesc:'calendar',sizeDesc:'circle-arrow-up',sizeAsc:'circle-arrow-down'}[s.sort])),
-      col('filter-popover-wrapper',
-        button('filters','filter-btn-trigger filter-btn-trigger-relative',t('filters'),toggle('filters'),'funnel'),
-        active && col('filter-badge-dot'))));
-  // Keep the choices in normal flow: positioned release buttons otherwise cover the menu.
-  if (s.menu === 'sort') return [header,
-    row('torrent-choices filter-popover-menu-sort',options('sort',Object.keys(sorters),t))];
-  if (s.menu !== 'filters') return header;
-  const group = (key, values, label) => row('filter-choice-group',
-    text('filter-section-title',t(key)),options(key,values,label));
-  return [header, col('torrent-choices filter-popover-menu-filter',
-    group('quality',['all','2160p','1080p','720p','480p'], v => v === 'all' ? t('allQuality') : v),
-    available.length > 0 && group('season',['all',...available,'none'],
-      v => available.includes(v) ? t('seasonNumber',{count:Number(v)}) : t(v === 'all' ? 'allSeasons' : v)),
-    group('tracker',['all',...trackers], v => v === 'all' ? t('allTrackers') : v),
-    active && button('reset','popover-reset-btn',t('reset'),() => a.change({...defaults,menu:null})))];
+      node('Select','torrent-sort',{
+        id:'sort',variant:'glass',selected:s.sort,resetValue:s.sort,
+        icon:{seedersDesc:'flame',publishDateDesc:'calendar',sizeDesc:'circle-arrow-up',sizeAsc:'circle-arrow-down'}[s.sort],
+        options:Object.keys(sorters).map(value=>({value,label:t(value)})),
+        onChange:sort=>{ if (Object.hasOwn(sorters,sort)) a.change({sort,limit:40}); },
+      }),
+      node('Select','torrent-filters',{
+        id:'filters',variant:'glass',icon:'funnel',label:t('filters'),multiple:true,
+        options,selected,closeOnSelect:false,resetLabel:t('reset'),resetValue:[],onChange:changeFilters,
+      })));
 }
 
 export function browser(s,a) {

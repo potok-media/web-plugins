@@ -249,106 +249,17 @@ export const torrentPageCss = `
   height: 0.875rem !important;
 }
 .potok-torrent-page :is(.filter-btn-text--countdown, .streams-header-actions > .filter-btn-trigger) { font-variant-numeric: tabular-nums; }
-.potok-torrent-page :is(.filter-btn-trigger-relative, .filter-popover-wrapper) { position: relative; }
-.potok-torrent-page .filter-popover-wrapper > .ui-btn::after {
-  content: "";
-  width: 0.875rem;
-  height: 0.875rem;
-  background: currentColor;
-  mask: url(/assets/icons/chevron-down.svg) center / contain no-repeat;
-}
-.potok-torrent-page .filter-badge-dot {
-  pointer-events: none;
-  position: absolute;
-  top: 0.1875rem;
-  right: 0.1875rem;
-  width: 0.375rem;
-  height: 0.375rem;
-  background: var(--accent);
-  border-radius: 50%;
-}
-.potok-torrent-page .torrent-choices {
-  position: static;
-  width: 100%;
-  background: var(--bg-surface);
-  border: 1px solid var(--torrent-line);
-  border-radius: var(--radius-m);
-  padding: .75rem;
-  display: flex;
-  flex: none;
+.potok-torrent-page :is(.torrent-sort, .torrent-filters) {
+  width: auto;
   min-width: 0;
-  gap: .625rem !important;
-  max-height: min(17.5rem, 36dvh);
-  overflow-y: auto;
-  scrollbar-width: thin;
-  animation: potok-torrent-fade var(--timing-fast) ease-out;
+  max-width: 14rem;
 }
-.potok-torrent-page .filter-choice-group,
-.potok-torrent-page .filter-popover-menu-sort {
-  flex: none;
-  align-items: center;
-  gap: .375rem !important;
-  flex-wrap: wrap !important;
+.potok-torrent-page .safe-select-trigger-content { min-width: 0; }
+.potok-torrent-page .filter-btn-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.potok-torrent-page .filter-section-title {
-  font-size: .8125rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  min-width: 6rem;
-  padding: 0 0.5rem;
-}
-.potok-torrent-page .filter-popover-item {
-  display: flex;
-  max-width: 100%;
-  align-items: center;
-  padding: .5rem .75rem;
-  min-height: 2.25rem;
-  border-radius: var(--radius-full);
-  background: var(--torrent-muted);
-  cursor: pointer;
-  font: var(--font-body-bold);
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  transition: var(--transition-interactive);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  gap: .375rem;
-}
-.potok-torrent-page .filter-popover-item:hover { background: var(--bg-surface-highest); color: var(--text-primary); }
-.potok-torrent-page .filter-popover-item.active { color: var(--accent); background: var(--accent-dim); }
-.potok-torrent-page .filter-popover-item.active .sdk-btn-mask-icon { color: var(--accent); }
-.potok-torrent-page .filter-popover-item > span:last-child { flex: 1; text-align: left; }
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item {
-  display: grid;
-  grid-template-columns: 0.875rem minmax(0, 1fr) 0.875rem;
-  gap: 0.5rem;
-}
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item::before {
-  content: "";
-  width: 0.875rem;
-  height: 0.875rem;
-  background: currentColor;
-  mask: var(--sort-icon) center / contain no-repeat;
-}
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item.active .sdk-btn-mask-icon { grid-area: 1 / 3; }
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item > span:last-child { grid-area: 1 / 2; }
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item:nth-child(1) { --sort-icon: url(/assets/icons/flame.svg); }
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item:nth-child(2) { --sort-icon: url(/assets/icons/calendar.svg); }
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item:nth-child(3) { --sort-icon: url(/assets/icons/arrow-up-circle.svg); }
-.potok-torrent-page .filter-popover-menu-sort .filter-popover-item:nth-child(4) { --sort-icon: url(/assets/icons/arrow-down-circle.svg); }
-.potok-torrent-page .popover-reset-btn {
-  display: block;
-  width: 100%;
-  text-align: center;
-  border: 1px solid var(--error-border);
-  background: var(--error-dim);
-  color: var(--error);
-  padding: 0.375rem 0.75rem;
-  border-radius: var(--radius-s);
-  font-size: 0.6875rem;
-  font-weight: bold;
-}
-.potok-torrent-page .popover-reset-btn:hover:not(:disabled) { background: var(--error); color: white; border-color: var(--error); }
 .potok-torrent-page :is(button, [role="button"], .stream-row):focus-visible {
   outline: var(--kit-focus-ring);
   outline-offset: var(--kit-focus-offset);
@@ -730,14 +641,14 @@ export const torrentPageCss = `
     justify-content: center;
     border-radius: var(--radius-full);
   }
-  .potok-torrent-page .streams-header-actions .ui-btn:is(.filter-btn-trigger, .filter-btn-trigger-relative) > span:last-child {
+  .potok-torrent-page .streams-header-actions .filter-btn-trigger > span:last-child,\n  .potok-torrent-page .streams-header-actions .filter-btn-text {\n    display: block;
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .potok-torrent-page .filter-popover-wrapper > .ui-btn::after { display: none; }
+  .potok-torrent-page .streams-header-actions .filter-btn-trigger-relative > svg { display: none; }
 }
 @media (pointer: coarse) {
   .potok-torrent-page :is(.torrent-loading-modal__close, .torrent-loading-modal__cancel),
@@ -775,7 +686,7 @@ export const torrentPageCss = `
   .potok-torrent-page .streams-sidebar-poster.skeleton--tall { animation: none; background: var(--loading-skeleton-base); }
   .potok-torrent-page.torrent-loading-modal,
   .potok-torrent-page.torrent-loading-modal-container,
-  .potok-torrent-page :is(.stream-row, .spinner-outer, .torrent-loading-modal__spinner-track, .torrent-choices) {
+  .potok-torrent-page :is(.stream-row, .spinner-outer, .torrent-loading-modal__spinner-track) {
     animation: none;
     transition: none;
   }

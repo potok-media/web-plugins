@@ -113,8 +113,9 @@ try {
   assert.ok(frames.some(tree => nodes(tree).filter(n => n.props?.className === 'stream-skeleton-row').length === 4));
   assert.ok(nodes(session.tree).some(n => n.props?.text === (language === 'ru' ? '11 источников' : '11 sources')));
   assert.equal(count('stream-row'),11);
-  await click('filters');
-  await click('quality-1080p');
+  assert.equal(nodes(session.tree).find(n=>n.id==='filters').type,'Select');
+  await send({type:'renderEvent',target:session.target,generation:session.generation,nodeId:'filters',
+    eventName:'onChange',payload:['quality:1080p']});
   assert.equal(count('stream-row'),5);
   await click('release-1');
   const modal = frames.flatMap(nodes).find(n => n.type === 'Modal');

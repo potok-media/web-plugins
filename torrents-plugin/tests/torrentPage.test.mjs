@@ -188,11 +188,9 @@ test('93be3d8 browser skeleton, sort, filter, return and manual playback retain 
   await tick();
   const titles = () => p.byClass('stream-row-title').map(n => n.props.text);
   assert.deepEqual(titles(), ['B 1080p','A 720p']);
-  await p.click('sort');
-  await p.click('sort-sizeDesc');
+  p.control('sort').onChange('sizeDesc');
   assert.deepEqual(titles(), ['A 720p','B 1080p']);
-  await p.click('filters');
-  await p.click('quality-1080p');
+  p.control('filters').onChange(['quality:1080p']);
   assert.deepEqual(titles(), ['B 1080p']);
   await p.click('release-1');
   assert.equal(selector(p).episodes.length,3);
@@ -333,14 +331,18 @@ test('filter content matches the three Web sections; catalog KP rating and backd
   await tick();
   assert.equal(p.byClass('kp-rating-badge')[0].props.text,'КП 7.6');
   assert.equal(p.byClass('streams-page-backdrop')[0].props.src,part.backdropSrc);
-  await p.click('filters');
-  assert.equal(p.byClass('filter-section-title').length,3);
-  assert.equal(p.byClass('filter-choice-group').length,3);
-  assert.equal(p.control('reset'),undefined);
+  const filters = () => p.control('filters');
+  assert.deepEqual(nodes(p.state().tree).filter(n=>n.type==='Select').map(n=>n.props.id),['sort','filters']);
+  assert.equal(filters().options.filter(o=>o.type==='header').length,3);
+  assert.equal(filters().multiple,true);
+  assert.deepEqual(filters().selected,[]);
   assert.equal(p.byClass('streams-search').length,0);
-  await p.click('quality-720p');
-  assert.equal(p.control('quality-720p').icon,'check');
-  await p.click('reset');
+  filters().onChange(['quality:720p','season:1','tracker:A']);
+  assert.equal(p.byClass('stream-row').length,1);
+  filters().onChange([...filters().selected,'quality:1080p']);
+  assert.deepEqual(filters().selected,['quality:1080p','season:1','tracker:A']);
+  assert.equal(p.byClass('stream-row').length,0);
+  filters().onChange(filters().resetValue);
   assert.equal(p.byClass('torrent-choices').length,0);
   assert.equal(p.byClass('stream-row').length,2);
 });
@@ -445,11 +447,10 @@ test('poster fallback and filter icons follow the Web sidebar and toolbar',async
   await tick();
   assert.equal(p.byClass('streams-poster-fallback')[0]?.props.text,'Bleach');
   assert.equal(p.control('filters').icon,'funnel');
-  await p.click('sort');
-  await p.click('sort-sizeDesc');
+  p.control('sort').onChange('sizeDesc');
   assert.equal(p.control('sort').icon,'circle-arrow-up');
-  await p.click('filters');
-  assert.equal(p.control('quality-all').icon,'check');
+  assert.equal(p.control('sort').selected,'sizeDesc');
+  assert.ok(p.control('filters').options.some(o=>o.value==='quality:all'));
 });
 
 test('metadata skeleton, no source, empty and failed searches have separate actions', async () => {
