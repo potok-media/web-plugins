@@ -4,7 +4,7 @@ import { PotokSDK as sdk } from 'potok-sdk';
 import { search } from '../data/search.js';
 import * as config from '../utils/config.js';
 
-const source = host => ({type:'jacred',url:`https://${host}.test`,enabled:true,apiKey:''});
+const source = host => ({type:'jacred',url:`https://${host}.test`,apiKey:''});
 const query = {title:'Example'};
 const row = {title:'Example',magnet:`magnet:?xt=urn:btih:${'a'.repeat(40)}`};
 let local;
@@ -27,7 +27,7 @@ test('unconfigured search names both missing settings without HTTP', async () =>
 
 test('an incomplete service is named and prevents requests',async()=>{
   sdk.runtime.context.config={torrentBackend:'torbox'};
-  await config.saveSources([{...source('indexer'),type:'prowlarr'}]);
+  await config.saveSource({...source('indexer'),type:'prowlarr'});
   await assert.rejects(search(query),e=>e.reason==='setup' && /Prowlarr/.test(e.message) && /TorBox/.test(e.message));
 });
 
@@ -51,43 +51,39 @@ test('connection checks retain the service and safe HTTP status', async()=>{
   assert.doesNotMatch(JSON.stringify(result),/secret/);
 });
 
-test('all failures are reported together, without returning empty results',async()=>{
+test('a failed source never falls back to another saved server',async()=>{
   sdk.runtime.context.config={torrentBackend:'torrentgo',torrentGoURL:'https://player.test'};
-  await config.saveSources([source('first'),source('second')]);
-  sdk.http.request=async({url})=>({status:url.includes('first.test') ? 503 : 401});
-  await assert.rejects(search(query),e=>/JacRed #1.*503/.test(e.message) && /JacRed #2.*401/.test(e.message));
+  local.set('torrentSearchSources',JSON.stringify([source('first'),source('second')]));
+  const calls=[];
+  sdk.http.request=async({url})=>{calls.push(url);return {status:503};};
+  await assert.rejects(search(query),e=>/JacRed.*503/.test(e.message));
+  assert.deepEqual(calls,['https://first.test/api/v1.0/torrents?search=Example']);
 });
 
 test('removing the last source overrides legacy settings and revokes its key', async () => {
   local.set('jacredURL','https://custom.test');
   local.set('jacredApiKey','private');
-  assert.deepEqual(await config.resolveSources(),[{...source('custom'),apiKey:'private'}]);
-  await config.saveSources([]);
-  assert.deepEqual(await config.resolveSources(),[]);
+  assert.deepEqual(await config.resolveSource(),{...source('custom'),apiKey:'private'});
+  await config.saveSource(null);
+  assert.equal(await config.resolveSource(),null);
   assert.ok(!local.get('jacredApiKey'));
 });
 
-test('parallel search keeps partial results, ignores disabled sources and merges duplicate hashes', async () => {
+test('old lists use just the first active source and still merge duplicate hashes', async () => {
   sdk.runtime.context.config={torrentBackend:'torrentgo',torrentGoURL:'https://player.test'};
-  await config.saveSources([source('first'),source('second'),source('third'),{...source('off'),enabled:false}]);
-  const calls=[],warnings=[],progress=[];
-  let finish;
+  local.set('torrentSearchSources',JSON.stringify([{...source('off'),enabled:false},source('first'),source('second')]));
+  const calls=[],progress=[];
   sdk.http.request=async ({url})=>{
     calls.push(url);
-    if(url.includes('first.test')) return new Promise(resolve=>{finish=resolve;});
-    if(url.includes('second.test')) return {status:403,data:'private'};
-    return {status:200,data:[row]};
+    return {status:200,data:[row,row]};
   };
-  const pending=search(query,rows=>progress.push(rows),e=>warnings.push(e));
-  await new Promise(setImmediate);
-  assert.equal(calls.length,3);
+  const rows=await search(query,items=>progress.push(items));
+  assert.deepEqual(calls,['https://first.test/api/v1.0/torrents?search=Example']);
   assert.equal(progress[0].length,1);
-  finish({status:200,data:[row]});
-  assert.equal((await pending).length,1);
-  assert.equal(warnings.length,1);
-  assert.match(warnings[0].service,/JacRed.*2/);
-  assert.equal(warnings[0].reason,'auth');
-  assert.doesNotMatch(warnings[0].message,/private/);
+  assert.equal(rows.length,1);
+  await config.saveSource(null);
+  assert.equal(local.has('torrentSearchSources'),false);
+  await assert.rejects(search(query),{reason:'setup'});
 });
 
 test('JacRed distinguishes a valid empty result from malformed success and service errors',async ()=>{

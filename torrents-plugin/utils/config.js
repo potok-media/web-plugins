@@ -1,5 +1,6 @@
 import { PotokSDK } from 'potok-sdk';
 import { runtimeConfig } from './runtime.js';
+import { sourceTypes } from './address.js';
 
 export function normalizeUrl(value) {
   const base = (value || '').trim().replace(/\/+$/, '');
@@ -56,28 +57,29 @@ export async function resolveJacredApiKey() {
   return (stored ?? runtimeConfig().jacredApiKey ?? "").trim();
 }
 
-const sourcesKey = 'torrentSearchSources';
-export async function resolveSources() {
+const sourceKey = 'torrentSearchSource';
+export async function resolveSource() {
   const storage = PotokSDK.storage.local;
-  const raw = await storage.getItem(sourcesKey);
+  const raw = await storage.getItem(sourceKey) ?? await storage.getItem('torrentSearchSources');
   if (raw != null) {
-    const sources = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!Array.isArray(sources)) throw new Error('Invalid source settings');
-    return sources;
+    const saved = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    // Older versions saved a list. Never query more than one server.
+    const source = Array.isArray(saved)
+      ? saved.find(item => item?.enabled !== false && sourceTypes.includes(item?.type)) : saved;
+    if (!sourceTypes.includes(source?.type)) return null;
+    return {type:source.type,url:source.url || '',apiKey:source.apiKey || ''};
   }
   const selected = await storage.getItem('searchSource') ?? runtimeConfig().searchSource;
-  if (selected === 'potok') return [];
+  if (selected === 'potok') return null;
   const url = await resolveJacredUrl();
-  if (!url) return [];
-  return [{type:'jacred',url,apiKey:await resolveJacredApiKey(),enabled:true}];
+  return url ? {type:'jacred',url,apiKey:await resolveJacredApiKey()} : null;
 }
 
-export async function saveSources(sources) {
+export async function saveSource(source) {
   const storage = PotokSDK.storage.local;
-  // Store endpoint and key together, including an explicit empty list.
-  await storage.setItem(sourcesKey,JSON.stringify(sources.map(({type,url,apiKey,enabled}) =>
-    ({type,url,apiKey:apiKey || '',enabled:enabled !== false}))));
-  for (const key of ['jacredApiKey','jacredURL','jacredUrl','searchSource']) {
+  // Explicit null prevents an old host snapshot from restoring a cleared source.
+  await storage.setItem(sourceKey,JSON.stringify(source));
+  for (const key of ['torrentSearchSources','jacredApiKey','jacredURL','jacredUrl','searchSource']) {
     if (await storage.getItem(key) != null) await storage.removeItem(key);
   }
 }

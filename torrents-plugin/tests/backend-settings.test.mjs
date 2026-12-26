@@ -55,10 +55,10 @@ test('one host-styled page contains two sections, labelled rows and no persisten
   assert.equal(tree.id, 'settings');
   assert.equal(styled('section', tree).length, 2);
   assert.deepEqual(styled('section-title', tree).map(n => n.name), [
-    'potok-torrents:settings.playback', 'potok-torrents:settings.search',
+    'potok-torrents:settings.search', 'potok-torrents:settings.playback',
   ]);
   assert.equal(styled('footer', tree).length, 0);
-  assert.equal(nodes(tree).filter(n => ['Card', 'Divider'].includes(n.type)).length, 0);
+  assert.equal(nodes(tree).filter(n => n.type === 'Divider').length, 6);
   const rows = styled('row', tree);
   assert.ok(rows.length >= 5);
   for (const row of rows) {
@@ -96,14 +96,16 @@ test('first install starts with no player, address or sources', async () => {
     const fresh = await import('../settings/ui.js?fresh');
     await fresh.initSettings(async () => ({}));
     assert.equal(field('torrentBackend').selected, '');
-    assert.ok(field('add-source'));
-    assert.equal(field('source-1-type'), undefined);
+    assert.equal(field('add-source'),undefined);
+    assert.equal(field('source-1-type').selected, '');
+    assert.equal(nodes().filter(n=>n.type==='Input').length,0);
+    assert.equal(field('check-source-1'),undefined);
+    assert.equal(nodes().filter(n=>n.type==='Divider').length,1);
     assert.equal(field('check-connection'), undefined);
     assert.equal(field('save-settings'), undefined);
     await change('torrentBackend', 'torrentgo');
     assert.equal(field('torrentGoURL').value, '');
-    await click('add-source');
-    assert.equal(field('source-1-type').selected, '');
+    await change('source-1-type','jackett');
     assert.equal(field('source-1-url').value, '');
     await click('save-settings');
     assert.equal(local.size, 0);
@@ -136,7 +138,6 @@ test('one draft spans selection and slot rerenders; cancel restores saved values
   const before = new Map(local);
   assert.equal(field('save-settings'), undefined);
   await change('torrentGoURL', 'https://draft.test');
-  await click('add-source');
   await change('source-1-url', 'https://draft-search.test');
   await change('torrentBackend', 'torbox');
   await change('torboxApiKey', 'private-new');
@@ -257,19 +258,18 @@ test('source checks and saves never reuse a key after changing type or endpoint'
     return { status: 200, data: [] };
   };
   await change('source-1-type', 'jackett');
+  assert.equal(field('source-1-url').value,'');
   assert.equal(field('clear-source-1-apiKey'), undefined);
   await change('source-1-apiKey', 'private-replacement');
-  await change('source-1-url', 'https://new.test');
   await change('source-1-type', 'jacred');
+  await change('source-1-url', 'https://new.test');
   await click('check-source-1');
   assert.ok(requests.some(r => r.url.includes('new.test')));
   assert.doesNotMatch(JSON.stringify(requests), /private-/);
   assert.match(JSON.stringify(trees.at(-1)), /connected/);
   assert.equal(local.get('jacredApiKey'), 'private-search');
   await click('save-settings');
-  assert.deepEqual(await config.resolveSources(), [
-    { type: 'jacred', url: 'https://new.test', apiKey: '', enabled: true },
-  ]);
+  assert.deepEqual(await config.resolveSource(), {type:'jacred',url:'https://new.test',apiKey:''});
   assert.doesNotMatch(JSON.stringify([slot.render(), trees, messages]), /private-/);
 });
 
@@ -284,36 +284,27 @@ test('a failed source check reports localized details without leaking the reques
   await click('cancel-settings');
 });
 
-test('duplicate sources retain their own keys and enabled states after removing a sibling', async () => {
-  await click('add-source');
-  const id = nodes().find(n => n.type === 'Select' && n.selected === '').id.replace(/-type$/, '');
-  await change(`${id}-type`, ['jacred']);
-  await change(`${id}-url`, 'https://second.test');
-  await change(`${id}-apiKey`, 'private-second');
-  await click(`toggle-${id}`);
-  assert.match(JSON.stringify(trees.at(-1)), /JacRed #1/);
-  assert.match(JSON.stringify(trees.at(-1)), /JacRed #2/);
+test('one selector replaces the source; clearing hides all fields and cancel restores it', async () => {
+  await change('source-1-type', ['prowlarr']);
+  await change('source-1-url', 'https://second.test');
+  await change('source-1-apiKey', 'private-second');
+  assert.equal(nodes().some(n=>/^(add|remove|toggle)-source/.test(n.id)),false);
   await click('save-settings');
-  const second = { type: 'jacred', url: 'https://second.test', apiKey: 'private-second', enabled: false };
-  assert.equal((await config.resolveSources()).length, 2);
-  await click('remove-source-1');
-  await click(`toggle-${id}`);
+  const second = { type: 'prowlarr', url: 'https://second.test', apiKey: 'private-second' };
+  assert.deepEqual(await config.resolveSource(),second);
+  await change('source-1-type','');
+  for (const id of ['source-1-url','source-1-apiKey','check-source-1']) assert.equal(field(id),undefined);
   await click('cancel-settings');
-  assert.ok(field('source-1-type'));
-  await click('remove-source-1');
-  await click('save-settings');
-  assert.deepEqual(await config.resolveSources(), [second]);
-  await click(`clear-${id}-apiKey`);
-  await click(`toggle-${id}`);
-  await click('save-settings');
-  assert.deepEqual(await config.resolveSources(), [{ ...second, enabled: true, apiKey: '' }]);
+  assert.equal(field('source-1-type').selected,'prowlarr');
+  assert.equal(field('source-1-url').value,second.url);
+  assert.ok(field('clear-source-1-apiKey'));
   assert.doesNotMatch(JSON.stringify([slot.render(), trees, messages]), /private-/);
 });
 
 test('legacy manifest labels still resolve without promoting SearchEngine or season correction', () => {
   for (const lang of ['en', 'ru']) {
     const bundle = translations[lang]['potok-torrents'];
-    assert.ok(bundle.settings.addSource);
+    assert.ok(bundle.settings.searchSource);
     assert.equal(bundle.ui.correctSeason, undefined);
     for (const group of Object.values(bundle)) {
       for (const text of Object.values(group)) assert.doesNotMatch(text, /SearchEngine/i);
@@ -336,9 +327,9 @@ test('both languages cover cache and personal account states separately', () => 
 test('deleting every source overrides a stale runtime snapshot', async () => {
   PotokSDK.runtime.context.config.jacredApiKey = 'private-legacy';
   PotokSDK.runtime.context.config.jacredURL = 'https://legacy.test';
-  await nodes().find(n => /^remove-source-/.test(n.id)).onClick();
+  await change('source-1-type','');
   await click('save-settings');
-  assert.deepEqual(await config.resolveSources(), []);
+  assert.equal(await config.resolveSource(),null);
   assert.doesNotMatch(JSON.stringify(trees.at(-1)), /private-/);
   delete PotokSDK.runtime.context.config.jacredApiKey;
   delete PotokSDK.runtime.context.config.jacredURL;
@@ -383,10 +374,11 @@ test('new SDK receives one page, native rows, safe keywords and a working reset 
     assert.ok(!page.props.keywords.some(keyword => /^(Potok|SearchEngine)$/i.test(keyword)));
     assert.equal(field('searchSource'), undefined);
     assert.equal(field('searchEngineURL'), undefined);
-    assert.ok(field('add-source'));
-    assert.deepEqual(page.children.map(s => s.type), ['SettingsSection', 'SettingsSection']);
-    assert.deepEqual(page.children.map(s => s.props.title), ['potok-torrents:settings.playback', 'potok-torrents:settings.search']);
-    assert.ok(page.children.every(section => section.children.every(row => row.type === 'SettingsRow' && row.props.label)));
+    assert.equal(field('source-1-type').selected,'');
+    assert.deepEqual(page.children.map(s => s.type), ['SettingsSection','Divider','SettingsSection']);
+    const sections=page.children.filter(n=>n.type==='SettingsSection');
+    assert.deepEqual(sections.map(s => s.props.title), ['potok-torrents:settings.search','potok-torrents:settings.playback']);
+    assert.ok(sections.every(section => section.children.every((row,i) => i%2 ? row.type==='Divider' : row.type === 'SettingsRow' && row.props.label)));
     assert.ok(!nodes(page).some(n => n.type === 'Heading'));
     await change('torrentBackend', 'realdebrid');
     await change('realDebridToken', 'private-draft');

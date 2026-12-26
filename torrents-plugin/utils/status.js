@@ -1,6 +1,6 @@
 import { PotokSDK } from 'potok-sdk';
-import { normalizeUrl, resolveTorrUrl } from './config.js';
-import { activeSources, observeSearchStatus } from '../data/search.js';
+import { normalizeUrl, resolveSource, resolveTorrUrl } from './config.js';
+import { observeSearchStatus } from '../data/search.js';
 import { serviceName, requestIssue, responseIssue } from './issues.js';
 import { safeAddress } from './address.js';
 import { initSettings } from '../settings/ui.js';
@@ -15,7 +15,7 @@ const HEALTH_TIMEOUT_MS = 20000;
 
 let player = { configured: false, online: false, latency: -1 };
 let playerName = '';
-let searches = [];
+let search = {configured:false};
 let failCount = 0;
 let pingTimerStarted = false;
 let statusRegistered = false;
@@ -40,8 +40,7 @@ function buildStatusLayout() {
   return VStack()
     .spacing(8)
     .children([
-      ...searches.map(source=>row(source.label,source)),
-      ...(!searches.length ? [row(PotokSDK.i18n.t('potok-torrents:status.mediaSearch'),{configured:false})] : []),
+      row(search.label || PotokSDK.i18n.t('potok-torrents:status.mediaSearch'),search),
       row(serviceName(playerName) || PotokSDK.i18n.t('potok-torrents:status.torrentPlayer'),player)
     ]);
 }
@@ -59,9 +58,8 @@ function renderStatus() {
 }
 
 function recordSearch(source,online,latency) {
-  const entry = searches.find(item=>item.label===source.label && item.url===normalizeUrl(source.url));
-  if (!entry) return;
-  Object.assign(entry,{pending:false,online,latency});
+  if (search.label!==source.label || search.url!==source.url) return;
+  Object.assign(search,{pending:false,online,latency});
   renderStatus();
 }
 
@@ -89,14 +87,11 @@ export async function checkConnection() {
 }
 
 async function checkPings() {
-  const sources = await activeSources().catch(()=>[]);
-  const next = sources.map(({label,url})=>{
-    url = normalizeUrl(url);
-    return searches.find(item=>item.label===label && item.url===url)
-      || {label,url,configured:true,pending:true};
-  });
-  if (next.length !== searches.length || next.some((item,i)=>item!==searches[i])) {
-    searches = next;
+  const source = await resolveSource().catch(()=>null);
+  const label = serviceName(source?.type);
+  const url = normalizeUrl(source?.url);
+  if (search.label!==label || search.url!==url) {
+    search = {label,url,configured:!!source,pending:!!source};
     renderStatus();
   }
   const name = await selectedBackend().catch(()=>'');

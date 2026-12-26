@@ -4,7 +4,7 @@ const names = {torbox:'TorBox',realdebrid:'Real-Debrid',torrentgo:'TorrentGo',to
   jacred:'JacRed',prowlarr:'Prowlarr',jackett:'Jackett',torznab:'Torznab'};
 export function serviceName(id) {
   if (Object.hasOwn(names,id)) return names[id];
-  return /^(JacRed|Prowlarr|Jackett|Torznab)( #?\d+)?$/.test(id) ? id : '';
+  return Object.values(names).includes(id) ? id : '';
 }
 
 const messages = {
@@ -29,18 +29,17 @@ export function issueText(error, fallback) {
   const ru = PotokSDK.i18n.language?.startsWith('ru');
   if (error?.reason === 'setup') {
     const player = serviceName(error.player);
-    const sources = error.sources?.map(serviceName).filter(Boolean).join(', ');
+    const source = serviceName(error.source);
     return [
       ru ? 'Перед началом работы настройте торрент-плагин.' : 'Set up the torrent plugin before you start.',
-      error.missingSearch && (sources
-        ? (ru ? `Проверьте адрес и ключ API: ${sources}.` : `Check the address and API key: ${sources}.`)
-        : (ru ? 'Добавьте и включите источник поиска.' : 'Add and enable a search source.')),
+      error.missingSearch && (source
+        ? (ru ? `Проверьте адрес и ключ API: ${source}.` : `Check the address and API key: ${source}.`)
+        : (ru ? 'Выберите источник поиска.' : 'Select a search source.')),
       error.missingPlayer && (player
         ? (ru ? `Завершите настройку ${player}.` : `Finish setting up ${player}.`)
         : (ru ? 'Настройте сервис воспроизведения.' : 'Configure a playback service.')),
     ].filter(Boolean).join(' ');
   }
-  if (Array.isArray(error?.failures)) return error.failures.map(e=>issueText(e)).join('\n');
   const name = serviceName(error?.service);
   if (!name && fallback) return fallback;
   const text = Object.hasOwn(messages,error?.reason) ? messages[error.reason] : messages.unknown;

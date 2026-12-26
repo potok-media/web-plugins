@@ -1,9 +1,9 @@
 import { PotokSDK } from 'potok-sdk';
 import { openBackend, configured } from '../backends/index.js';
-import { resolveSources, saveSources, resolveTorrUrl } from '../utils/config.js';
+import { resolveSource, saveSource, resolveTorrUrl } from '../utils/config.js';
 import { runtimeConfig } from '../utils/runtime.js';
 import { get } from '../utils/http.js';
-import { safeAddress, sourceTypes } from '../utils/address.js';
+import { safeAddress } from '../utils/address.js';
 
 const storage = PotokSDK.storage.local;
 export const credentials = {
@@ -36,31 +36,15 @@ export async function loadForm() {
   }
   // Only edits live here. A missing secret means unchanged, null means removal.
   const edits = new Map();
-  const bound = { torrServerURL: credentials.torrserver };
-  let serial = 0;
-  const fields = ['type', 'url', 'apiKey', 'enabled'];
-  function registerSource(source) {
-    const id = `source-${++serial}`;
-    for (const field of fields) saved[`${id}-${field}`] = source[field];
-    bound[`${id}-url`] = bound[`${id}-type`] = [`${id}-apiKey`];
-    return id;
+  const bound = { torrServerURL: credentials.torrserver,
+    'source-1-type':['source-1-apiKey'], 'source-1-url':['source-1-apiKey'] };
+  const sourceFields = ['source-1-type','source-1-url','source-1-apiKey'];
+  function rememberSource(item) {
+    saved['source-1-type'] = item?.type || '';
+    saved['source-1-url'] = item?.url || '';
+    saved['source-1-apiKey'] = item?.apiKey || '';
   }
-  let original = (await resolveSources()).map(registerSource);
-  let sources = [...original];
-  function addSource() {
-    sources.push(registerSource({ type: '', url: '', apiKey: '', enabled: true }));
-  }
-  function removeSource(id) {
-    sources = sources.filter(item => item !== id);
-    for (const field of fields) edits.delete(`${id}-${field}`);
-    if (!original.includes(id)) forgetSource(id);
-  }
-  function forgetSource(id) {
-    for (const field of fields) {
-      delete saved[`${id}-${field}`];
-      delete bound[`${id}-${field}`];
-    }
-  }
+  rememberSource(await resolveSource());
   const value = key => edits.has(key) ? edits.get(key) : saved[key];
   const changedServer = key => edits.has(key) && bound[key].some(k => saved[k]);
   const changed = key => edits.has(key);
@@ -80,6 +64,11 @@ export async function loadForm() {
     if (raw === value(key)) return;
     if (raw === saved[key]) edits.delete(key);
     else edits.set(key, raw);
+    if (key === 'source-1-type') {
+      // Only restore the saved endpoint when returning to its own provider.
+      if (changed(key) && saved['source-1-url']) edits.set('source-1-url','');
+      else edits.delete('source-1-url');
+    }
     // A replacement is bound to the exact address at the time of entry.
     for (const credential of bound[key] || []) edits.delete(credential);
   }
@@ -90,14 +79,10 @@ export async function loadForm() {
     return saved[key];
   }
 
-  function source(id) {
-    return {
-      type: value(`${id}-type`), url: value(`${id}-url`),
-      enabled: value(`${id}-enabled`), apiKey: effective(`${id}-apiKey`) || '',
-    };
+  function source() {
+    const type = value('source-1-type');
+    return type ? {type,url:value('source-1-url'),apiKey:effective('source-1-apiKey') || ''} : null;
   }
-
-  const listChanged = () => original.length !== sources.length || sources.some((id,i) => original[i] !== id);
 
   async function removeCredential(key) {
     // Override the Web runtime's startup snapshot until the next context update.
@@ -107,10 +92,9 @@ export async function loadForm() {
 
   async function commit() {
     if (addresses.some(key => changed(key) && value(key) !== '' && !safeAddress(value(key)))) return 'errors.invalidAddress';
-    const updateSources = listChanged() || sources.some(id => fields.some(field => changed(`${id}-${field}`)));
-    const nextSources = sources.map(source);
-    if (updateSources && nextSources.some(item => !sourceTypes.includes(item.type))) return 'errors.missingType';
-    if (updateSources && nextSources.some(item => !safeAddress(item.url))) return 'errors.invalidAddress';
+    const updateSource = sourceFields.some(changed);
+    const nextSource = source();
+    if (updateSource && nextSource && !safeAddress(nextSource.url)) return 'errors.invalidAddress';
     // Never leave credentials from one endpoint available at another, even
     // if a storage operation fails halfway through the sequence.
     if (changed('torrServerURL')) {
@@ -127,16 +111,10 @@ export async function loadForm() {
       saved[key] = secrets.includes(key) ? Boolean(next) : next;
       edits.delete(key);
     }
-    if (updateSources) {
-      await saveSources(nextSources);
-      for (const id of original) if (!sources.includes(id)) forgetSource(id);
-      original = [...sources];
-      sources.forEach((id, i) => {
-        for (const field of fields) {
-          saved[`${id}-${field}`] = nextSources[i][field];
-          edits.delete(`${id}-${field}`);
-        }
-      });
+    if (updateSource) {
+      await saveSource(nextSource);
+      rememberSource(nextSource);
+      for (const key of sourceFields) edits.delete(key);
     }
   }
 
@@ -169,12 +147,8 @@ export async function loadForm() {
     edit, value, displayAddress, changed, changedServer, check, commit,
     saved: key => saved[key],
     present: key => Boolean(effective(key)),
-    sources: () => sources, source, addSource, removeSource,
-    dirty: () => edits.size > 0 || listChanged(),
-    cancel() {
-      edits.clear();
-      for (const id of sources) if (!original.includes(id)) forgetSource(id);
-      sources = [...original];
-    },
+    source,
+    dirty: () => edits.size > 0,
+    cancel: () => edits.clear(),
   };
 }

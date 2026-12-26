@@ -4,7 +4,7 @@ import { safeAddress, sourceTypes } from '../utils/address.js';
 import { checkSource } from '../data/search.js';
 import { issueText, requestIssue, responseIssue, serviceName } from '../utils/issues.js';
 
-const { VStack, HStack, Text, Select, Input, Button, Heading } = PotokSDK.ui.components;
+const { VStack, HStack, Text, Select, Input, Button, Heading, Divider } = PotokSDK.ui.components;
 const { SettingsPage, SettingsSection, SettingsRow, SettingsFooter } = PotokSDK.ui.components;
 const hasSettings = [SettingsPage, SettingsSection, SettingsRow, SettingsFooter]
   .every(builder => typeof builder === 'function');
@@ -22,10 +22,11 @@ let initialized = false;
 
 function section(id, key, rows) {
   const title = t(`settings.${key}`);
-  if (hasSettings) return SettingsSection({ title }).children(rows);
-  return VStack().id(id).style('potok-settings-section').spacing(12).children([
+  const contents = rows.flatMap((item,i) => i ? [Divider().margin(0),item] : [item]);
+  if (hasSettings) return SettingsSection({ title }).children(contents);
+  return VStack().id(id).style('potok-settings-section').spacing(8).children([
     Heading(title).level(2).style('potok-settings-section-title'),
-    ...rows,
+    ...contents,
   ]);
 }
 
@@ -61,8 +62,8 @@ export async function initSettings(checkConnection, onSaved) {
   let saving = false;
   let checking = false;
   let checkResult = '';
-  const results = new Map();
-  const pending = new Set();
+  let sourceResult = '';
+  let checkingSource = false;
   let error = '';
   const render = () => PotokSDK.ui.render(layout(), slotId);
   const reset = key => { versions[key] = (versions[key] || 0) + 1; };
@@ -70,7 +71,8 @@ export async function initSettings(checkConnection, onSaved) {
     Button(t(`settings.${label}`)).id(id).variant(variant).disabled(disabled || saving).onClick(handler);
 
   function refresh() {
-    results.clear();
+    sourceResult = '';
+    checkingSource = false;
     checkResult = error = '';
     revision++;
     render();
@@ -80,7 +82,7 @@ export async function initSettings(checkConnection, onSaved) {
     if (saving || value === form.value(key)) return;
     form.edit(key, value);
     if (key === 'torrServerURL') credentials.torrserver.forEach(reset);
-    if (/-(url|type)$/.test(key)) reset(key.replace(/-(url|type)$/, '-apiKey'));
+    if (key === 'source-1-type' || key === 'source-1-url') reset('source-1-apiKey');
     refresh();
   }
 
@@ -113,7 +115,7 @@ export async function initSettings(checkConnection, onSaved) {
     }
     // Change the host edit-buffer identity on removal, reset and save.
     if (hasSettings) {
-      const group = VStack().id(`field-${key}-${version}`).spacing(4).children(children);
+      const group = VStack().id(`field-${key}-${version}`).style('potok-input-group').spacing(4).children(children);
       return row(key, label, [group], hint);
     }
     return row(`${key}-${version}`, label, children, hint, true);
@@ -160,24 +162,24 @@ export async function initSettings(checkConnection, onSaved) {
 
   function finish() {
     revision++;
-    results.clear();
+    sourceResult = '';
+    checkingSource = false;
     checkResult = error = '';
     for (const key of Object.values(credentials).flat()) reset(key);
-    for (const id of form.sources()) reset(`${id}-apiKey`);
+    reset('source-1-apiKey');
     for (const key of Object.keys(expanded)) delete expanded[key];
   }
 
-  async function testSource(id) {
-    if (saving || pending.has(id) || !form.sources().includes(id)) return;
-    const source = form.source(id);
+  async function testSource() {
+    const source = form.source();
+    if (saving || checkingSource || !source) return;
     const request = revision;
-    pending.add(id);
-    results.delete(id);
+    checkingSource = true;
+    sourceResult = '';
     render();
     let message;
     try {
-      if (!sourceTypes.includes(source.type)) message = t('errors.missingType');
-      else if (!safeAddress(source.url)) message = t('errors.invalidAddress');
+      if (!safeAddress(source.url)) message = t('errors.invalidAddress');
       else {
         await checkSource(source);
         message = t('settings.connected');
@@ -185,50 +187,28 @@ export async function initSettings(checkConnection, onSaved) {
     } catch (failure) {
       message = issueText(failure);
     } finally {
-      pending.delete(id);
-      if (request === revision) results.set(id, message);
-      render();
+      if (request === revision) {
+        checkingSource = false;
+        sourceResult = message;
+        render();
+      }
     }
   }
 
   function searchRows() {
-    const rows = [];
-    const ids = form.sources();
-    for (const id of ids) {
-      const { type, enabled } = form.source(id);
-      const group = ids.filter(other => form.value(`${other}-type`) === type);
-      const provider = providers.find(p => p.value === type);
-      const title = provider?.label ?? t('settings.searchSource');
-      const name = group.length > 1 ? `${title} #${group.indexOf(id) + 1}` : title;
-      const changed = form.changedServer(`${id}-url`) || form.changedServer(`${id}-type`);
-      rows.push(
-        selector(`${id}-type`, providers, t('settings.sourceType')),
-        input(`${id}-url`, 'sourceUrl', changed ? t('settings.sourceChange') :
-          t(type === 'torznab' ? 'settings.feedUrl' : 'settings.baseUrl')),
-        input(`${id}-apiKey`, ['jackett','prowlarr'].includes(type) ? 'requiredKey' : 'sourceApiKey', t('settings.localStorage'), true),
-        row(`check-${id}`, `${t('settings.connection')}: ${name}`, [
-          action(`check-${id}`, pending.has(id) ? 'checking' : 'checkConnection',
-            () => testSource(id), 'secondary', pending.has(id)),
-        ], results.get(id)),
-        row(`toggle-${id}`, `${name}: ${t(enabled ? 'settings.enabled' : 'settings.disabled')}`, [
-          action(`toggle-${id}`, enabled ? 'disable' : 'enable', () => change(`${id}-enabled`, !enabled)),
-        ]),
-        row(`remove-${id}`, name, [
-          action(`remove-${id}`, 'removeSource', () => {
-            if (saving) return;
-            form.removeSource(id);
-            refresh();
-          }),
-        ]),
-      );
-    }
-    rows.push(row('add-source', t('settings.searchSource'), [
-      action('add-source', 'addSource', () => {
-        if (saving) return;
-        form.addSource();
-        refresh();
-      }, 'secondary'),
-    ]));
+    const rows = [selector('source-1-type', providers, t('settings.searchSource'))];
+    const type = form.value('source-1-type');
+    if (!type) return rows;
+    const changed = form.changedServer('source-1-url') || form.changedServer('source-1-type');
+    const hint = changed ? t('settings.sourceChange') : type === 'torznab' ? t('settings.feedUrl') : '';
+    rows.push(
+      input('source-1-url', 'sourceUrl', hint),
+      input('source-1-apiKey', ['jackett','prowlarr'].includes(type) ? 'requiredKey' : 'sourceApiKey',
+        t('settings.localStorage'), true),
+      row('check-source-1', t('settings.connection'), [
+        action('check-source-1', checkingSource ? 'checking' : 'checkConnection', testSource, 'secondary', checkingSource),
+      ], sourceResult),
+    );
     return rows;
   }
 
@@ -272,11 +252,12 @@ export async function initSettings(checkConnection, onSaved) {
     } else if (player) playback.push(...auth(backend, false));
     if (player && checkConnection) {
       const check = action('check-connection', checking ? 'checking' : 'checkConnection', testConnection, 'secondary', checking);
-      playback.push(row('connection', `${t('settings.connection')}: ${player.label}`, [check], checkResult));
+      playback.push(row('connection', t('settings.connection'), [check], checkResult));
     }
     const children = [
-      section('pt-playback', 'playback', playback),
       section('pt-search', 'search', searchRows()),
+      Divider().margin(0),
+      section('pt-playback', 'playback', playback),
     ];
     if (error) children.push(description(t(error)));
     const dirty = form.dirty() || saving;

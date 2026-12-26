@@ -68,7 +68,7 @@ async function check({settings={},mode,expected='direct',failure=false,setup=fal
     const token = new Headers(opts.headers).get('x-api-key');
     if (url.href.includes(secret) && url.hostname!=='jackett.invalid') unsafe=true;
     if (url.pathname.endsWith('/health')) return new Response('{}');
-    if (mode==='multiple') {
+    if (mode==='indexer') {
       if (opts.redirect!=='error' || opts.credentials!=='omit') unsafe=true;
       if (url.hostname==='prowlarr.invalid') {
         if (token!==secret || url.searchParams.get('query')!==title || url.searchParams.get('indexerIds')!=='-2') unsafe=true;
@@ -79,10 +79,6 @@ async function check({settings={},mode,expected='direct',failure=false,setup=fal
         if (url.searchParams.get('apikey')!==secret || url.searchParams.get('q')!==title) unsafe=true;
         http.push('jackett');
         return new Response(`<rss><channel><item><title>${title}</title><torznab:attr name="infohash" value="${'a'.repeat(40)}"/></item></channel></rss>`);
-      }
-      if (url.hostname==='jacred.invalid') {
-        http.push('jacred');
-        return new Response(secret,{status:403});
       }
     }
     if (!['jacred.invalid','legacy.invalid'].includes(url.hostname) ||
@@ -194,14 +190,9 @@ async function check({settings={},mode,expected='direct',failure=false,setup=fal
       if (restricted) assert.ok(nodes(tree).some(n=>n.props?.text?.includes('прямые запросы')));
       assert.equal(nodes(tree).some(n=>n.id==='setup'),setup);
       if (!failure && !setup) assert.ok(nodes(tree).some(n=>n.id==='release-0'));
-      if (mode==='multiple') {
-        assert.ok(!nodes(tree).some(n=>n.id==='release-1'));
-        assert.ok(nodes(tree).some(n=>n.type==='Alert' && /JacRed.*403/.test(n.props.text)));
-      }
     }
     assert.equal(unsafe,false);
-    if (mode==='multiple') assert.deepEqual(http.sort(),['jackett','jacred','prowlarr']);
-    else assert.deepEqual(http,expected?[expected]:[]);
+    assert.deepEqual(http,expected?[expected]:[]);
     if (settings.jacredUrl) assert.equal(web.readCorePluginStorage(key('jacredURL')),settings.jacredUrl);
   } finally { core.free(); }
 }
@@ -209,10 +200,12 @@ async function check({settings={},mode,expected='direct',failure=false,setup=fal
 const player = {torrentBackend:'torrentgo',torrentGoURL:'https://player.invalid'};
 const auth = {...player,jacredURL:'https://jacred.invalid',jacredApiKey:secret};
 for (const [name,args] of Object.entries({
-  'multiple sources, duplicate hash and partial outage':{mode:'multiple',settings:{...player,
-    torrentSearchSources:JSON.stringify(['jacred','prowlarr','jackett'].map(type=>({
+  'only first previously active source':{mode:'indexer',expected:'prowlarr',settings:{...player,
+    torrentSearchSources:JSON.stringify(['prowlarr','jackett'].map(type=>({
       type,url:`https://${type}.invalid`,apiKey:secret,enabled:true,
     }))) }},
+  'single Jackett':{mode:'indexer',expected:'jackett',settings:{...player,
+    torrentSearchSource:JSON.stringify({type:'jackett',url:'https://jackett.invalid',apiKey:secret})}},
   'MAL catalog → JacRed':{settings:auth},
   'page ready when source appears':{mode:'registration',settings:auth},
   'picker RPC':{mode:'picker',settings:auth},
