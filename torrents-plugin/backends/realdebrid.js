@@ -42,9 +42,9 @@ export function createBackend({ request, config }) {
   }
 
   async function call(path, body) {
-    if (!/^[\x21-\x7e]+$/.test(token)) throw error(token ? 'auth' : 'unconfigured');
+    if (token && !/^[\x21-\x7e]+$/.test(token)) throw error('auth');
     if (Date.now() < blockedUntil) throw error('limit');
-    const headers = { Authorization: `Bearer ${token}` };
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
     if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
     let response;
     try {

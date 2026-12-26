@@ -477,6 +477,74 @@ export const torrentPageCss = `
 .potok-torrent-page .skeleton-text-small { height: 0.75rem; width: 6.25rem; }
 .potok-torrent-page .skeleton-text-xs { height: 0.75rem; width: 3.75rem; }
 
+.potok-torrent-page.torrent-binding-modal {
+  box-sizing: border-box;
+  align-self: center;
+  width: min(100%, 30rem);
+  height: auto;
+  max-height: calc(100dvh - 3rem);
+  overflow: auto;
+  margin: 0;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  text-align: start;
+}
+.potok-torrent-page.torrent-binding-modal > .overlay-title {
+  margin: 0 0 1.125rem;
+  padding: 0;
+}
+.potok-torrent-page .binding-body,
+.potok-torrent-page .binding-choices { min-width: 0; align-items: stretch; }
+.potok-torrent-page .binding-body { gap: 1rem !important; }
+.potok-torrent-page .binding-choices { gap: .5rem !important; }
+.potok-torrent-page .binding-select,
+.potok-torrent-page .binding-body .ui-btn {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+.potok-torrent-page .binding-body .ui-btn {
+  min-height: 2.75rem;
+  height: auto;
+  padding: .625rem .875rem;
+  border-radius: var(--radius-m);
+  white-space: normal;
+  line-height: 1.4;
+}
+.potok-torrent-page .binding-select .ui-select,
+.potok-torrent-page .binding-choice.ui-btn {
+  justify-content: space-between;
+  text-align: start;
+  gap: .75rem;
+}
+.potok-torrent-page .binding-choice.ui-btn { flex-direction: row-reverse; }
+.potok-torrent-page .binding-select .ui-select {
+  background: var(--torrent-muted);
+  border: 1px solid var(--torrent-line);
+  font-size: .9375rem;
+}
+.potok-torrent-page .binding-select .safe-select-trigger-content > span:last-child,
+.potok-torrent-page .binding-filename {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+  text-align: start;
+}
+.potok-torrent-page .binding-label,
+.potok-torrent-page .binding-select .potok-label,
+.potok-torrent-page .binding-filename,
+.potok-torrent-page .binding-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: .875rem;
+}
+.potok-torrent-page .binding-footer {
+  border-top: 1px solid var(--torrent-line);
+  padding-top: .5rem;
+  gap: .5rem !important;
+}
+.potok-torrent-page .binding-footer .binding-action { flex: 1; }
+
 /* Inspection and preparation. The SDK modal owns its backdrop and focus trap. */
 .potok-torrent-page.torrent-loading-modal,
 .potok-torrent-page.torrent-loading-modal-container {

@@ -33,7 +33,7 @@ export function issueText(error, fallback) {
     return [
       ru ? 'Перед началом работы настройте торрент-плагин.' : 'Set up the torrent plugin before you start.',
       error.missingSearch && (source
-        ? (ru ? `Проверьте адрес и ключ API: ${source}.` : `Check the address and API key: ${source}.`)
+        ? (ru ? `Проверьте адрес сервера ${source}.` : `Check the ${source} server address.`)
         : (ru ? 'Выберите источник поиска.' : 'Select a search source.')),
       error.missingPlayer && (player
         ? (ru ? `Завершите настройку ${player}.` : `Finish setting up ${player}.`)

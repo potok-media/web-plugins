@@ -4,9 +4,10 @@ import { issue, requestIssue } from '../utils/issues.js';
 import { TorrentParser } from '../utils/parser.js';
 
 async function request(source, title) {
-  const { type, label, apiKey } = source;
+  const { type, label } = source;
+  const apiKey = source.apiKey?.trim();
   const prowlarr = type === 'prowlarr';
-  if (!source.url || !['jackett','torznab','prowlarr'].includes(type) || (!apiKey && type !== 'torznab')) {
+  if (!source.url || !['jackett','torznab','prowlarr'].includes(type)) {
     throw issue(label, 'unconfigured');
   }
   const grants = PotokSDK.runtime.context?.permissions;
@@ -17,7 +18,7 @@ async function request(source, title) {
   let url = source.url;
   const headers = {};
   if (prowlarr) {
-    headers['X-Api-Key'] = apiKey;
+    if (apiKey) headers['X-Api-Key'] = apiKey;
     // Prowlarr reserves -2 for all torrent indexers (exclude Usenet).
     url += title ? `/api/v1/search?type=search&indexerIds=-2&query=${encodeURIComponent(title)}` : '/api/v1/system/status';
   } else {

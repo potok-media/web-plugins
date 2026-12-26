@@ -108,8 +108,22 @@ test('access checks validate status and capabilities without searching', async (
   for (const source of [prowlarr, jackett]) await assert.rejects(checkIndexer(source), { reason:'invalid' });
 });
 
+test('keyless indexers check and search without sending an empty API key', async () => {
+  for (const source of [jackett,prowlarr,torznab]) {
+    const anonymous = {...source,apiKey:'  '};
+    response.data = source===prowlarr ? {version:'2.0'} : '<caps/>';
+    await checkIndexer(anonymous);
+    response.data = source===prowlarr ? [] : rss('');
+    assert.deepEqual(await searchIndexer(anonymous, query),[]);
+  }
+  assert.equal(requests.length,6);
+  for (const request of requests) {
+    assert.equal(new URL(request.url).searchParams.has('apikey'),false);
+    assert.deepEqual(request.headers,{});
+  }
+});
+
 test('missing configuration or either grant prevents all keyed requests', async () => {
-  await assert.rejects(checkIndexer({ ...jackett, apiKey:'' }), { reason:'unconfigured' });
   await assert.rejects(searchIndexer({ ...prowlarr, url:'' }, query), { reason:'unconfigured' });
   for (const grant of ['http-direct','http-proxy']) {
     PotokSDK.runtime.context.permissions = [grant];

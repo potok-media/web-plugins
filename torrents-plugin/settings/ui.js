@@ -203,8 +203,7 @@ export async function initSettings(checkConnection, onSaved) {
     const hint = changed ? t('settings.sourceChange') : type === 'torznab' ? t('settings.feedUrl') : '';
     rows.push(
       input('source-1-url', 'sourceUrl', hint),
-      input('source-1-apiKey', ['jackett','prowlarr'].includes(type) ? 'requiredKey' : 'sourceApiKey',
-        t('settings.localStorage'), true),
+      input('source-1-apiKey', 'sourceApiKey', t('settings.localStorage'), true),
       row('check-source-1', t('settings.connection'), [
         action('check-source-1', checkingSource ? 'checking' : 'checkConnection', testSource, 'secondary', checkingSource),
       ], sourceResult),

@@ -38,7 +38,21 @@ test('health checks credentials via Bearer, accepts SDK JSON strings', async () 
   assert.equal(call.url, 'https://api.torbox.app/v1/api/user/me');
   assert.equal(call.headers.Authorization, `Bearer ${key}`);
   assert.ok(call.timeout > 0 && call.timeoutMs === call.timeout);
-  await assert.rejects(createBackend({ config: {}, request: assert.fail }).health(), {service:'torbox',reason:'unconfigured'});
+});
+
+test('anonymous TorBox requests omit Bearer and download token',async()=>{
+  const calls=[];
+  const backend=createBackend({config:{},request:async req=>{
+    calls.push(req);
+    return ok(req.url.includes('requestdl') ? link : {id:42});
+  }});
+  assert.equal(await backend.health(),true);
+  const file={id:0,path:'test.mkv',length:10};
+  assert.deepEqual(await backend.resolvePlayback({hash,file,context:{torrentId:21,hash,files:[file]}}),{streamUrl:link});
+  for(const req of calls){
+    assert.deepEqual(req.headers,{});
+    assert.equal(new URL(req.url).searchParams.has('token'),false);
+  }
 });
 
 test('cache GET deduplicates, batches by 100 and stops at quota without inventing misses', async () => {

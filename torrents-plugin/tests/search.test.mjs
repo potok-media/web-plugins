@@ -25,10 +25,26 @@ test('unconfigured search names both missing settings without HTTP', async () =>
   assert.equal(requests,0);
 });
 
-test('an incomplete service is named and prevents requests',async()=>{
+test('missing server addresses still prevent requests',async()=>{
+  sdk.runtime.context.config={torrentBackend:'torrserver'};
+  await config.saveSource({type:'prowlarr',url:''});
+  await assert.rejects(search(query),e=>e.reason==='setup' && /Prowlarr/.test(e.message) && /TorrServer/.test(e.message));
+});
+
+test('a Jackett-compatible server works without credentials on either side',async t=>{
   sdk.runtime.context.config={torrentBackend:'torbox'};
-  await config.saveSource({...source('indexer'),type:'prowlarr'});
-  await assert.rejects(search(query),e=>e.reason==='setup' && /Prowlarr/.test(e.message) && /TorBox/.test(e.message));
+  const permissions=sdk.runtime.context.permissions;
+  t.after(()=>{sdk.runtime.context.permissions=permissions;});
+  sdk.runtime.context.permissions=['http-direct','http-proxy'];
+  await config.saveSource({...source('indexer'),type:'jackett'});
+  const calls=[];
+  sdk.http.request=async req=>{
+    calls.push(req);
+    return {status:200,data:'<rss><channel/></rss>'};
+  };
+  assert.deepEqual(await search(query),[]);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'https://indexer.test/api/v2.0/indexers/all/results/torznab/api?t=search&q=Example');
 });
 
 test('a saved player address can be cleared without reusing the host snapshot',async()=>{

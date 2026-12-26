@@ -37,7 +37,8 @@ export async function backendConfig(name) {
 }
 
 export function configured(name, config) {
-  return !!String(config[keys[name][0]] || '').trim();
+  return name === 'torbox' || name === 'realdebrid' ||
+    (name === 'torrserver' && !!String(config.torrServerURL || '').trim());
 }
 
 // Keep credentials scoped to the chosen adapter. Never relay adapter errors

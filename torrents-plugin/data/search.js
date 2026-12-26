@@ -11,8 +11,7 @@ function prepare(source) {
   const label = serviceName(source.type);
   const url = normalizeUrl(source.url);
   const apiKey = (source.apiKey || '').trim();
-  if (!sourceTypes.includes(source.type) || !safeAddress(url)
-      || (['prowlarr','jackett'].includes(source.type) && !apiKey)) {
+  if (!sourceTypes.includes(source.type) || !safeAddress(url)) {
     throw issue(label,'unconfigured');
   }
   return {type:source.type,label,url,apiKey};

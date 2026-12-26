@@ -203,13 +203,16 @@ test('JacRed, overrides, TorrentGo and relative SDK calls preserve host routing'
   assert.ok(calls.every(r=>!('directOnly' in r)));
 });
 
-test('no account key: search and inspection fail before network',async()=>{
-  const calls = transport('realdebrid',()=>{throw new Error('not configured');});
+test('without an account key, server auth errors warn during search and block inspection',async()=>{
+  const calls = transport('realdebrid',()=>sdk({},401));
   const original = PotokSDK.storage.local.getItem;
   PotokSDK.storage.local.getItem = async key=>key==='realDebridToken'?'':original(key);
-  await assert.rejects(search(context),{reason:'setup',missingPlayer:true});
-  await assert.rejects(getEpisodes(release,context),{service:'realdebrid',reason:'unconfigured'});
-  assert.equal(calls.length,0);
+  const warnings=[];
+  const rows=await search(context,undefined,e=>warnings.push(e));
+  assert.equal(rows.length,1);
+  assert.equal(warnings[0].reason,'auth');
+  await assert.rejects(getEpisodes(release,context),{service:'realdebrid',reason:'auth',status:401});
+  assert.ok(calls.every(req=>!Object.hasOwn(req.headers || {},'Authorization')));
 });
 
 test('cache warning and inspection preserve safe service errors',async()=>{

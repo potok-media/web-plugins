@@ -1,4 +1,4 @@
-import { button, col, heading, node, row, text } from './nodes.js';
+import { col, heading, node, row, text } from './nodes.js';
 import { t } from './labels.js';
 
 export function loading(s) {
@@ -21,39 +21,46 @@ export function sourceSeason(file) {
 // Binding is a separate maintenance action. Playback and queue UI belong to the host.
 export function bindingDialog(s,a) {
   const busy = !!s.busy;
-  const select = (id,label,selected,options,onChange) => node('Select','',{
+  const select = (id,label,selected,options,onChange) => node('Select','binding-select',{
     id,label,selected:String(selected),options,disabled:busy,onChange,
   });
-  const action = (id,label,onClick,variant='secondary') => node('Button','',{
+  const action = (id,label,onClick,variant='secondary') => node('Button','binding-action',{
     id,text:t(label),variant,disabled:busy,onClick,
   });
+  const choice = (id,label,editor) => node('Button','binding-choice',{
+    id,text:t(label),variant:'secondary',icon:'chevron-right',disabled:busy,onClick:()=>a.edit(editor),
+  });
   const option = (value,label) => ({value:String(value),label});
-  const dialog = (...children) => node('Modal','',{
-    open:true,title:t('edit'),onClose:a.close,closeOnBackdrop:!busy,
-  },node('VStack','',{spacing:12},
+  const dialog = (...children) => node('Modal','potok-torrent-page torrent-binding-modal potok-modal-backdrop-standard',{
+    open:true,title:t(s.editor ? 'choose' : 'edit'),onClose:a.close,closeOnBackdrop:!busy,
+  },node('VStack','binding-body',{spacing:16},
     s.error && node('Alert','',{variant:'error',text:s.error}),
     ...children,
     busy && text('',t(s.busy === 'save' ? 'saving' : 'loading')),
-    action('cancel-binding','cancel',a.close,'ghost')));
+    row('binding-footer',
+      s.editor && action('picker-back','back',a.endEdit,'ghost'),
+      action('cancel-binding','cancel',a.close,'ghost'))));
   if (!s.editor) {
     const file = s.files.find(f=>String(f.id) === s.bindingId) || s.files[0];
     const season = sourceSeason(file);
     const section = s.files.filter(f=>sourceSeason(f) === season);
     const saved = s.data.fileMap?.[String(file.id)];
     return dialog(
-      select('binding-file',t('files'),file.id,s.files.map(f=>option(f.id,f.fileName || f.title || String(f.id))),
+      select('binding-file',t('bindingFile'),file.id,s.files.map(f=>option(f.id,f.fileName || f.title || String(f.id))),
         bindingId=>a.change({bindingId})),
-      saved && text('',t(saved.mode === 'pin' ? 'pin' : 'anchor')),
-      action('pin','pin',()=>a.edit({file,section,mode:'pin'})),
-      action('anchor','anchor',()=>a.edit({file,section,mode:'anchor'})),
-      saved && action('clear-file','remove',()=>a.clearFile(file)),
-      season != null && action('bind-season','wholeSeason',()=>a.edit({file:section[0],section,mode:'anchor',whole:true})),
-      s.data.seasonMap?.[season] && action('clear-season','clearSeason',()=>a.clearSeason(season)));
+      saved && text('binding-note',`${t('currentBinding')}: ${t(saved.mode === 'pin' ? 'pin' : 'anchor')}`),
+      node('VStack','binding-choices',{spacing:8},
+        text('binding-label',t('bindingScope')),
+        choice('pin','pin',{file,section,mode:'pin'}),
+        choice('anchor','anchor',{file,section,mode:'anchor'}),
+        season != null && choice('bind-season','wholeSeason',{file:section[0],section,mode:'anchor',whole:true})),
+      saved && action('clear-file','remove',()=>a.clearFile(file),'ghost'),
+      s.data.seasonMap?.[season] && action('clear-season','clearSeason',()=>a.clearSeason(season),'ghost'));
   }
   const group = s.groups[s.group];
   const video = group?.videos[s.target];
   return dialog(
-    text('',s.editor.file.fileName || s.editor.file.title || String(s.editor.file.id)),
+    text('binding-filename',s.editor.file.fileName || s.editor.file.title || String(s.editor.file.id)),
     !busy && !group && !s.error && text('',t('noTargets')),
     !busy && !group && action('retry-catalog','retry',()=>a.edit(s.editor)),
     group && select('binding-group',t('season'),s.group,
@@ -62,6 +69,5 @@ export function bindingDialog(s,a) {
     group && select('binding-target',t('episode'),s.target,
       group.videos.map((v,i)=>option(i,`${v.episode ?? v.episodeNumber ?? i+1}. ${v.title || v.name || t('episode')}`)),
       value=>a.change({target:Number(value)})),
-    video && action('apply-binding','apply',()=>a.bind(group,video),'primary'),
-    action('picker-back','back',a.endEdit));
+    video && action('apply-binding','apply',()=>a.bind(group,video),'primary'));
 }

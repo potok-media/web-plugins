@@ -40,7 +40,11 @@ test('health uses Bearer only in headers and checks premium access', async () =>
   assert.equal(call.headers.Authorization, 'Bearer test-secret');
   assert.ok(call.timeout > 0 && call.timeout === call.timeoutMs);
   await assert.rejects(rd.health(), {reason:'auth'});
-  await assert.rejects(createBackend({ config: {} }).health(), {reason:'unconfigured'});
+  const anonymous=createBackend({config:{},request:async req=>{
+    assert.deepEqual(req.headers,{});
+    return {status:200,data:{type:'premium',premium:600}};
+  }});
+  assert.equal(await anonymous.health(),true);
 });
 
 test('search only lists personal tasks; missing, in-progress and linkless results stay unknown', async () => {

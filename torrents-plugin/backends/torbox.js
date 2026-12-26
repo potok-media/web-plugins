@@ -42,15 +42,15 @@ export function createBackend({ request, config }) {
   const pending = new Map();
 
   async function call(path, form) {
-    if (!/^[\x21-\x7e]+$/.test(key)) throw error(key ? 'auth' : 'unconfigured');
+    if (key && !/^[\x21-\x7e]+$/.test(key)) throw error('auth');
     // requestdl requires a query token. The host transport must redact request URLs.
     const download = path.startsWith('/torrents/requestdl?');
-    const headers = download ? {} : { Authorization: `Bearer ${key}` };
+    const headers = download || !key ? {} : { Authorization: `Bearer ${key}` };
     if (form) headers['Content-Type'] = `multipart/form-data; boundary=${form.boundary}`;
     let response;
     try {
       response = await request({
-        url: BASE + path + (download ? `&token=${encodeURIComponent(key)}` : ''),
+        url: BASE + path + (download && key ? `&token=${encodeURIComponent(key)}` : ''),
         method: form ? 'POST' : 'GET', headers, body: form?.body,
         timeout: TIMEOUT, timeoutMs: TIMEOUT,
       });
@@ -141,7 +141,7 @@ export function createBackend({ request, config }) {
         !Number.isSafeInteger(file.id) || file.id < 0) throw error('invalid');
     const streamUrl = await call(`/torrents/requestdl?torrent_id=${context.torrentId}&file_id=${file.id}&redirect=false`);
     if (typeof streamUrl !== 'string' || !/^https:\/\/[a-z0-9.-]+\/[^\s\\]+$/i.test(streamUrl) ||
-        /^https:\/\/api\.torbox\.app\//i.test(streamUrl) || streamUrl.includes(key) || streamUrl.includes(encodeURIComponent(key)))
+        /^https:\/\/api\.torbox\.app\//i.test(streamUrl) || (key && (streamUrl.includes(key) || streamUrl.includes(encodeURIComponent(key)))))
       throw error('invalid');
     return { streamUrl };
   }

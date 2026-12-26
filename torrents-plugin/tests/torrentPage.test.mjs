@@ -267,6 +267,23 @@ test('direct MAL URL waits for the verified catalog and survives rerender withou
   assert.equal(destination,streamPage.returnTo);
 });
 
+test('binding dialog groups scope choices and keeps long filenames on both steps',async()=>{
+  const fileName='Очень длинное имя.S01E01.'+'x'.repeat(100)+'.mkv';
+  const p=await setup({getEpisodes:async()=>({episodes:files.map(f=>({...f,fileName,season:1}))})});
+  await tick();
+  await p.click('bindings-0');
+  assert.equal(p.byClass('torrent-binding-modal')[0].type,'Modal');
+  assert.equal(p.control('binding-file').options[0].label,fileName);
+  assert.deepEqual(p.byClass('binding-choice').map(n=>n.props.id),['pin','anchor','bind-season']);
+  await p.click('pin');
+  assert.equal(p.byClass('binding-filename')[0].props.text,fileName);
+  assert.ok(p.control('apply-binding'));
+  await p.click('picker-back');
+  assert.equal(p.control('binding-file').selected,'0');
+  await p.click('cancel-binding');
+  assert.equal(p.byClass('torrent-binding-modal').length,0);
+});
+
 test('MAL anchor binds only the selected tail, guest cannot launch a file', async () => {
   const p = await setup();
   await tick();
