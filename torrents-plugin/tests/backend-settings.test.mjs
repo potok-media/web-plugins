@@ -405,16 +405,21 @@ test('a pending login is preserved across a provider switch without appearing in
   assert.equal(local.get('torboxApiKey'), 'private-pending');
 });
 
+function settingsComponents(legacy, extended) {
+  const basic = ['SettingsPage', 'SettingsSection', 'SettingsRow', 'SettingsFooter'];
+  return new Proxy({}, {
+    get: (_, type) => legacy[type] ?? (extended || basic.includes(type) ? props => ({ type, props,
+      id(id) { this.id = id; return this; },
+      children(items) { this.children = items; return this; },
+    }) : undefined),
+  });
+}
+
 test('new SDK receives one page, native rows, safe keywords and a working reset callback', async () => {
   const legacy = PotokSDK.ui.components;
   const original = new Map(local);
   const scopes = [];
-  PotokSDK.ui.components = new Proxy({}, {
-    get: (_, type) => legacy[type] ?? (props => ({ type, props,
-      id(id) { this.id = id; return this; },
-      children(items) { this.children = items; return this; },
-    })),
-  });
+  PotokSDK.ui.components = settingsComponents(legacy, false);
   PotokSDK.ui.render = (tree, scope) => { trees.push(tree); scopes.push(scope); };
   try {
     const sdk = await import('../settings/ui.js?new-sdk');
@@ -455,6 +460,73 @@ test('new SDK receives one page, native rows, safe keywords and a working reset 
     assert.deepEqual(local, original);
     assert.ok(scopes.every(s => s === next.id));
   } finally {
+    PotokSDK.ui.components = legacy;
+  }
+});
+
+test('extended settings keep drafts inside controlled disclosures and report checks inline', async () => {
+  const legacy = PotokSDK.ui.components;
+  const original = new Map(local);
+  local.set('torrentBackend','torrentgo');
+  local.set('torrentGoURL','https://torrent.test');
+  PotokSDK.ui.components = settingsComponents(legacy, true);
+  try {
+    const sdk = await import('../settings/ui.js?extended');
+    await sdk.initSettings(async () => ({online:true}));
+    assert.deepEqual(nodes().filter(n => n.type === 'SettingsSection').map(n => n.props.icon), ['search','monitor-play']);
+    const toggle = id => field(id).props.onToggle();
+    function formGroup(id) {
+      const disclosure = field(id);
+      assert.deepEqual(disclosure.children.map(n => n.type), ['SettingsGroup']);
+      assert.equal(nodes(disclosure).filter(n => n.type === 'SettingsGroup').length, 1);
+      return nodes(disclosure.children[0]);
+    }
+    await change('source-1-type', 'jacred');
+    assert.equal(field('source-details').props.label, 'potok-torrents:settings.connection');
+    assert.equal(field('source-details').props.description, undefined);
+    toggle('source-details');
+    await change('source-1-url', 'https://search-draft.test');
+    const source = formGroup('source-details');
+    for (const id of ['source-1-url', 'source-1-apiKey', 'check-source-1']) {
+      assert.ok(source.some(n => n.id === id));
+    }
+    assert.ok(source.some(n => n.type === 'SettingsNotice' && n.props.tone === 'info'));
+    await trees.at(-1).props.onReset();
+    assert.equal(field('playback-details').props.expanded, false);
+    assert.equal(field('torrentGoURL'), undefined);
+    toggle('playback-details');
+    await click('check-connection');
+    assert.ok(formGroup('playback-details').some(n => n.type === 'SettingsStatus' && n.props.tone === 'success'));
+    await change('torrentBackend','torrserver');
+    assert.ok(!nodes().some(n => n.type === 'SettingsStatus'));
+    await change('torrServerURL','https://draft.test');
+    toggle('playback-details');
+    assert.equal(field('torrServerURL'), undefined);
+    toggle('playback-details');
+    assert.equal(field('torrServerURL').value,'https://draft.test');
+    if (!field('auth-torrserver').props.expanded) toggle('auth-torrserver');
+    const grid = nodes(field('auth-torrserver')).find(n => n.type === 'SettingsGrid');
+    assert.equal(grid.props.columns, 2);
+    assert.ok(nodes(grid).some(n => n.id === 'torrServerUsername'));
+    await change('torrServerPassword','private-draft');
+    for (const id of ['auth-torrserver','playback-details']) {
+      assert.equal(field(id).props.disabled,true);
+      toggle(id);
+      assert.equal(field(id).props.expanded,true);
+    }
+    assert.doesNotMatch(JSON.stringify(trees.at(-1)), /private-/);
+    const playback = formGroup('playback-details');
+    assert.ok(playback.some(n => n.type === 'SettingsNotice' && n.props.tone === 'info'));
+    assert.ok(playback.some(n => n.type === 'SettingsActions'));
+    assert.ok(playback.some(n => n.id === 'check-connection'));
+    await change('torrServerURL','https:/');
+    await click('check-connection');
+    assert.ok(nodes().some(n => n.type === 'SettingsStatus' && n.props.tone === 'error'));
+    await click('save-settings');
+    assert.ok(nodes().some(n => n.type === 'SettingsNotice' && n.props.tone === 'error'));
+  } finally {
+    local.clear();
+    original.forEach((value,key) => local.set(key,value));
     PotokSDK.ui.components = legacy;
   }
 });

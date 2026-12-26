@@ -79,6 +79,14 @@ async function exercise(platform, mode='saved') {
   };
   const change = (id,text)=>event(id,'onChange',text);
   const click = id=>event(id,'onClick');
+  const trigger = id=>field(id).children.find(n=>n.props.className==='potok-settings-disclosure-trigger');
+  async function toggle(id) {
+    const expanded = field(id).props.expanded;
+    assert.equal(typeof expanded,'boolean');
+    assert.ok(trigger(id)?.props.icon);
+    await click(trigger(id).id);
+    assert.equal(field(id).props.expanded,!expanded);
+  }
   async function type(id,text) {
     await change(id,'');
     let draft='';
@@ -105,8 +113,12 @@ async function exercise(platform, mode='saved') {
       assert.equal(field('source-1-type').props.selected,'');
       for (const id of ['source-1-url','source-1-apiKey','check-source-1','add-source']) assert.equal(field(id),undefined);
       await change('source-1-type','torznab');
-      await click('source-details');
+      await toggle('source-details');
       await change('source-1-url','https://feed.invalid/api');
+      await toggle('source-details');
+      assert.equal(field('source-1-url'),undefined);
+      await toggle('source-details');
+      assert.equal(field('source-1-url').props.value,'https://feed.invalid/api');
       await click('save-settings');
       assert.deepEqual(JSON.parse(storage.get('torrentSearchSource')),
         {type:'torznab',url:'https://feed.invalid/api',apiKey:''});
@@ -117,8 +129,8 @@ async function exercise(platform, mode='saved') {
     }
     assert.equal(field('source-1-url'),undefined);
     assert.equal(field('torrentGoURL'),undefined);
-    await click('source-details');
-    await click('playback-details');
+    await toggle('source-details');
+    await toggle('playback-details');
     if (mode === 'legacy') {
       assert.equal(field('source-1-url').props.value,'');
       await click('check-source-1');
@@ -137,6 +149,7 @@ async function exercise(platform, mode='saved') {
     await type('source-1-url','https://new.invalid:9443/path/');
     await change('source-1-apiKey','fixture-replacement');
     assert.equal(field('source-1-apiKey').props.value,'');
+    assert.equal(trigger('source-details').props.disabled,true);
     await change('source-1-url','https://another.invalid:');
     assert.equal(field('clear-source-1-apiKey'),undefined);
     await change('source-1-type','prowlarr');
@@ -166,6 +179,7 @@ async function exercise(platform, mode='saved') {
     await type('torrentGoURL','localhost:8090/');
     await click('check-connection');
     assert.deepEqual(requests,['http://localhost:8090/health']);
+    assert.ok(nodes(field('playback-details')).some(n=>n.props.className?.includes('potok-settings-tone-success')));
     assert.equal(field('torrentGoURL').props.value,'localhost:8090/');
     requests.length=0;
     await change('torrentBackend','torrserver');

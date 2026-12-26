@@ -8,6 +8,9 @@ const { VStack, HStack, Text, Select, Input, Button, Heading, Divider } = PotokS
 const { SettingsPage, SettingsSection, SettingsRow, SettingsFooter } = PotokSDK.ui.components;
 const hasSettings = [SettingsPage, SettingsSection, SettingsRow, SettingsFooter]
   .every(builder => typeof builder === 'function');
+const { SettingsGroup, SettingsGrid, SettingsActions, SettingsStatus, SettingsNotice, SettingsDisclosure } = PotokSDK.ui.components;
+const extended = hasSettings && [SettingsGroup, SettingsGrid, SettingsActions, SettingsStatus, SettingsNotice, SettingsDisclosure]
+  .every(builder => typeof builder === 'function');
 const slotId = 'torrents-search-source';
 const players = [
   { value: 'torrentgo', label: 'TorrentGo' },
@@ -20,8 +23,9 @@ const providers = sourceTypes.map(value => ({ value, label: serviceName(value) }
 const description = text => Text(text).style('potok-settings-description');
 let initialized = false;
 
-function section(id, key, rows) {
+function section(id, key, icon, rows) {
   const title = t(`settings.${key}`);
+  if (extended) return SettingsSection({ title, icon }).id(id).children(rows);
   const contents = rows.flatMap((item,i) => i ? [Divider().margin(0),item] : [item]);
   if (hasSettings) return SettingsSection({ title }).children(contents);
   return VStack().id(id).style('potok-settings-section').spacing(8).children([
@@ -30,9 +34,10 @@ function section(id, key, rows) {
   ]);
 }
 
-function row(id, label, controls, hint, nativeLabel = false) {
+function row(id, label, controls, hint, nativeLabel = false, icon) {
   if (hasSettings) {
     const options = hint ? { label, description: hint } : { label };
+    if (extended && icon) options.icon = icon;
     return SettingsRow(options).children(controls);
   }
   // Legacy hosts render labels directly on their input and select widgets.
@@ -61,8 +66,8 @@ export async function initSettings(checkConnection, onSaved) {
   let revision = 0;
   let saving = false;
   let checking = false;
-  let checkResult = '';
-  let sourceResult = '';
+  let checkResult = null;
+  let sourceResult = null;
   let checkingSource = false;
   let error = '';
   const render = () => PotokSDK.ui.render(layout(), slotId);
@@ -71,9 +76,9 @@ export async function initSettings(checkConnection, onSaved) {
     Button(t(`settings.${label}`)).id(id).variant(variant).disabled(disabled || saving).onClick(handler);
 
   function refresh() {
-    sourceResult = '';
+    sourceResult = checkResult = null;
     checkingSource = false;
-    checkResult = error = '';
+    error = '';
     revision++;
     render();
   }
@@ -93,7 +98,7 @@ export async function initSettings(checkConnection, onSaved) {
         const value = Array.isArray(selection) ? selection[0] : selection;
         if (options.some(option => option.value === value)) change(key, value);
       });
-    return row(key, label, [select], '', true);
+    return row(key, label, [select], '', true, key === 'torrentBackend' ? 'play' : 'database');
   }
 
   function input(key, labelKey, hint, secret = false) {
@@ -102,7 +107,7 @@ export async function initSettings(checkConnection, onSaved) {
     const control = Input(`${key}-${version}`).id(key)
       .inputType(secret ? 'password' : 'text').disabled(saving)
       .value(secret ? '' : form.displayAddress(key)).onChange(value => change(key, value));
-    if (!secret) return row(key, label, [control], hint, true);
+    if (!secret) return row(key, label, [control], hint, true, 'link');
     const children = [control];
     if (form.changed(key) || form.present(key)) {
       const removed = form.value(key) === null;
@@ -116,36 +121,51 @@ export async function initSettings(checkConnection, onSaved) {
     // Change the host edit-buffer identity on removal, reset and save.
     if (hasSettings) {
       const group = VStack().id(`field-${key}-${version}`).style('potok-input-group').spacing(4).children(children);
-      return row(key, label, [group], hint);
+      const icon = key === 'torrServerUsername' ? 'user' : key === 'torrServerPassword' ? 'lock' : 'key-round';
+      return row(key, label, [group], hint, false, icon);
     }
     return row(`${key}-${version}`, label, children, hint, true);
   }
 
-  function details(rows, id, label, keys, hint, defaultOpen = false) {
+  function details(id, label, icon, keys, content, hint = '', defaultOpen = false) {
     const open = expanded[id] ?? defaultOpen;
     // The host's password buffer cannot be restored from a rendered layout.
     const locked = () => open && keys.some(form.changed);
-    const button = action(id, open ? 'hideAuth' : 'addAuth', () => {
+    const onToggle = () => {
       if (saving || locked()) return;
       expanded[id] = !open;
       render();
-    }, 'ghost', locked());
-    rows.push(row(id, label, [button], hint));
-    return open;
+    };
+    const children = open ? content() : [];
+    if (extended) {
+      return [SettingsDisclosure({
+        label, icon, expanded: open, onToggle, disabled: saving || locked(),
+      }).id(id).children(children)];
+    }
+    const button = action(id, open ? 'hideAuth' : 'addAuth', onToggle, 'ghost', locked());
+    return [row(id, label, [button], hint), ...children];
   }
 
-  function auth(provider, optional) {
-    const keys = credentials[provider];
-    const children = [];
-    if (optional) {
-      const configured = keys.some(key => form.saved(key) || form.changed(key));
-      if (!details(children, `auth-${provider}`, t('settings.authorization'), keys, '', configured)) return children;
-    }
-    for (const key of keys) {
-      const hint = key === keys[keys.length - 1] ? t('settings.localStorage') : '';
-      children.push(input(key, key, hint, true));
-    }
-    return children;
+  function storageNotice() {
+    return SettingsNotice({ text: t('settings.localStorage'), tone: 'info', icon: 'shield-alert' });
+  }
+
+  function secretFields(keys) {
+    const hint = t('settings.localStorage');
+    const fields = keys.map((key, i) => input(key, key, !extended && i === keys.length - 1 ? hint : '', true));
+    if (!extended) return fields;
+    if (fields.length > 1) return [SettingsGrid({ columns: 2 }).children(fields), storageNotice()];
+    return [...fields, storageNotice()];
+  }
+
+  function connection(id, pending, handler, result) {
+    const check = action(id, pending ? 'checking' : 'checkConnection', handler, 'secondary', pending);
+    if (!extended) return row(id === 'check-connection' ? 'connection' : id, t('settings.connection'), [check], result?.text);
+    const children = [check];
+    if (result) children.push(SettingsStatus({
+      text: result.text, tone: result.ok ? 'success' : 'error', icon: result.ok ? 'circle-check' : 'circle-alert',
+    }));
+    return SettingsActions().children(children);
   }
 
   async function testConnection() {
@@ -153,7 +173,7 @@ export async function initSettings(checkConnection, onSaved) {
     const request = revision;
     const name = form.value('torrentBackend');
     checking = true;
-    checkResult = '';
+    checkResult = null;
     render();
     let result;
     try {
@@ -163,18 +183,18 @@ export async function initSettings(checkConnection, onSaved) {
     }
     checking = false;
     if (request === revision) {
-      if (result?.configured === false) checkResult = t('errors.backendNotConfigured');
-      else if (result?.online === true) checkResult = t('settings.connected');
-      else checkResult = issueText(result?.issue || responseIssue(name,result?.status));
+      if (result?.configured === false) checkResult = { text: t('errors.backendNotConfigured') };
+      else if (result?.online === true) checkResult = { text: t('settings.connected'), ok: true };
+      else checkResult = { text: issueText(result?.issue || responseIssue(name,result?.status)) };
     }
     render();
   }
 
   function finish() {
     revision++;
-    sourceResult = '';
+    sourceResult = checkResult = null;
     checkingSource = false;
-    checkResult = error = '';
+    error = '';
     for (const key of Object.values(credentials).flat()) reset(key);
     reset('source-1-apiKey');
     delete expanded['auth-torrserver'];
@@ -185,17 +205,17 @@ export async function initSettings(checkConnection, onSaved) {
     if (saving || checkingSource || !source) return;
     const request = revision;
     checkingSource = true;
-    sourceResult = '';
+    sourceResult = null;
     render();
     let message;
     try {
-      if (!safeAddress(source.url)) message = t('errors.invalidAddress');
+      if (!safeAddress(source.url)) message = { text: t('errors.invalidAddress') };
       else {
         await checkSource(source);
-        message = t('settings.connected');
+        message = { text: t('settings.connected'), ok: true };
       }
     } catch (failure) {
-      message = issueText(failure);
+      message = { text: issueText(failure) };
     } finally {
       if (request === revision) {
         checkingSource = false;
@@ -209,16 +229,22 @@ export async function initSettings(checkConnection, onSaved) {
     const rows = [selector('source-1-type', providers, t('settings.searchSource'))];
     const type = form.value('source-1-type');
     if (!type) return rows;
-    if (!details(rows, 'source-details', t('settings.connection'), ['source-1-apiKey'], serviceName(type))) return rows;
-    const changed = form.changedServer('source-1-url') || form.changedServer('source-1-type');
-    const hint = changed ? t('settings.sourceChange') : type === 'torznab' ? t('settings.feedUrl') : '';
-    rows.push(
-      input('source-1-url', 'sourceUrl', hint),
-      input('source-1-apiKey', 'sourceApiKey', t('settings.localStorage'), true),
-      row('check-source-1', t('settings.connection'), [
-        action('check-source-1', checkingSource ? 'checking' : 'checkConnection', testSource, 'secondary', checkingSource),
-      ], sourceResult),
-    );
+    rows.push(...details('source-details', t('settings.connection'), 'plug', ['source-1-apiKey'], () => {
+      const changed = form.changedServer('source-1-url') || form.changedServer('source-1-type');
+      const hint = changed ? t('settings.sourceChange') : type === 'torznab' ? t('settings.feedUrl') : '';
+      const fields = [
+        input('source-1-url', 'sourceUrl', extended && changed ? '' : hint),
+        input('source-1-apiKey', 'sourceApiKey', extended ? '' : t('settings.localStorage'), true),
+      ];
+      const check = connection('check-source-1', checkingSource, testSource, sourceResult);
+      if (!extended) return [...fields, check];
+      return [SettingsGroup().children([
+        SettingsGrid({ columns: 2 }).children(fields),
+        ...(changed ? [SettingsNotice({ text: hint, tone: 'warning', icon: 'triangle-alert' })] : []),
+        storageNotice(),
+        check,
+      ])];
+    }, serviceName(type)));
     return rows;
   }
 
@@ -250,8 +276,13 @@ export async function initSettings(checkConnection, onSaved) {
     const backend = form.value('torrentBackend');
     const player = players.find(item => item.value === backend);
     const playback = [selector('torrentBackend', players)];
-    if (!player || !details(playback, 'playback-details', `${t('settings.access')} ${player.label}`,
-      credentials[backend] || [])) return playback;
+    if (!player) return playback;
+    return [...playback, ...details('playback-details', `${t('settings.access')} ${player.label}`,
+      'server', credentials[backend] || [], () => playbackFields(backend))];
+  }
+
+  function playbackFields(backend) {
+    const playback = [];
     if (backend === 'torrentgo') playback.push(input('torrentGoURL', 'torrentGoUrl'));
     else if (backend === 'torrserver') {
       const url = form.value('torrServerURL');
@@ -260,22 +291,30 @@ export async function initSettings(checkConnection, onSaved) {
       if (url && !/^https:\/\//i.test(url) && credentials.torrserver.some(form.present)) {
         warnings.push(t('settings.basicAuthHttp'));
       }
-      playback.push(input('torrServerURL', 'torrServerURL', warnings.join(' ')), ...auth('torrserver', true));
-    } else playback.push(...auth(backend, false));
+      playback.push(input('torrServerURL', 'torrServerURL', extended ? '' : warnings.join(' ')));
+      if (extended && warnings.length) {
+        playback.push(SettingsNotice({ text: warnings.join(' '), tone: 'warning', icon: 'triangle-alert' }));
+      }
+      const keys = credentials.torrserver;
+      const configured = keys.some(key => form.saved(key) || form.changed(key));
+      playback.push(...details('auth-torrserver', t('settings.authorization'), 'lock', keys,
+        () => secretFields(keys), '', configured));
+    } else playback.push(...secretFields(credentials[backend]));
     if (checkConnection) {
-      const check = action('check-connection', checking ? 'checking' : 'checkConnection', testConnection, 'secondary', checking);
-      playback.push(row('connection', t('settings.connection'), [check], checkResult));
+      playback.push(connection('check-connection', checking, testConnection, checkResult));
     }
-    return playback;
+    return extended ? [SettingsGroup().children(playback)] : playback;
   }
 
   function layout() {
     const children = [
-      section('pt-search', 'search', searchRows()),
+      section('pt-search', 'search', 'search', searchRows()),
       Divider().margin(0),
-      section('pt-playback', 'playback', playbackRows()),
+      section('pt-playback', 'playback', 'monitor-play', playbackRows()),
     ];
-    if (error) children.push(description(t(error)));
+    if (error) children.push(extended
+      ? SettingsNotice({ text: t(error), tone: 'error', icon: 'circle-alert' })
+      : description(t(error)));
     const dirty = form.dirty() || saving;
     if (dirty) {
       const footer = hasSettings ? SettingsFooter() : HStack().style('potok-settings-footer').spacing(8);

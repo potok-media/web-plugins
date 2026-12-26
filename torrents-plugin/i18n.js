@@ -159,7 +159,7 @@ PotokSDK.i18n.registerTranslations({
         removed: "Удалится при сохранении",
         replacement: "Введено новое значение",
         clear: "Удалить",
-        saved: "Сохранено · введите для замены",
+        saved: "Сохранено · можно заменить",
         checkConnection: "Проверить подключение",
         checking: "Проверяем…",
         connected: "Соединение установлено",
