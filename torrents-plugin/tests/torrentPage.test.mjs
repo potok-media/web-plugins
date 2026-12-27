@@ -120,6 +120,7 @@ test('native player owns the only selector and receives public episode identitie
   assert.equal(stage.type,'InlinePlayer');
   assert.deepEqual(stage.children.map(n=>n.type),['EpisodeSelector']);
   assert.equal(selector(p).presentation,'panel');
+  assert.equal(selector(p).title,media.parts[0].title);
   assert.equal(selector(p).isOpen,true);
   assert.deepEqual(orderedIds(p),['0','5','7']);
   assert.equal(selector(p).episodes[0].fileName,'file-0.mkv');

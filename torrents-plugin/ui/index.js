@@ -108,7 +108,8 @@ function tree(s,a) {
   const snapshot = s.files;
   const canReorder = !!reorderMode(s);
   const selector = !s.playing && node('EpisodeSelector','',{
-    id:'episodes',presentation:snapshot.length === 1 ? 'modal' : 'panel',isOpen:true,title:s.stream.title,
+    id:'episodes',presentation:snapshot.length === 1 ? 'modal' : 'panel',isOpen:true,
+    title:s.context.title || s.stream.title,
     subtitle:s.error || (!s.access.canPlay ? t('blocked') : s.data.parsingSuspect ? t('hint') : undefined),
     backdropSrc:s.context.backdropSrc,episodes:snapshot.map(panelItem),canReorder,
     onClose:() => { if (s.files === snapshot && !s.playing) a.close(); },
