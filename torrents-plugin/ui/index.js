@@ -37,11 +37,10 @@ function contextFor(props, previous) {
     ageRating:context.ageRating || part.info?.certification || props.media?.ageRating}});
 }
 
-function summary(stream) {
-  const hash = streamHash(stream);
-  if (!hash || !stream?.title) return null;
-  const {title,backend,quality,provider,tracker,size,sizeBytes,voice,seeds,peers,publishDate} = stream;
-  return {hash,title,backend,quality,provider,tracker,size,sizeBytes,voice,seeds,peers,publishDate};
+function lastRelease(value, context) {
+  // Legacy summaries may contain a backend that is no longer configured.
+  const hash = streamHash({hash:typeof value === 'string' ? value : value?.hash});
+  return hash ? {hash,title:context?.title || hash} : null;
 }
 
 function panelItem(file) {
@@ -130,7 +129,7 @@ function tree(s,a) {
 
 function createPage(provider, pageId, context, access, skipSearch) {
   const s = {context,access,...defaults,sort:'seedersDesc',limit:40,streams:[],files:[],groups:[],
-    searching:!skipSearch && !access.sourcesEmpty,remaining:access.loadingMediaDetails ? 0 : 90,last:access.lastSelected};
+    searching:!skipSearch && !access.sourcesEmpty,remaining:access.loadingMediaDetails ? 0 : 90,last:lastRelease(access.lastSelected,context)};
   let generation = 0;
   let panelGeneration = 0;
   let searchId = 0;
@@ -173,7 +172,6 @@ function createPage(provider, pageId, context, access, skipSearch) {
     const batch = items => {
       if (id !== searchId || disposed || !s.searching || !Array.isArray(items)) return;
       s.streams = items.slice();
-      if (s.last?.hash) s.last = items.find(row => row.hash === s.last.hash) || s.last;
       if (!s.files.length) emit();
     };
     const warn = error => {
@@ -325,9 +323,9 @@ function createPage(provider, pageId, context, access, skipSearch) {
         backdropSrc: context.backdropSrc,
       });
       if (!current(request)) return;
-      change({busy:null,panelReorder,last:s.stream});
-      const saved = summary(s.stream);
-      if (saved) void PotokSDK.storage.local.setItem(lastKey,saved).catch(() => {});
+      const hash = streamHash(s.stream);
+      change({busy:null,panelReorder,last:lastRelease(hash,context)});
+      if (hash) void PotokSDK.storage.local.setItem(lastKey,hash).catch(() => {});
     } catch (error) {
       if (!current(request)) return;
       if (!wasPlaying) void ui.dismissEpisodes();
@@ -429,7 +427,11 @@ function createPage(provider, pageId, context, access, skipSearch) {
   if (context && !skipSearch && !access.sourcesEmpty && !access.loadingMediaDetails) {
     void Promise.resolve().then(() => { if (!searchId) return search(true); });
     if (!s.last) void PotokSDK.storage.local.getItem(lastKey).then(value => {
-      if (!disposed && !s.last && value?.hash && value.title) change({last:summary(value)});
+      if (disposed || s.last) return;
+      const last = lastRelease(value,context);
+      if (!last) return;
+      if (typeof value === 'object') void PotokSDK.storage.local.setItem(lastKey,last.hash).catch(() => {});
+      change({last});
     }).catch(() => {});
   }
   return {

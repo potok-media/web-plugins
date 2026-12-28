@@ -582,8 +582,8 @@ test('partial batches keep four skeletons; cancellation ignores late results', a
 });
 
 test('pinned result is merged by hash; tokens and display order survive reordering', async () => {
-  const rows = streams.map((item,i) => ({...item,hash:`hash-${i}`,voice:'Дубляж, Original, Субтитры'}));
-  const p = await setup({search:async () => rows},{streamPage:{...props.streamPage,lastSelected:{hash:'hash-0',title:'old'}}});
+  const rows = streams.map((item,i) => ({...item,hash:String(i).repeat(40),voice:'Дубляж, Original, Субтитры'}));
+  const p = await setup({search:async () => rows},{streamPage:{...props.streamPage,lastSelected:{hash:rows[0].hash,title:'old'}}});
   await tick();
   assert.equal(p.byClass('stream-row--last').length,1);
   assert.deepEqual(p.byClass('stream-row-title').map(n=>n.props.text),['A 720p','B 1080p']);
@@ -611,7 +611,7 @@ test('permission revoked during resolution prevents the playback effect', async 
   assert.equal(p.state().panel,undefined);
 });
 
-test('a successful play persists only the public release summary for the matching title and entry', async t => {
+test('a successful play persists only the hash and restores without a backend', async t => {
   const saved = new Map();
   t.mock.method(sdk.storage.local,'getItem',async key => saved.get(key));
   t.mock.method(sdk.storage.local,'setItem',async (key,value) => saved.set(key,value));
@@ -622,9 +622,40 @@ test('a successful play persists only the public release summary for the matchin
   assert.equal(saved.size,0);
   await choose(p,'5');
   assert.equal(saved.size,1);
-  assert.doesNotMatch(JSON.stringify([...saved]),/private/);
-  const restored = await setup({search:async () => []});
+  assert.deepEqual([...saved.values()],[release.hash]);
+  let selected;
+  const restored = await setup({search:async () => [],getEpisodes:async stream=>{
+    selected=stream;
+    return {episodes:files};
+  }});
   await tick();
   assert.equal(restored.byClass('stream-row--last').length,1);
   assert.equal(restored.byClass('stream-row-last-hint').length,1);
+  await restored.click('release--1');
+  assert.deepEqual(selected,{hash:release.hash,title:'Bleach'});
+});
+
+test('legacy last release ignores old backend and uses the fresh search result',async t=>{
+  const hash='b'.repeat(40);
+  const old={hash,title:'old',backend:'torrentgo',torrentBackend:'torrentgo'};
+  const live={hash,title:'new',backend:'torrserver'};
+  t.mock.method(sdk.storage.local,'getItem',async()=>old);
+  const migrate=t.mock.method(sdk.storage.local,'setItem',async()=>{});
+  let selected;
+  const p=await setup({search:async()=>[live],getEpisodes:async stream=>{
+    selected=stream;
+    return {episodes:files};
+  }});
+  await tick();
+  assert.equal(p.byClass('stream-row').length,1);
+  assert.equal(migrate.mock.calls[0].arguments[1],hash);
+  await p.click('release-0');
+  assert.deepEqual(selected,live);
+  const missing=await setup({search:async()=>[],getEpisodes:async stream=>{
+    selected=stream;
+    return {episodes:files};
+  }});
+  await tick();
+  await missing.click('release--1');
+  assert.deepEqual(selected,{hash,title:'Bleach'});
 });

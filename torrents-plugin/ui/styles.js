@@ -6,7 +6,7 @@ export const torrentPageCss = `
   --muted: color-mix(in srgb, var(--text-secondary) 82%, var(--text-primary));
   --panel: color-mix(in srgb, var(--bg-surface) 70%, transparent);
   --inset: var(--space-xl);
-  --actions: 5.5rem;
+  --actions: 88px;
   --columns: 12% minmax(0,1fr) 18% 11% 10% 9% var(--actions);
   background: transparent;
   color: var(--text-primary);
@@ -184,13 +184,19 @@ export const torrentPageCss = `
 }
 .potok-torrent-page .stream-row-hit.ui-btn > span { position: absolute; clip-path: inset(50%); }
 .potok-torrent-page :is(.source-details,.stream-binding-action) {
-  position: absolute;
+  position: relative;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
   width: 44px;
   height: 44px;
-  inset-inline-end: .75rem;
   color: var(--muted);
 }
-.potok-torrent-page .stream-row:has(.stream-binding-action) .source-details { inset-inline-end: calc(.75rem + 44px); }
+.potok-torrent-page .stream-row:has(.stream-binding-action) .source-details { justify-self: start; }
+@media (min-width: 46.001rem) {
+  .potok-torrent-page .stream-row { grid-template-rows: minmax(3.25rem,auto); }
+}
 .potok-torrent-page :focus-visible { box-shadow: var(--kit-focus-ring); }
 @media (hover: hover) {
   .potok-torrent-page .stream-row:hover { background: color-mix(in srgb,var(--tint,var(--text-primary)) 15%,transparent); }
@@ -248,7 +254,7 @@ export const torrentPageCss = `
   }
   .potok-torrent-page .source-name { grid-area:name; padding-inline-end:44px; min-height:44px; }
   .potok-torrent-page .stream-row:has(.stream-binding-action) .source-name { padding-inline-end:88px; }
-  .potok-torrent-page :is(.source-details,.stream-binding-action) { top:.375rem; inset-inline-end:0; }
+  .potok-torrent-page :is(.source-details,.stream-binding-action) { position:absolute; grid-area:auto; top:.375rem; inset-inline-end:0; }
   .potok-torrent-page .stream-row:has(.stream-binding-action) .source-details { inset-inline-end:44px; }
   .potok-torrent-page .source-quality { grid-area:quality; flex-direction:row; flex-wrap:wrap; align-items:center; gap:.375rem !important; padding:0; }
   .potok-torrent-page .stream-tag-badge { font-size:.875rem; }

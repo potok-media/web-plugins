@@ -108,6 +108,17 @@ try {
     assert.notEqual(before,'0px');
     await first.hover();
     assert.equal(await radius(),before);
+    const offsets=()=>first.evaluate(row=>['.source-details','.stream-binding-action'].map(selector=>{
+      const rect=row.querySelector(selector).getBoundingClientRect();
+      return rect.top+rect.height/2-row.getBoundingClientRect().top;
+    }));
+    const closed=await offsets();
+    await first.locator('.source-details').tap();
+    await first.locator('.source-original').waitFor();
+    const opened=await offsets();
+    assert.ok(opened.every((y,i)=>Math.abs(y-closed[i])<1),`${width}: ${closed} -> ${opened}`);
+    await first.locator('.source-details').tap();
+    await first.locator('.source-original').waitFor({state:'detached'});
     await root.evaluate(n=>n.scrollTop=0);
     console.log(width,theme,'OK');
   }
