@@ -356,12 +356,29 @@ export function installStyles() {
       min-height:4.625rem;
     }
     .online-page .online-monogram {
-      display:grid;place-items:center;
+      display:grid;place-items:center;grid-template:100% / 100%;
       width:2.625rem;height:2.625rem;
       font-size:1.0625rem;font-weight:700;
-      background:var(--accent-dim);color:var(--accent);
+      background:color-mix(in srgb,var(--mark-color,var(--accent)) 14%,transparent);
+      color:color-mix(in srgb,var(--mark-color,var(--accent)) 72%,var(--text-primary));
       border-radius:.75rem;
     }
+    .online-page .online-tone-1 { --mark-color:#9c8bff; }
+    .online-page .online-tone-2 { --mark-color:#45bea6; }
+    .online-page .online-tone-3 { --mark-color:#eea152; }
+    .online-page :is(.online-tone-eneyida,.online-tone-lordfilm,.online-tone-videohub):has(img) { background:#f2f4f7; }
+    .online-page :is(.online-tone-kodik,.online-tone-rutubemovie,.online-tone-filmix,.online-tone-anidub,
+      .online-tone-animeon,.online-tone-animelib,.online-tone-rezka,.online-tone-redheadsound):has(img) {
+      background:#202633;
+    }
+    .online-page .online-monogram > * { grid-area:1 / 1; }
+    .online-page .online-monogram:has(img) .online-initials { visibility:hidden; }
+    .online-page .online-monogram .online-provider-logo {
+      width:76%; height:76%; overflow:hidden; border-radius:.4rem;
+    }
+    .online-page .online-provider-logo img { width:100%; height:100%; display:block; }
+    .online-page .online-tone-lordfilm .online-provider-logo { width:94%; }
+    .online-page .online-provider-logo:has(.sdk-img-placeholder) { display:none; }
     .online-page :is(.online-provider-name,.online-related-name) { font-weight:650; line-height:1.35; }
     .online-page .online-uhd {
       color:color-mix(in srgb,#c493ff 74%,var(--text-primary));

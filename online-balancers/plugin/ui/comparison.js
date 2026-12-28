@@ -1,5 +1,6 @@
 import { normalizeGroupTitle, variantVoice } from '../search/grouping.js';
 import { buildFilters } from './filters.js';
+import { providerMark } from './providerMark.js';
 import { Badge, Button, HStack, Icon, Image, Text, VStack, t } from './sdk.js';
 
 const join = values => values.filter(Boolean).join(' · ');
@@ -50,7 +51,7 @@ function sourceRow(group, item, {state, actions, registry}, toggle, number) {
   const note = join([last && !count && t('browse.last'), number && t('browse.option',{number})]);
   const accessible = join([name(group),label,voice,value,note]);
   return HStack().spacing(0).style(`online-source-row${last && !count?' online-pinned':''}${number?' online-subrow':''}`).children([
-    Text(label.slice(0,2)).style('online-monogram'),
+    providerMark(item.providerId, label),
     VStack().spacing(3).style('online-provider').children([
       Text(label).style('online-provider-name'),
       provider?.adult && Badge('18+').style('online-badge-adult'),

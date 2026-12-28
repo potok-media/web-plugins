@@ -9,3 +9,5 @@ test "$entry" = index.js
 npx --yes esbuild@0.28.1 "$src/$entry" --bundle --format=esm --platform=neutral \
   --external:potok-sdk --minify-whitespace --outfile="$out/$entry"
 cp "$src/manifest.json" "$out/manifest.json"
+mkdir -p "$out/logos"
+cp "$src"/logos/*.png "$out/logos/"

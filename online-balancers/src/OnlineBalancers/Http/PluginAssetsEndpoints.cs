@@ -9,6 +9,7 @@ public static class PluginAssetsEndpoints
             [".js"] = "text/javascript; charset=utf-8",
             [".json"] = "application/json; charset=utf-8",
             [".map"] = "application/json; charset=utf-8",
+            [".png"] = "image/png",
         };
 
     public static IEndpointRouteBuilder MapPluginAssets(this IEndpointRouteBuilder endpoints)

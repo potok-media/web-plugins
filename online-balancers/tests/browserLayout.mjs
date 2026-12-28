@@ -89,13 +89,16 @@ const host=buildSync({
 const browser=await chromium.launch();
 try {
   await send({type:'install',manifestUrl:'https://test.invalid/manifest.json'});
-  await send({type:'start',pluginId:manifest.id,profileId:'fixture',context:{language:'ru',platform:'web'},
+  await send({type:'start',pluginId:manifest.id,profileId:'fixture',context:{
+    language:'ru',platform:'web',plugin:{id:manifest.id,apiBase:'https://test.invalid',baseUrl:'https://test.invalid/plugin'},
+  },
     grantedCapabilities:['http-proxy','ui-notifications','custom-css','storage','clipboard','external-url','playback','navigation','i18n','slots','streams','timers']});
   const title='Провожающая в последний путь Фрирен';
   const items=['AniBaza','KoeKak','VoiceLand','Манипулятор.Subtitles'].map((voice,i)=>({
     providerId:'kodik',provider:'Kodik',sourceId:`serial-${i}`,title,quality:'720p',voice,year:2023,poster:'https://test.invalid/art.webp',
   }));
   items.push({providerId:'collaps',provider:'Collaps',sourceId:'123',title,quality:'2160p'},
+    {providerId:'aniliberty',provider:'AniLibria',sourceId:'9542',title,quality:'1080p'},
     {providerId:'animedia',provider:'AniMedia',sourceId:'another',title:title+' 2',year:2026,quality:'1080p'});
   await send({type:'invoke',pluginInstanceId,service:`slot:${manifest.id}`,method:'render',payload:[{
     query:title,items,
@@ -109,6 +112,7 @@ try {
     if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html>'});
     if(/^\/assets\/icons\/[\w-]+\.svg$/.test(path))return route.fulfill({path:`${web}/public${path}`});
     if(path==='/art.webp')return route.fulfill({path:'prototypes/frieren.webp'});
+    if(/^\/plugin\/logos\/[a-z]+\.png$/.test(path))return route.fulfill({path:`.${path}`});
     return route.abort();
   });
   await page.goto('https://test.invalid/');
@@ -131,10 +135,20 @@ try {
   await page.evaluate(css=>window.inject(css),css);
   await draw();
   await page.waitForSelector('.online-source-row');
+  const mark = page.locator('.online-source-row').filter({hasText:'AniLibria'}).locator('.online-monogram');
+  const image = mark.locator('img');
+  await image.scrollIntoViewIfNeeded();
+  await image.evaluate(img=>img.decode());
+  assert.equal(await image.getAttribute('src'),'https://test.invalid/plugin/logos/aniliberty.png');
+  assert.equal(await mark.locator('.online-initials').isVisible(),false);
   for(const [width,height,theme] of [[1440,900,'nordicFrost'],[1024,768,'graphite'],[768,1024,'system'],
     [390,844,'sageMuted'],[320,640,'amberGold'],[844,390,'cosmos']]){
     await page.setViewportSize({width,height});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    const box=await mark.boundingBox();
+    const art=await image.boundingBox();
+    assert.ok(box.width===box.height && art.width>=24 && art.width<=box.width);
+    assert.ok(Math.abs(art.x+art.width/2-box.x-box.width/2)<1 && Math.abs(art.y+art.height/2-box.y-box.height/2)<1);
     if(process.env.PREVIEW_DIR)await page.screenshot({path:`${process.env.PREVIEW_DIR}/balancers-${width}.jpg`});
     const overflow=await page.evaluate(()=>[...document.querySelectorAll('.online-page,.online-hero,.online-workspace,.online-source-row,.online-filters-row,.online-player-nav')]
       .filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
@@ -142,6 +156,8 @@ try {
     console.log(width,theme,'OK');
   }
   await page.setViewportSize({width:390,height:844});
+  await image.evaluate(img=>img.dispatchEvent(new Event('error')));
+  await mark.locator('.online-initials').waitFor({state:'visible'});
   const tap=selector=>page.locator(selector).first().tap();
   const backToCard=async()=>{
     const [result]=await Promise.all([once(navigation,'navigate',{signal:AbortSignal.timeout(5500)}),tap('.online-back')]);

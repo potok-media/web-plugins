@@ -2396,6 +2396,8 @@ static Task PluginAssetsContract()
     var indexPath = PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "index.js");
     Equal(true, indexPath is not null);
     Equal("text/javascript; charset=utf-8", PluginAssetsEndpoints.ContentTypeFor(indexPath!));
+    Equal("image/png", PluginAssetsEndpoints.ContentTypeFor("logos/aniliberty.png"));
+    Equal(true, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "logos/aniliberty.png") is not null);
     using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(pluginRoot, "manifest.json")));
     Equal("index.js", manifest.RootElement.GetProperty("entrypoint").GetString());
     Equal<string?>(null, PluginAssetsEndpoints.ResolveAssetPath(pluginRoot, "../OnlineBalancers.dll"));

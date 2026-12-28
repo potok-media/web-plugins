@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readdirSync } from 'node:fs';
 import { createCoreHttp } from './helpers/coreHttp.mjs';
 
 test('online details compare sources, filter translations and keep TV poster navigation', async context => {
@@ -147,8 +148,12 @@ test('online details compare sources, filter translations and keep TV poster nav
   // does not pull it, so load it explicitly to register the translations.
   await import('../plugin/i18n.js');
   const { bootstrap } = await import('../plugin/app/bootstrap.js');
+  const { logoProviders } = await import('../plugin/ui/providerMark.js');
   const app = bootstrap();
   const { controller, registry, state } = app;
+  const filenames = readdirSync(new URL('../plugin/logos/', import.meta.url)).filter(file => file.endsWith('.png'));
+  assert.deepEqual(filenames.sort(), [...logoProviders].map(id => `${id}.png`).sort());
+  for (const id of logoProviders) assert.ok(registry.has(id), `Unknown logo provider: ${id}`);
 
   const waitFor = async (predicate, attempts = 400) => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -247,6 +252,9 @@ test('online details compare sources, filter translations and keep TV poster nav
     'the adult provider is marked on the card',
   );
   assert.ok(findDeep(card,node=>node.styleValue==='online-provider-name' && node.text==='Kodik'));
+  assert.ok(findDeep(card, node => node.type === 'Image'
+    && node.text === 'https://api.test/plugin/logos/aniliberty.png'),
+  'AniLibria artwork comes from the plugin host');
 
   // The full-card hit button opens the source. A single playable item autoplays and does not hand a
   // fake one-row episode selector to the host.
