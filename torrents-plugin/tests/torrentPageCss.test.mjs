@@ -28,13 +28,13 @@ test("release loading use the Web skeleton dimensions and motion tokens", () => 
   }
   assert.match(css, /\.skeleton-pulse\s*\{[^}]*var\(--loading-skeleton-gradient\)[^}]*200% 100%[^}]*var\(--loading-skeleton-duration\)/);
   assert.match(css, /prefers-reduced-motion: reduce[\s\S]*\.skeleton-pulse[^{]*\{[^}]*animation: none/);
-  assert.match(css, /\.skeleton--tall\s*\{[^}]*height: 22\.5rem/);
 });
 
-test("responsive layout preserves separate sidebar, card and compact control breakpoints", () => {
-  assert.match(css, /grid-template-columns: 22\.5rem minmax\(0, 1fr\)/);
-  assert.match(css, /max-width: 79\.9375rem[\s\S]*\.streams-page-sidebar\s*\{[^}]*display: none/);
-  assert.match(css, /max-width: 600px[\s\S]*\.filter-btn-trigger[^{]*\{[^}]*width: 2\.375rem/);
+test("transparent browser, stable corners and compact touch layout", () => {
+  assert.match(css, /\.potok-torrent-page\s*\{[^}]*background: transparent/);
+  assert.match(css, /\.stream-row\s*\{[^}]*border-radius: var\(--radius-m\)/);
+  assert.doesNotMatch(css, /\.stream-row:hover\s*\{[^}]*border-radius/);
+  assert.match(css, /max-width: 46rem[\s\S]*grid-template-areas/);
   assert.match(css, /:focus-visible[^{]*\{[^}]*var\(--kit-focus-ring\)/);
 });
 

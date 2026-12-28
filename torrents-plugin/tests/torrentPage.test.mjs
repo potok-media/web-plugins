@@ -378,6 +378,45 @@ test('native selector receives progress identities without private watch state',
   assert.doesNotMatch(JSON.stringify(p.state().panel),/isWatched|progressSeconds|durationSeconds/);
 });
 
+test('comparison separates web formats, numeric resolution, HDR and voice; picks follow filters',async () => {
+  const p=await setup({search:async()=>[
+    {title:'Bleach S01E02 WEB-DL',quality:'1080',tags:['SDR'],voices:['Studio'],size:400,seeds:90},
+    {title:'Bleach S01E02 WEB-DLRip',quality:'720',size:200,seeds:70},
+    {title:'Bleach S01E02 WEB-DL HDR',quality:'2160',size:800,seeds:40},
+    {title:'Bleach S01E03 WEB-DL',quality:'1080',size:150,seeds:10},
+  ]});
+  await tick();
+  assert.equal(p.byClass('quick-choice').length,3);
+  await p.click('toggle-quick');
+  assert.equal(p.byClass('quick-choice').length,0);
+  assert.equal(p.byClass('stream-row').length,4);
+  await p.click('toggle-quick');
+  assert.equal(p.byClass('quick-choice').length,3);
+  assert.ok(p.control('filters').options.some(o=>o.value==='format:WEB-DLRip'));
+  p.control('filters').onChange(['format:WEB-DL','voice:Studio','range:SDR','quality:1080p']);
+  assert.equal(p.byClass('stream-row').length,1);
+  assert.ok(p.control('release-0'));
+  assert.equal(p.byClass('quick-choice').length,0);
+  await p.click('quality-2160p');
+  assert.equal(p.byClass('stream-row').length,0);
+  await p.click('clear-filters');
+  assert.equal(p.byClass('stream-row').length,4);
+});
+
+test('quick picks compare equivalent season packs and keep other episodes out',async()=>{
+  const {quickChoices,releaseInfo,results}=await import('../data/page.js');
+  const streams=[
+    {title:'Гарри Поттер / Harry Potter [01x01-02 из 08] (2026) WEB-DL 1080p',size:900,seeds:1322},
+    {title:'Гарри Поттер 1 сезон (1-2 из 8) / Harry Potter (2026) WEBRip 720p',size:420,seeds:29},
+    {title:'Гарри Поттер / Harry Potter [01х01-02 из 08] (2026) WEB-DL 2160p',size:1600,seeds:1260},
+    {title:'Гарри Поттер / Harry Potter [01x03-04 из 08] (2026) WEB-DL 1080p',size:600,seeds:1900},
+  ];
+  const info=streams.map(releaseInfo);
+  const list=results({streams,season:'1'},info);
+  assert.equal(list.length,4);
+  assert.deepEqual(quickChoices(list,info,{type:'tv',season:1,episode:2}).map(c=>c.entry.index),[0,1,2]);
+});
+
 test('filter content matches the three Web sections; catalog KP rating and backdrop are retained',async () => {
   const part = {...media.parts[0],kpRating:7.6,backdropSrc:'https://test.invalid/cloud.jpg'};
   const p = await setup({search:async () => streams.map(s=>({...s,season:1}))},

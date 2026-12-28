@@ -1,6 +1,10 @@
 import { PotokSDK } from 'potok-sdk';
 
 const labels = {
+  title:['Название','Title'],voice:['Озвучка','Audio'],format:['Формат','Format'],range:['HDR / SDR','HDR / SDR'],
+  size:['Размер','Size'],sharing:['Раздают','Seeders'],unknown:['Не указана','Unknown'],
+  quick:['Быстрый выбор','Quick picks'],topHD:['Топ в 1080p','Top 1080p'],popular:['Популярный','Popular'],
+  lighter:['Полегче','Smaller file'],ultra:['В 4K','In 4K'],lastUsed:['Последний выбор','Last selected'],
   back:['Назад','Back'], close:['Закрыть','Close'], cancel:['Отмена','Cancel'],
   watch:['Смотреть','Watch'], search:['Поиск по раздачам','Search releases'],
   found:['Найдено','Found'], retry:['Повторить','Retry'], refresh:['Обновить','Refresh'],

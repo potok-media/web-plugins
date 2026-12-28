@@ -31,20 +31,85 @@ export const sorters = {
   sizeDesc:(a,b) => bytes(b) - bytes(a),
   sizeAsc:(a,b) => bytes(a) - bytes(b),
 };
-export const defaults = {quality:'all',season:'all',tracker:'all',term:''};
+export const defaults = {quality:'all',season:'all',tracker:'all',format:'all',voice:'all',range:'all',term:''};
 
-export function results({streams,term='',quality='all',tracker:source='all',season='all',sort='seedersDesc'}) {
+const formats = ['WEB-DLRip','WEB-DL','WEBRip','BDRemux','BDRip','Blu-ray','HDRip','HDTVRip',
+  'HDTV','DVDRip','DVDRemux','DVD','SATRip','VHSRip','BRRip','BD3D','TVRip','SATRemux'];
+
+export function releaseInfo(item) {
+  const title = String(item.title || '');
+  const key = title.toLowerCase().replace(/[- ]/g,'').replace('blueray','bluray');
+  const format = /bluray.{0,5}remux/.test(key) ? 'BDRemux'
+    : formats.find(f=>key.includes(f.toLowerCase().replace('-','')));
+  const resolution = `${item.resolution || ''} ${item.quality || ''} ${title}`
+    .match(/\b(2160|1080|720|480|400|360)p?\b|\b4k\b/i);
+  const quality = !resolution ? '' : !resolution[1] ? '2160p'
+    : Number(resolution[1])<=480 ? '480p' : `${resolution[1]}p`;
+  const evidence = `${title} ${(item.tags || []).join(' ')}`;
+  const range = /\b(?:HDR(?:10)?|DV|Dolby Vision)\b/i.test(evidence) ? 'HDR'
+    : /\bSDR\b/i.test(evidence) ? 'SDR' : '';
+  // Some providers use Cyrillic х and the parser can mistake "Movie Dubbing" for a movie.
+  const pack=title.match(/\b(\d{1,2})[xх](\d{1,3})(?:[-–](\d{1,3}))?(?!\d)/i);
+  const season=title.match(/(\d{1,2})\s*сезон|сезон\s*:?\s*(\d{1,2})/i);
+  const span=title.match(/(\d{1,3})\s*[-–]\s*(\d{1,3})\s*(?:сери[ияй]\s*)?из\s*\d+/i);
+  const parsed=TorrentParser.evidence(()=>TorrentParser.extractSeasonEpisode(title));
+  const seasonNumbers=seasons(item).length ? seasons(item) : [
+    Number(pack?.[1] || season?.[1] || season?.[2]) || parsed.season,
+  ].filter(n=>n!=null);
+  const start=Number(pack?.[2] || span?.[1]) || parsed.episode || item.episode;
+  const end=Number(pack?.[3] || span?.[2]) || parsed.episodeEnd || start;
+  return {quality,format,range,voices:voiceLabels(item),seasonNumbers,start,end};
+}
+
+export function results({streams,term='',quality='all',tracker:source='all',season='all',sort='seedersDesc',
+  voice='all',range='all',format='all'}, info=streams.map(releaseInfo)) {
   const query = term.trim().toLowerCase();
-  return streams.map((item,index)=>({item,index})).filter(({item})=>{
+  return streams.map((item,index)=>({item,index})).filter(({item,index})=>{
     const title = String(item.title || '').toLowerCase();
     return title.includes(query) && (source === 'all' || tracker(item) === source)
-      && (quality === 'all' || `${title} ${item.quality || ''}`.toLowerCase().includes(quality.toLowerCase()))
-      && (season === 'all' || (season === 'none' ? !seasons(item).length : seasons(item).includes(Number(season))));
+      && (quality === 'all' || info[index].quality === quality)
+      && (format === 'all' || info[index].format === format)
+      && (range === 'all' || info[index].range === range)
+      && (voice === 'all' || info[index].voices.includes(voice))
+      && (season === 'all' || (season === 'none' ? !info[index].seasonNumbers.length : info[index].seasonNumbers.includes(Number(season))));
   }).sort((a,b)=>(sorters[sort] || sorters.seedersDesc)(a.item,b.item));
 }
 
 export function voiceLabels(item) {
-  return [...new Set(String(item.voice || '').split(/[,;]+/).map(v=>v.trim()).filter(Boolean))];
+  const labels = [...(Array.isArray(item.voices)?item.voices:[]),...String(item.voice || '').split(/[,;]+/)];
+  if (/Movie Dubbing/i.test(item.title)) labels.push('Movie Dubbing');
+  return [...new Set(labels.map(v=>String(v).trim()).filter(Boolean))];
+}
+
+// Keep the comparison within the same work and episode range, independently of display sorting.
+export function quickChoices(list, info, context) {
+  const pool = list.filter(({item})=>bytes(item)>0 && seeds(item)>0).sort((a,b)=>seeds(b.item)-seeds(a.item));
+  if (pool.length<2) return [];
+  function scope({item,index}) {
+    const {seasonNumbers,start,end}=info[index];
+    const [season]=seasonNumbers;
+    if (context.type==='tv' && (seasonNumbers.length!==1 || start==null ||
+      (context.season>0 && season!==Number(context.season)) ||
+      (context.episode>0 && (context.episode<start || context.episode>end)))) return null;
+    const name=String(item.title).split(/\s\/\s|\s[\[(]|\s(?:s\d+e|\d+ сезон)/i)[0].trim().toLowerCase();
+    return [name,item.year,season,context.type==='tv'?`${start}-${end}`:''].join('|');
+  }
+  const groups=new Map();
+  for (const entry of pool) {
+    const key=scope(entry);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(entry);
+  }
+  const group=[...groups.values()].find(entries=>entries.length>1);
+  if (!group) return [];
+  const isHD=entry=>info[entry.index].quality==='1080p';
+  const best=group.find(isHD) || group[0];
+  const lighter=group.filter(e=>bytes(e.item)<bytes(best.item));
+  const light=lighter.find(isHD) || lighter[0];
+  const ultra=group.find(e=>e!==best && e!==light && info[e.index].quality==='2160p');
+  return [{entry:best,kind:'best',label:isHD(best)?'topHD':'popular'},
+    {entry:light,kind:'light',label:'lighter'},{entry:ultra,kind:'ultra',label:'ultra'}].filter(c=>c.entry);
 }
 
 export function releaseTags(item) {
