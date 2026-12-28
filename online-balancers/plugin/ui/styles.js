@@ -110,10 +110,10 @@ export function installStyles() {
       width: auto;
       flex: 0 1 auto;
       min-width: 0;
-      flex-wrap: nowrap !important;
-      justify-content: flex-end !important;
+      flex-wrap: wrap !important;
+      justify-content: flex-start !important;
       align-items: center !important;
-      margin-left: auto;
+      margin: 0;
     }
 
     .online-page .online-filter-control {
@@ -164,16 +164,10 @@ export function installStyles() {
         color: var(--text-secondary);
       }
       .online-page .online-filters-row {
-        width: auto;
+        width: 100%;
         min-width: 0;
         flex: 0 0 auto;
         align-items: center;
-        margin-left: auto;
-      }
-      .online-page .online-filters-row .online-filter-row {
-        margin-left: 0;
-        justify-content: flex-end !important;
-        flex-wrap: nowrap !important;
       }
 
       /* Compact search telemetry: no card surface, provider details stay behind one control. */
@@ -285,21 +279,172 @@ export function installStyles() {
         overflow-y: auto;
       }
 
-      @media (max-width: 1100px) {
-        .online-page .online-search-toolbar {
-          flex-wrap: wrap !important;
-        }
-
-        /* Single home for the filter row: full width, left-aligned, horizontal scroll. */
-        .online-page .online-filters-row,
-        .online-page .online-filters-row .online-filter-row {
-          width: 100%;
-          margin-left: 0;
-          justify-content: flex-start !important;
-          overflow-x: auto;
-          overscroll-behavior-x: contain;
-        }
+    .online-page .online-workspace {
+      --online-muted: color-mix(in srgb,var(--text-secondary) 82%,var(--text-primary));
+      --online-wash: color-mix(in srgb,var(--text-primary) 7%,transparent);
+      --online-cols: 2.75rem minmax(0,1.3fr) minmax(0,1fr) minmax(5rem,.48fr) 1.25rem;
+      padding-bottom: .5rem;
+    }
+    .online-page :is(.online-workspace,.online-comparison,.online-source-list,.online-related,.online-identity,.online-provider,.online-related-copy,.online-workspace .potok-text) {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .online-page .online-hero {
+      position: relative;
+      padding-block: 1.25rem;
+      align-items: center !important;
+      overflow: hidden;
+    }
+    .online-page .online-backdrop {
+      pointer-events: none;
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: 66%;
+      height: 100%;
+      opacity: .52;
+      mask-image: linear-gradient(90deg,transparent,#000 70%,transparent),linear-gradient(transparent,black 25%,black 65%,transparent);
+      mask-composite: intersect;
+    }
+    .online-page :is(.online-backdrop,.online-art) img {
+      width: 100%; height: 100%; object-fit: cover; object-position: center 32%;
+    }
+    .online-page :is(.online-no-art,.online-art) {
+      position: relative;
+      flex: none;
+      width: clamp(7rem,10vw,10.5rem);
+      aspect-ratio: 2/3;
+      overflow: hidden;
+      border-radius: var(--radius-m);
+      background: var(--online-wash);
+      display:grid;
+      place-items:center;
+    }
+    .online-page .online-identity { position:relative; max-width: 38rem; }
+    .online-page .online-title {
+      font-size:clamp(2rem,3.8vw,4rem);
+      line-height:1.07; letter-spacing:-.04em; font-weight:750;
+      text-wrap:balance;
+    }
+    .online-page :is(.online-kicker,.online-note,.online-tab-active.ui-btn) { color:var(--accent); font-weight:650; }
+    .online-page :is(.online-kicker,.online-secondary,.online-note,.online-columns) { font-size:.875rem; }
+    .online-page :is(.online-secondary,.online-original,.online-columns,.online-next) { color:var(--online-muted); }
+    .online-page .online-comparison { align-items:flex-start !important; }
+    .online-page .online-source-list { flex:1; }
+    .online-page .online-source-heading { align-items:center !important; flex-wrap:wrap; min-height:44px; }
+    .online-page .online-section-name { font-size:1.5rem; letter-spacing:-.025em; font-weight:700; }
+    .online-page .online-all { margin-inline-start:auto; }
+    .online-page :is(.online-all,.online-clear,.online-tab,.online-filter-control .ui-btn,.online-back,.online-accounts-button),
+    .online-player-nav .ui-btn { min-height:44px; }
+    .online-page .online-tabs { flex-wrap:wrap; align-items:center; }
+    .online-page .online-tab.ui-btn {
+      border:0; border-radius:0; background:transparent; min-width:44px; padding:0 .5rem;
+    }
+    .online-page .online-tab-active.ui-btn { box-shadow:inset 0 -2px currentColor; }
+    .online-page .online-columns,
+    .online-page .online-source-row {
+      display:grid;
+      grid-template-columns:var(--online-cols);
+      padding:.875rem;
+      align-items:center;
+      column-gap:1rem !important;
+    }
+    .online-page .online-columns { border-block:1px solid var(--online-line); margin-top:.625rem; }
+    .online-page .online-columns > :first-child { grid-column:2; }
+    .online-page :is(.online-source-row,.online-related-item) {
+      position:relative;
+      border-radius:var(--radius-m);
+      min-height:4.625rem;
+    }
+    .online-page .online-monogram {
+      display:grid;place-items:center;
+      width:2.625rem;height:2.625rem;
+      font-size:1.0625rem;font-weight:700;
+      background:var(--accent-dim);color:var(--accent);
+      border-radius:.75rem;
+    }
+    .online-page :is(.online-provider-name,.online-related-name) { font-weight:650; line-height:1.35; }
+    .online-page .online-uhd {
+      color:color-mix(in srgb,#c493ff 74%,var(--text-primary));
+      background:color-mix(in srgb,#c493ff 14%,transparent);
+      padding:.1875rem .5rem; border-radius:var(--radius-s); font-weight:700; justify-self:start;
+    }
+    .online-page .online-subrow { margin-inline-start:1rem; background:var(--online-wash); }
+    .online-page .online-pinned {
+      background:color-mix(in srgb,var(--accent) 12%,transparent);
+      box-shadow:inset 3px 0 var(--accent);
+    }
+    .online-page .online-related { flex:0 0 clamp(16rem,26vw,25rem); }
+    .online-page .online-related .online-section-name { font-size:1.125rem; padding:.625rem; }
+    .online-page .online-related-item { align-items:center !important; padding:.625rem; }
+    .online-page .online-related-item :is(.online-art,.online-no-art) { width:4rem; }
+    .online-page :is(.online-source-hit,.online-related-hit).ui-btn {
+      position:absolute; inset:0; width:100%; height:100%; overflow:hidden;
+      color:transparent; background:transparent; padding:0; border-radius:inherit;
+    }
+    .online-page :is(.online-source-hit,.online-related-hit) > span { position:absolute; clip-path:inset(50%); }
+    .online-page :is(.online-source-hit,.online-related-hit):focus-visible { box-shadow:var(--kit-focus-ring); }
+    @media (hover:hover) {
+      .online-page :is(.online-source-row,.online-related-item):hover { background:var(--online-wash); }
+    }
+    .online-player-page {
+      min-width:0;
+      --online-nav-height:calc(56px + env(safe-area-inset-top,0px));
+    }
+    .online-player-page:has(.streams-page-layout--mobile-fullscreen) .online-player-nav {
+      position:fixed;
+      inset:0 0 auto;
+      height:var(--online-nav-height);
+      padding:env(safe-area-inset-top,0px) .5rem 0;
+      background:var(--bg-window);
+      justify-content:space-between;
+      flex-wrap:nowrap;
+    }
+    .online-player-page .online-playback-workspace.streams-page-layout--mobile-fullscreen {
+      top:var(--online-nav-height) !important;
+      height:calc(100dvh - var(--online-nav-height)) !important;
+      min-height:0 !important;
+    }
+    .online-player-nav {
+      align-items:center !important;
+      flex-wrap:wrap;
+      margin-bottom:calc(var(--space-xl) + .75rem);
+    }
+    .online-player-nav .online-switch { margin-inline-start:auto; }
+    @media (max-width: 68rem) {
+      .online-page .online-comparison { flex-direction:column; align-items:stretch !important; gap:1rem !important; }
+      .online-page .online-related { flex:auto; }
+      .online-page .online-related-list {
+        flex-direction:row; flex-wrap: nowrap !important; overflow-x: auto;
+        scroll-snap-type:x proximity; padding-bottom:.5rem;
       }
+      .online-page .online-related-item { flex:0 0 min(78vw,18rem); scroll-snap-align:start; }
+    }
+    @media (max-width: 46rem) {
+      .online-page .online-workspace { gap:.625rem !important; }
+      .online-page .online-hero { padding-block:.375rem; gap:.875rem !important; }
+      .online-page .online-hero :is(.online-art,.online-no-art) { width:24vw; }
+      .online-page .online-backdrop { opacity:.22; }
+      .online-page .online-title { font-size:clamp(1.375rem,6.6vw,2rem); }
+      .online-page .online-original { font-size:.8125rem; }
+      .online-page .online-section-name { font-size:1.25rem; }
+      .online-page .online-filter-row { width:100%; }
+      .online-page .online-tabs { width:100%; }
+      .online-page .online-source-list .online-filter-control { flex:1 1 40%; min-width:0; flex-direction:column; align-items:stretch !important; }
+      .online-page .online-source-list .online-filter { width:100%; }
+      .online-page .online-columns { display:none; }
+      .online-page .online-source-row {
+        grid-template-columns:2.25rem minmax(0,1fr) auto 1rem;
+        grid-template-areas:"logo provider quality next" "logo audio quality next";
+        gap:.125rem .625rem !important; padding:.75rem .5rem;
+      }
+      .online-page .online-monogram { grid-area:logo; width:2.25rem; height:2.25rem; }
+      .online-page .online-provider { grid-area:provider; }
+      .online-page .online-resolution { grid-area:quality; max-width:22vw; font-size:.875rem; }
+      .online-page .online-audio { grid-area:audio; color:var(--online-muted); font-size:.8125rem; }
+      .online-page .online-next { grid-area:next; }
+      .online-player-nav .ui-btn,.online-page .online-header .ui-btn { font-size:.8125rem; padding-inline:.5rem; }
+      .online-player-nav { margin-bottom:calc(var(--space-m) + .75rem); }
+    }
 
       /* Badges: small uppercase text labels next to the title — no boxes. */
       .online-page .online-badge-adult,

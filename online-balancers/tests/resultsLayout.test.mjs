@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCoreHttp } from './helpers/coreHttp.mjs';
 
-// Poster-grid results: skeleton cards during the flight, real cards once provider chunks
-// land, and the full-card hit button opens the source.
-test('results render as a poster grid with skeletons and a full-card hit area', async context => {
+test('online details compare sources, filter translations and keep TV poster navigation', async context => {
   globalThis.document = { baseURI: 'https://api.test/plugin/' };
 
   const translations = {};
@@ -177,9 +175,7 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     const pageContent = latest()?.childrenList?.[0]?.childrenList?.[0];
     return pageContent?.childrenList?.find(item => item.styleValue?.startsWith('online-results-grid')) ?? null;
   };
-  const findCard = grid => (grid?.childrenList || [])
-    .find(child => String(child.styleValue ?? '').startsWith('online-grid-card')
-      && !String(child.styleValue ?? '').includes('online-grid-card-skeleton'));
+  const findCard = () => findDeep(latest(),node=>node.styleValue==='online-workspace');
 
   controller.applyRoute({
     query: { q: 'Тайтл' },
@@ -231,25 +227,16 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     'every loading card includes text skeletons for metadata',
   );
 
-  // After the chunks land the real card replaces the skeletons: title, meta, adult badge.
-  await waitFor(() => findCard(resultsGrid()));
+  await waitFor(() => findCard());
   assert.equal(state.status, 'loading', 'the first card arrives before the full search completes');
-  assert.equal(
-    resultsGrid().childrenList.length,
-    6,
-    'arrived cards replace reserved slots without collapsing the loading grid',
-  );
-  assert.ok(
-    findDeep(resultsGrid(), node => String(node.styleValue ?? '').includes('online-grid-card-skeleton')),
-    'unresolved result slots stay skeletons while providers are still pending',
-  );
+  assert.ok(findDeep(findCard(),node=>node.styleValue==='online-source-hit'));
   assert.ok(
     findDeep(latest(), node => node.styleValue === 'online-filters-row'),
     'filters are available as soon as partial cards arrive',
   );
   // Let the streamed chunks settle (mock deliveries have small delays).
   await new Promise(resolve => setTimeout(resolve, 500));
-  const card = findCard(resultsGrid());
+  const card = findCard();
   assert.ok(findDeep(card, node => String(node.text ?? '') === 'Тайтл'), 'card title rendered');
   assert.ok(
     findDeep(card, node => String(node.text ?? '').includes('1080p')),
@@ -259,21 +246,12 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     findDeep(card, node => node.styleValue === 'online-badge-adult'),
     'the adult provider is marked on the card',
   );
-  assert.ok(
-    findDeep(card, node => node.styleValue === 'online-grid-providers'),
-    'merged providers render on their own stable line',
-  );
-  assert.ok(
-    findDeep(card, node => node.styleValue === 'online-grid-provider-badge'
-      && String(node.text ?? '') !== 'Kodik'),
-    'a merged card does not inherit the first arriving provider badge',
-  );
+  assert.ok(findDeep(card,node=>node.styleValue==='online-provider-name' && node.text==='Kodik'));
 
   // The full-card hit button opens the source. A single playable item autoplays and does not hand a
   // fake one-row episode selector to the host.
-  const hit = card.childrenList.find(child => child.styleValue === 'online-grid-hit');
-  assert.ok(hit, 'expected the full-card hit button');
-  assert.equal(hit.text, 'Тайтл', 'keyboard users can identify the card by its title');
+  const hit = findDeep(card,node=>node.styleValue==='online-source-hit' && node.text.includes('Kodik'));
+  assert.match(hit.text,/Тайтл.*AniDUB/);
   const { resultList } = await import('../plugin/ui/results.js');
   const single = resultList({
     groups: [{id: 'missing', title: 'Без постера', variants: [state.items[0]], year: 2026}],
@@ -287,6 +265,7 @@ test('results render as a poster grid with skeletons and a full-card hit area', 
     () => checkPlatformLayouts(state, registry));
   hit.click();
   await waitFor(() => state.selectedEpisodes.length === 1);
+  assert.deepEqual(state.selectedStream.variants.map(item=>item.providerId),['kodik']);
   assert.equal(state.activeEpisodeId, '1:1');
   assert.equal(presented.length, 0);
 });

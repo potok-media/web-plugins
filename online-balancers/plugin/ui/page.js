@@ -2,6 +2,7 @@ import { groupSources } from '../search/grouping.js';
 import { partById, sdkMedia } from '../search/mediaParts.js';
 import { buildFilters } from './filters.js';
 import { loadingGrid, resultList } from './results.js';
+import { comparison, currentGroup } from './comparison.js';
 import { accountsButton, accountsModal } from './accounts.js';
 import {
   Alert,
@@ -126,13 +127,18 @@ function tvContent({ state, actions, registry, groups }) {
   return VStack().spacing(8).children(children);
 }
 
+function cardButton(state, actions) {
+  return state.returnTo && Button(t('browse.card')).icon('arrow-left').variant('ghost')
+    .style('online-back').onClick(actions.backToCard);
+}
+
 function pageContent({ state, actions, registry, groups }) {
   const brand = HStack().spacing(5).style('online-brand').children([
     Text('Potok ').style('online-brand-base'),
     Text('Online').style('online-brand-accent'),
   ]);
-  const headerChildren = [brand];
-  if (state.status !== 'idle') {
+  const headerChildren = [cardButton(state, actions) || brand];
+  if (!state.returnTo && state.status !== 'idle') {
     headerChildren.push(HStack()
       .spacing(8)
       .style('online-query-pill')
@@ -157,21 +163,14 @@ function pageContent({ state, actions, registry, groups }) {
       .onAction(actions.retrySearch));
     return VStack().spacing(16).children(children);
   }
-  const toolbarChildren = [providerStatusSummary({ state, groups, registry })];
-  if (state.status === 'ready' || groups.length > 0) {
-    toolbarChildren.push(HStack()
-      .spacing(12)
-      .style('online-filters-row')
-      .children([buildFilters({ groups, state, actions, registry })]));
-  }
-  children.push(HStack()
+  const toolbar = HStack()
     .spacing(16)
     .style('online-search-toolbar')
-    .children(toolbarChildren));
+    .children([providerStatusSummary({ state, groups, registry })]);
   // Loading without any arrived batch yet: card-shaped skeletons. Provider progress remains
   // visible above the grid throughout the whole request.
   if (state.status === 'loading' && state.items.length === 0) {
-    children.push(loadingGrid());
+    children.push(toolbar,loadingGrid());
     return VStack().spacing(16).children(children);
   }
 
@@ -181,8 +180,13 @@ function pageContent({ state, actions, registry, groups }) {
   } else if (state.episodeStatus === 'error') {
     children.push(Alert(state.episodeError).variant('error').icon('circle-alert'));
   }
-  children.push(resultList({ groups, state, actions, registry }));
+  const group = currentGroup(groups,state);
+  children.push(group ? comparison({group,groups,state,actions,registry}) : searchErrorOrEmpty(),toolbar);
   return VStack().spacing(16).children(children);
+}
+
+function searchErrorOrEmpty() {
+  return EmptyState().icon('search-x').title(t('search.empty')).description(t('search.emptyHint'));
 }
 
 export function buildPage({ state, actions, registry }) {
@@ -205,7 +209,15 @@ export function buildPage({ state, actions, registry }) {
     // While the episode resolves upstream (playVideo not dispatched yet) the host shows a
     // centered loading state in the stage instead of a black screen.
     stage.loading(state.playbackPending === true);
-    return stage;
+    if (PotokSDK.platform?.isTV) return stage;
+    return VStack().spacing(0).style('online-player-page').children([
+      HStack().spacing(8).style('online-player-nav').children([
+        cardButton(state,actions),
+        Button(t('browse.switch')).variant('glass').icon('arrow-left-right')
+          .style('online-switch').onClick(actions.closeEpisodeSelector),
+      ].filter(Boolean)),
+      stage,
+    ]);
   }
   const props = { state, actions, registry, groups: groupSources(state.items, state.context?.media) };
   const content = PotokSDK.platform?.select({

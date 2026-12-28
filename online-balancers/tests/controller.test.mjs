@@ -4,6 +4,35 @@ import test from 'node:test';
 import { createAppController } from '../plugin/app/controller.js';
 import { createPageState } from '../plugin/app/state.js';
 
+test('opening online never auto-selects; successful playback pins its source and card navigation stops playback',async()=>{
+  const saved=new Map(),routes=[];
+  const storage={getItem:async k=>saved.get(k),setItem:async(k,v)=>saved.set(k,v)};
+  const state=createPageState();
+  const variant={providerId:'collaps',sourceId:'abc',voice:'Studio',url:'private'};
+  const group={id:'media:1',variants:[variant],mediaType:'movie'};
+  const controller=createAppController({
+    state,storage,searchService:{search:async()=>({items:[],errors:{}})},
+    episodeService:{fetchGroupedEpisodes:async()=>({episodes:[{id:'one'}]})},
+    playbackService:{play:async()=>({sourceStream:variant})},
+    ui:{navigateTo:path=>routes.push(path),stopVideo:()=>routes.push('stop'),showHUD(){}},translate:k=>k,
+  });
+  const route={query:{q:'Demo'},streamPage:{returnTo:'/media/series/mal%3A1?g=two'}};
+  controller.applyRoute(route);
+  assert.equal(state.episodeSelectorOpen,false);
+  await controller.actions.openSource(group);
+  assert.equal(saved.size,1);
+  assert.doesNotMatch(JSON.stringify([...saved]),/private/);
+  controller.actions.backToCard();
+  assert.deepEqual(routes,['stop',route.streamPage.returnTo]);
+  assert.equal(state.episodeSelectorOpen,false);
+  controller.applyRoute({query:{q:'Other'},streamPage:{returnTo:'//example.invalid'}});
+  assert.equal(state.returnTo,'');
+  controller.applyRoute(route);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(state.lastSource.sourceId,'abc');
+  assert.equal(state.episodeSelectorOpen,false);
+});
+
 function deferred() {
   let resolve;
   let reject;

@@ -1,5 +1,5 @@
 import { compareQualities } from '../search/grouping.js';
-import { HStack, Select, Text, t } from './sdk.js';
+import { Button, HStack, Select, Text, t } from './sdk.js';
 
 function selectedFilterValue(value) {
   return typeof value === 'object' && value ? value.id : value;
@@ -41,10 +41,16 @@ export function buildFilters({ groups, state, actions, registry }, tv = false) {
       .children([Text(label).style('online-filter-label'), component]);
   };
 
-  const controls = [
-    control(t('filters.source'), 'online-provider-filter', providerItems, state.activeProvider, 'online-filter-source', actions.setProvider),
+  const provider = control(t('filters.source'), 'online-provider-filter', providerItems, state.activeProvider, 'online-filter-source', actions.setProvider);
+  const voice = control(t('filters.voice'), 'online-voice-filter', voiceItems, state.activeVoice, 'online-filter-voice', actions.setVoice);
+  if (tv) return [provider,
     control(t('filters.quality'), 'online-quality-filter', qualityItems, state.activeQuality, 'online-filter-quality', actions.setQuality),
-    control(t('filters.voice'), 'online-voice-filter', voiceItems, state.activeVoice, 'online-filter-voice', actions.setVoice),
-  ];
-  return tv ? controls : HStack().spacing(16).style('online-filter-row').children(controls);
+    voice];
+  const tabs=HStack().spacing(6).style('online-tabs').children(qualityItems.map(item=>
+    Button(/^2160p?$/i.test(item.id)?'4K':item.label).variant('ghost')
+      .style(`online-tab${item.id===state.activeQuality?' online-tab-active':''}`)
+      .onClick(()=>actions.setQuality(item.id))));
+  return HStack().spacing(12).style('online-filter-row').children([
+    tabs,provider,voiceItems.length>1 && voice,
+  ].filter(Boolean));
 }

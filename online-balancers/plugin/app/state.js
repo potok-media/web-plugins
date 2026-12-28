@@ -1,6 +1,9 @@
 export function createPageState() {
   return {
     routeKey: '',
+    returnTo: '',
+    activeGroup: '',
+    lastSource: null,
     query: '',
     context: {},
     status: 'idle',
@@ -12,7 +15,7 @@ export function createPageState() {
     // Drives the result-card chips (shimmer while pending, retry on soft errors, the
     // accounts modal for locked account providers).
     providerStatus: {},
-    // Result cards with the provider tail expanded (the "+N more" toggle), keyed by group id.
+    // Expanded translations, keyed by group and provider.
     expandedTails: {},
     activeProvider: 'all',
     activeQuality: 'all',

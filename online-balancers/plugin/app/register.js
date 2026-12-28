@@ -9,6 +9,7 @@ export function registerPlugin({ controller, renderLayout, searchService, episod
   });
   // Keep the layout out of URLs and provider requests. Only reuse it for the same route.
   let pageMedia = null;
+  let origin = null;
   const withMedia = (value, context) => {
     const media = sdkMedia(context) || sdkMedia(value) || sdkMedia(PotokSDK.runtime?.context);
     return media ? { ...value, media } : value;
@@ -53,7 +54,10 @@ export function registerPlugin({ controller, renderLayout, searchService, episod
       const media = sdkMedia(props) || sdkMedia(PotokSDK.runtime?.context) || pageMedia;
       const matches = media && media.titleId === query?.titleId && media.mediaId === query?.mediaId
         && (media.videoId || '') === (query?.videoId || '');
-      controller.applyRoute({ ...props, media: matches ? media : sdkMedia(props) });
+      const fromCard = origin && origin.title === query?.q && origin.titleId === query?.titleId
+        && origin.mediaId === query?.mediaId;
+      controller.applyRoute({ ...props, media: matches ? media : sdkMedia(props),
+        cardPath: fromCard ? origin.path : undefined });
       return { label: t('manifest.name'), layout: renderLayout() };
     },
   });
@@ -77,6 +81,8 @@ export function registerPlugin({ controller, renderLayout, searchService, episod
               return;
             }
             pageMedia = sdkMedia(input);
+            origin = {title,titleId:pageMedia?.titleId,mediaId:pageMedia?.mediaId,path:props?.streamPage?.returnTo};
+            controller.actions.prepareOnline();
             PotokSDK.ui.navigateTo(pageUrl(title, { ...context, media: pageMedia }));
           }),
       };

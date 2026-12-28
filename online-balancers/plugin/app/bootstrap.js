@@ -49,6 +49,7 @@ export function bootstrap({ client = createOnlineBalancersClient(), registry = s
     client,
     registry,
     ui: PotokSDK.ui,
+    storage: PotokSDK.storage.local,
     translate: t,
   });
   const renderLayout = () => buildPage({ state, actions: controller.actions, registry });

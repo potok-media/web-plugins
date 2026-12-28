@@ -950,7 +950,7 @@ export function createPlaybackService({
     // the player there instead of lifting the fullscreen overlay.
     const inlinePayload = { ...payload, mount: 'inline' };
     PotokSDK.logging.log('[Playback] play — calling playVideo with payload (mount=inline)');
-    playVideo(inlinePayload);
+    await playVideo(inlinePayload);
     return payload;
   }
 

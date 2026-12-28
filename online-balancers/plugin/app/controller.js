@@ -13,11 +13,14 @@ export function createAppController({
   client,
   registry,
   ui,
+  storage,
   translate,
 }) {
   let render = () => {};
   let searchRevision = 0;
   let playbackRevision = 0;
+  let selectionRevision = 0;
+  let preferenceKey = '';
   let searchWaitTimer = null;
 
   function emit() {
@@ -222,13 +225,28 @@ export function createAppController({
   function applyRoute(props) {
     const context = pageContextFromRoute(props?.query || {});
     if (props?.media) context.media = props.media;
+    state.returnTo = [props?.cardPath,props?.streamPage?.returnTo].find(path =>
+      typeof path === 'string' && /^\/media\/[^/]+\/[^/]/.test(path) && !/[\\\r\n]/.test(path)) || '';
     const routeKey = JSON.stringify(context);
     if (routeKey === state.routeKey) return;
 
+    selectionRevision++;
     if (state.playbackPending) cancelPendingPlayback();
     searchRevision += 1;
     state.routeKey = routeKey;
     state.context = context;
+    state.activeGroup = '';
+    state.lastSource = null;
+    preferenceKey = `online:last:${JSON.stringify(context.media
+      ? [context.media.titleId,context.media.mediaId]
+      : [context.type,context.title,context.year,context.imdbId,context.tmdbId])}`;
+    if (storage && context.title) {
+      void storage.getItem(preferenceKey).then(last=>{
+        if (state.routeKey !== routeKey || state.lastSource || !last?.providerId || !last.sourceId) return;
+        state.lastSource = last;
+        emit();
+      }).catch(()=>{});
+    }
     state.query = context.title || '';
     state.status = context.title ? 'loading' : 'idle';
     state.items = [];
@@ -278,7 +296,7 @@ export function createAppController({
       const playbackEpisode = group.mediaType === 'movie'
         ? { ...selected, season: null, episode: null }
         : selected;
-      await playbackService.play(
+      const payload = await playbackService.play(
         stream,
         playbackEpisode,
         state.context,
@@ -286,6 +304,11 @@ export function createAppController({
         group.mediaType === 'movie' ? undefined : String(selected?.id || ''),
       );
       if (revision !== playbackRevision) return;
+      const source = payload?.sourceStream || stream;
+      if (source?.providerId && source.sourceId && preferenceKey) {
+        state.lastSource = {providerId:source.providerId,sourceId:source.sourceId,voice:stream.voice || ''};
+        if (storage) void storage.setItem(preferenceKey,state.lastSource).catch(()=>{});
+      }
       // Publish the completed transition as well as mutating the local state. While the host player
       // is mounted it masks this stage, but after the player closes the latest plugin schema becomes
       // visible again; leaving the last emitted schema at loading=true resurrects a phantom loader.
@@ -301,6 +324,7 @@ export function createAppController({
   }
 
   async function openSource(group) {
+    const selection = ++selectionRevision;
     const routeKey = state.routeKey;
     state.selectedId = group.id;
     state.selectedStream = group;
@@ -314,7 +338,7 @@ export function createAppController({
     emit();
     try {
       const result = await episodeService.fetchGroupedEpisodes(group, state.context);
-      if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
+      if (selection !== selectionRevision || state.routeKey !== routeKey || state.selectedId !== group.id) return;
       if (!result.episodes.length) throw new Error(translate('episodes.empty'));
       if (result.variants?.length) state.selectedStream = {
         ...group, variants: result.variants, episodeSource: result.episodeSource,
@@ -332,7 +356,7 @@ export function createAppController({
         await playEpisode(state.selectedStream, first, firstAudios[0]?.id ?? null);
       }
     } catch (error) {
-      if (state.routeKey !== routeKey || state.selectedId !== group.id) return;
+      if (selection !== selectionRevision || state.routeKey !== routeKey || state.selectedId !== group.id) return;
       state.episodeStatus = 'error';
       state.episodeError = error instanceof Error ? error.message : String(error);
       emit();
@@ -346,6 +370,7 @@ export function createAppController({
   }
 
   function restoreResults({ stopPlayback = false } = {}) {
+    selectionRevision++;
     if (state.playbackPending || stopPlayback) cancelPendingPlayback();
     ui.dismissEpisodes?.();
     if (stopPlayback) ui.stopVideo?.();
@@ -354,6 +379,24 @@ export function createAppController({
   }
 
   const actions = Object.freeze({
+    prepareOnline() {
+      if (state.selectedStream) restoreResults({stopPlayback:state.episodeSelectorOpen});
+    },
+    backToCard() {
+      if (!state.returnTo) return;
+      if (state.selectedStream) restoreResults({stopPlayback:state.episodeSelectorOpen});
+      ui.navigateTo(state.returnTo);
+    },
+    chooseGroup(id) {
+      state.activeGroup = id;
+      state.expandedTails = {};
+      resetPageFilters(state);
+      restoreResults();
+    },
+    clearFilters() {
+      resetPageFilters(state);
+      emit();
+    },
     retrySearch() { return runSearch(true); },
     // Soft-error retry: re-runs ONE provider against the current query and merges its
     // items in place of the previous attempt's — no full refetch.

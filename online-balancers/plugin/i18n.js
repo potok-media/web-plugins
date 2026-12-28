@@ -5,6 +5,11 @@ PotokSDK.i18n.registerTranslations({
   en: {
     [I18N_NAMESPACE]: {
       manifest: { name: 'Online', sourceName: 'Online sources' },
+      browse: {
+        card:'Back to title', switch:'Change source', last:'Last selected', sources:'Sources',
+        related:'Other results', unknown:'Not listed', all:'All sources', clear:'Clear filters',
+        variants:'Options: {{count}}', option:'Option {{number}}', seasons:'Seasons and related titles',
+      },
       filters: { source: 'Source', quality: 'Quality', voice: 'Voice', all: 'All', connectAccount: 'Connect account' },
       search: {
         timeoutMarker: 'timed out',
@@ -20,7 +25,7 @@ PotokSDK.i18n.registerTranslations({
         retry: 'Retry',
         partialFailure: '{{providers}} did not respond. Other results are still available.',
         checkingSummary: 'Checking sources · {{done}} of {{total}}',
-        completeSummary: '{{total}} sources checked · {{count}} cards found',
+        completeSummary: 'Providers checked: {{total}}',
         longWait: 'This is taking longer than usual. Cancelling in {{remaining}}.',
         timeoutMessage: 'No response was received within 60 seconds. Please try again.',
         timeoutNotification: 'The request was cancelled because no response was received within 60 seconds.',
@@ -122,6 +127,11 @@ PotokSDK.i18n.registerTranslations({
   ru: {
     [I18N_NAMESPACE]: {
       manifest: { name: 'Онлайн', sourceName: 'Онлайн-источники' },
+      browse: {
+        card:'К карточке', switch:'Сменить источник', last:'Последний выбор', sources:'Источники',
+        related:'Другие результаты', unknown:'Не указана', all:'Все источники', clear:'Сбросить фильтры',
+        variants:'Вариантов: {{count}}', option:'Вариант {{number}}', seasons:'Сезоны и другие результаты',
+      },
       filters: { source: 'Источник', quality: 'Качество', voice: 'Озвучка', all: 'Все', connectAccount: 'Подключить аккаунт' },
       search: {
         heading: 'Результаты',
@@ -138,7 +148,7 @@ PotokSDK.i18n.registerTranslations({
         retry: 'Повторить',
         partialFailure: '{{providers}} временно не ответили. Остальные результаты доступны.',
         checkingSummary: 'Проверяем источники · {{done}} из {{total}}',
-        completeSummary: '{{total}} источников проверено · найдено {{count}} карточек',
+        completeSummary: 'Проверено провайдеров: {{total}}',
         longWait: 'Запрос выполняется дольше обычного. Отмена через {{remaining}}.',
         timeoutMarker: 'время ожидания',
         timeoutMessage: 'Не удалось получить ответ за 60 секунд. Попробуйте ещё раз.',

@@ -290,6 +290,8 @@ test('plugin registers the online-balancers source and delegates the complete fl
     '/api/v1/refresh',
   ]);
 
+  const find=(node,style)=>node?.styleValue===style ? node :
+    node?.childrenList?.map(child=>find(child,style)).find(Boolean);
   const queriedPage = pageSlot.render({ query: { q: 'Anime 2024!!!' } });
   const loadingContent = queriedPage.layout.childrenList[0].childrenList[0];
   assert.equal(loadingContent.childrenList[0].styleValue, 'online-header');
@@ -300,10 +302,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // ready render (the one carrying the filters row) instead of a single tick.
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const latest = rendered.at(-1)?.layout;
-    const latestToolbar = latest?.childrenList?.[0]?.childrenList?.[0]?.childrenList
-      ?.find(item => item.styleValue === 'online-search-toolbar');
-    const latestFiltersRow = latestToolbar?.childrenList
-      ?.find(item => item.styleValue === 'online-filters-row');
+    const latestFiltersRow = find(latest,'online-filters-row');
     if (latestFiltersRow?.styleValue === 'online-filters-row') break;
     await new Promise(resolve => setImmediate(resolve));
   }
@@ -326,13 +325,14 @@ test('plugin registers the online-balancers source and delegates the complete fl
       && item.styleValue === 'online-search-complete-icon'),
     'completed search uses the shared Lucide success icon',
   );
-  const filtersRow = searchToolbar.childrenList.find(item => item.styleValue === 'online-filters-row');
+  const filtersRow = find(readyContent,'online-filters-row');
   assert.equal(filtersRow.styleValue, 'online-filters-row');
   const filters = filtersRow.childrenList[0];
   assert.equal(filters.styleValue, 'online-filter-row');
-  assert.deepEqual(filters.childrenList.map(item => item.childrenList[0].text), ['Источник', 'Качество', 'Озвучка']);
-  const selects = filters.childrenList.map(item => item.childrenList[1]);
-  assert.deepEqual(selects.map(item => item.type), ['Select', 'Select', 'Select']);
+  const [tabs,...controls]=filters.childrenList;
+  assert.deepEqual(controls.map(item => item.childrenList[0].text), ['Источник', 'Озвучка']);
+  const selects = controls.map(item => item.childrenList[1]);
+  assert.deepEqual(selects.map(item => item.type), ['Select', 'Select']);
   assert.deepEqual(selects[0].optionsValue.map(item => item.label), [
     'Все',
     'AniLibria',
@@ -341,8 +341,8 @@ test('plugin registers the online-balancers source and delegates the complete fl
     'KinoWatch (KinoPub) · Подключить аккаунт',
     'Rezka · Подключить аккаунт',
   ]);
-  assert.deepEqual(selects[1].optionsValue.map(item => item.label), ['Все', '1080p', '720p']);
-  assert.deepEqual(selects[2].optionsValue.map(item => item.label), ['Все', 'AniDUB', 'SHIZA']);
+  assert.deepEqual(tabs.childrenList.map(item => item.text), ['Все', '1080p', '720p']);
+  assert.deepEqual(selects[1].optionsValue.map(item => item.label), ['Все', 'AniDUB', 'SHIZA']);
   assert.equal(header.childrenList[2].text, "Аккаунты");
   header.childrenList[2].click();
   const accountRoot = rendered.at(-1).layout;
@@ -358,20 +358,17 @@ test('plugin registers the online-balancers source and delegates the complete fl
   const rezkaModal = rendered.at(-1).layout.childrenList[1];
   assert.equal(rezkaModal.titleValue, 'Rezka');
   rezkaModal.close();
-  const resultsList = readyContent.childrenList.find(item => item.styleValue === 'online-results-grid');
-  assert.ok(resultsList, 'expected the results grid');
-  assert.equal(resultsList.childrenList.length, 2);
-  const firstCard = resultsList.childrenList[0];
-  assert.equal(firstCard.styleValue, 'online-grid-card');
-  // Grid card: poster, title with badges, meta line and the full-card hit button.
-  assert.ok(firstCard.childrenList.some(child => child.styleValue === 'online-grid-hit'),
-    'expected the full-card hit button');
-
-  // The hit button opens the source.
-  const hit = firstCard.childrenList.find(child => child.styleValue === 'online-grid-hit');
+  const resultsList=find(readyContent,'online-source-list');
+  assert.ok(find(readyContent,'online-related-item'));
+  const providers=resultsList.childrenList.filter(item=>item.styleValue==='online-source-row');
+  assert.equal(providers.length,2);
+  find(providers[1],'online-source-hit').click();
+  assert.ok(find(rendered.at(-1).layout,'online-source-row online-subrow'));
+  const hit=find(resultsList,'online-all');
   await hit.click();
-  // The plugin renders pure InlinePlayer — no extra top bar; source/voice live in player settings.
-  const selectorWorkspace = rendered.at(-1).layout;
+  const stage=()=>find(rendered.at(-1).layout,'online-playback-workspace');
+  assert.ok(find(rendered.at(-1).layout,'online-switch'));
+  const selectorWorkspace = stage();
   assert.equal(selectorWorkspace.type, 'InlinePlayer');
   assert.equal(selectorWorkspace.childrenList.length, 0);
   assert.equal(presented.length, 1);
@@ -392,18 +389,19 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // Picking a specific audio resolves ONLY that candidate and starts inline playback.
   const ep1 = presented[1].episodes[1];
   presented[1].onPlay(ep1, ep1.audios[0].id);
-  assert.equal(rendered.at(-1).layout.type, 'InlinePlayer');
-  assert.equal(rendered.at(-1).layout.loadingValue, true);
+  assert.equal(stage().type, 'InlinePlayer');
+  assert.equal(stage().loadingValue, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(played.length, 1);
   // Once the host owns the real player, the plugin must publish loading=false.
-  assert.equal(rendered.at(-1).layout.loadingValue, false);
+  assert.equal(stage().loadingValue, false);
   assert.equal(played[0].mount, 'inline');
   assert.equal(played[0].voice, 'AniLiberty');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamType, 'm3u8');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamUrl, 'https://api.test/stream/42.m3u8');
-  assert.equal(typeof rendered.at(-1).layout.close, 'function');
-  rendered.at(-1).layout.close();
+  assert.equal(typeof stage().close, 'function');
+  stage().close();
+  assert.ok(find(rendered.at(-1).layout,'online-source-row online-pinned'));
   assert.equal(rendered.at(-1).layout.type, 'Page');
   assert.equal(rendered.at(-1).layout.childrenList[0].childrenList[0].childrenList[0].styleValue, 'online-header');
   // One upstream resolution, but the descriptor carries every voice variant of the episode.
