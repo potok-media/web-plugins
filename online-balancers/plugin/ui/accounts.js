@@ -146,6 +146,12 @@ function providerControls(state, provider, actions) {
         .variant('primary')
         .onClick(actions.startFilmix));
     }
+  } else if (providerId === 'fancdn') {
+    items.push(
+      Alert(t('accounts.fanSession')).variant('warning').icon('triangle-alert'),
+      field('cookie', 'Cookie', state.accountDraft.cookie, actions, { type: 'password' }),
+      Button(t('accounts.connect')).variant('primary').onClick(actions.connectFanCdn),
+    );
   } else if (providerId === 'rezka') {
     items.push(
       Alert(t('accounts.rezkaWarning')).variant('warning').icon('triangle-alert'),

@@ -77,8 +77,14 @@ public sealed partial class VeoVeoProvider(HttpClient http, IMemoryCache? cache 
         else
         {
             var catalog = await GetCatalogAsync(selection.SourceId, cancellationToken);
-            var variant = catalog.SelectMany(item => item.EpisodeVariants ?? [])
-                .FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.Filepath))
+            var movie = catalog.FirstOrDefault()?.Season?.Order == 0;
+            var variant = catalog.Where(item => movie ||
+                    ((selection.Season is null || item.Season?.Order == selection.Season) &&
+                     (selection.Episode is null || item.Order == selection.Episode)))
+                .SelectMany(item => item.EpisodeVariants ?? [])
+                .FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.Filepath) &&
+                    (string.IsNullOrWhiteSpace(selection.Voice) ||
+                     string.Equals(item.Title, selection.Voice, StringComparison.OrdinalIgnoreCase)))
                 ?? throw new ProviderException("VeoVeo did not return a playable stream.");
             locator = new VeoVeoLocator(variant.Filepath!, variant.Title);
         }

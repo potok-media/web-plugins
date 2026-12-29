@@ -12,7 +12,7 @@ export function createSessionStore() {
     const src = String(sourceId ?? '');
     const s = String(season ?? '');
     const e = String(episode ?? '');
-    if (!p) return null;
+    if (!p || p === 'ailiberty') return null;
     return locator ? `${p}:${src}:${s}:${e}:${locator}` : `${p}:${src}:${s}:${e}`;
   }
 

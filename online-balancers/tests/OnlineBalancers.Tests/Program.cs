@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,10 +13,33 @@ using OnlineBalancers.Providers;
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("AniLiberty maps search, episodes and the best HLS quality", AniLibertyContract),
+    ("AniLiberty resolves standalone movies", AniLibertyMovieTests.RunAsync),
+    ("AniMedia validates release playlists", AniMediaTests.RunAsync),
+    ("AnimeGo resolves movies", AnimeGoMovieTests.RunAsync),
+    ("AnimeON resolves the selected episode", AnimeONEpisodeTests.RunAsync),
+    ("Animebesst searches and resolves episodes", AnimebesstTests.RunAsync),
+    ("Dreamerscast resolves release playlists", DreamerscastTests.RunAsync),
+    ("Mikai resolves episode voices", MikaiTests.RunAsync),
+    ("AiLiberty refreshes playlist links", AiLibertyTests.RunAsync),
+    ("RgShows resolves TMDB sources", RgShowsTests.RunAsync),
+    ("AsiaGe, Geosaitebi and Kinoflix resolve Georgian streams", GeoTests.RunAsync),
+    ("Ukrainian catalogs resolve embedded players", UkrTests.RunAsync),
+    ("Studio catalogs resolve movies and episodes", StudioTests.RunAsync),
+    ("LordFilm follows site changes", NativeSiteTests.LordFilmAsync),
+    ("LeProduction reads the current catalog", NativeSiteTests.LeProductionAsync),
+    ("RuDub selects the requested release", NativeSiteTests.RuDubAsync),
+    ("Kinoteatr.kg parses current catalog", NativeSiteTests.KinoteatrkgAsync),
+    ("Kinogo and Zetflix parse catalogs and playlists", CatalogTests.RunAsync),
+    ("RUTUBE filters games and VeoVeo/NinePeso honor episode and voice", MovieProviderRegressions.RunAsync),
+    ("FanCDN uses a personal session", CdnTests.RunAsync),
+    ("FanCDN client rejects redirects", FanCdnRedirect),
     ("AnimeGo exposes translations and resolves an HLS stream", AnimeGoContract),
     ("AnimeGo supports the current player/videos contract", AnimeGoCurrentContract),
+    ("Kodik searches all aliases with isolated cache entries", KodikSearchTests.RunAsync),
     ("Kodik maps API seasons and decodes player streams", KodikContract),
-    ("Kodik prefers a Kinopoisk identifier and never searches by IMDb", KodikIdentifierPriorityContract),
+    ("Kodik combines external identifiers and titles", KodikIdentifierPriorityContract),
+    ("DASH playback routing", DashPlaybackTests.RunAsync),
+    ("Lift and Collaps expose verified HLS variants", EmbedHlsTests.RunAsync),
     ("Kodik supports the current spaced bootstrap contract", KodikCurrentPlayerContract),
     ("KinoPub uses a request account for search, episodes and audio selection", KinoPubContract),
     ("KinoPub finds multi-season series like The Mentalist with Russian title and broadcast season year", KinoPubMentalistContract),
@@ -31,6 +55,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("VideoHUB degrades to no result when Alloha is unavailable", VideoHubAllohaFailureContract),
     ("VeoVeo accepts an IMDb identifier from the identifier set", VeoVeoIdentifierContract),
     ("Collaps parses embed series/movies and resolves HLS streams", CollapsContract),
+    ("Collaps uses its built-in key for title-only searches", CollapsTitleSearch),
     ("HDVB maps videos, serial episodes and iframe playlist streams", HdvbContract),
     ("VkMovie authenticates anonymously and resolves full-length 4K movies", VkMovieContract),
     ("Redheadsound parses DLE search and ladoni HTTP player data", RedheadsoundContract),
@@ -187,7 +212,8 @@ static async Task KodikContract()
         "kodik-api.com" => KodikSearchResponse(request, api),
         "kodikplayer.com" when request.RequestUri.AbsolutePath.StartsWith("/video/") => iframe,
         "kodikplayer.com" when request.RequestUri.AbsolutePath.Contains("app.player") => $"type:\"POST\",url:atob(\"{encodedEndpoint}\")",
-        "kodikplayer.com" when request.RequestUri.AbsolutePath == "/get-video" => $"{{\"720\":[{{\"src\":\"{encodedStream}\"}}]}}",
+        "kodikplayer.com" when request.RequestUri.AbsolutePath == "/get-video" =>
+            $"{{\"720\":[{{\"src\":\"{encodedStream}\"}}],\"480\":[{{\"src\":\"{encodedStream}\"}}]}}",
         _ => throw new InvalidOperationException(request.RequestUri.ToString()),
     });
     var provider = new KodikProvider(http);
@@ -204,14 +230,15 @@ static async Task KodikContract()
 
     var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, "Дубляж", episode.Locator), default);
     Equal("https://cdn.test/manifest.m3u8", playback.Url);
-    Equal("720p", playback.Quality);
+    Equal("480p", playback.Quality);
+    Equal("480p", Single(playback.Variants!).Quality);
 }
 
 static string KodikSearchResponse(HttpRequestMessage request, string response)
 {
     var query = request.RequestUri!.Query;
-    Equal(true, query.Contains("title=Test%20Anime", StringComparison.Ordinal));
-    Equal(false, query.Contains("imdb_id=", StringComparison.Ordinal));
+    Equal(true, Regex.IsMatch(query, @"\btoken=[^&]+"));
+    if (!query.Contains("title=Test%20Anime", StringComparison.Ordinal)) return """{"results":[]}""";
     Equal(false, query.Contains("kinopoisk_id=", StringComparison.Ordinal));
     return response;
 }
@@ -241,10 +268,10 @@ static async Task KodikIdentifierPriorityContract()
         ]);
 
     Equal("kodik-kp", Single(await provider.SearchAsync(query, default)).SourceId);
-    Equal(1, calls.Count);
-    Contains("kinopoisk_id=123456", calls[0].Query);
-    Equal(false, calls[0].Query.Contains("imdb_id=", StringComparison.Ordinal));
-    Equal(false, calls[0].Query.Contains("title=", StringComparison.Ordinal));
+    Equal(4, calls.Count);
+    Equal(true, calls.Any(url => url.Query.Contains("kinopoisk_id=123456")));
+    Equal(true, calls.Any(url => url.Query.Contains("imdb_id=tt0434665")));
+    Equal(2, calls.Count(url => url.Query.Contains("title=")));
 }
 
 static async Task AnimeGoCurrentContract()
@@ -1021,9 +1048,10 @@ static async Task LordFilmContract()
 
     var playback = await provider.ResolveAsync(
         new PlaybackSelection(source.SourceId, query, null, null, null, null), default);
-    // DASH (1080p) предпочитается HLS; Referer nextembed уходит в заголовки.
-    Equal("https://cdn.interkh.com/m/master.mpd", playback.Url);
-    Equal("1080p", playback.Quality);
+    // DASH requiring the embed Referer cannot be routed by the HLS relay.
+    Equal("https://cdn.interkh.com/m/master.m3u8", playback.Url);
+    Equal("HLS", playback.Quality);
+    Equal(playback.Url, Single(playback.Variants!).Url);
     Equal("https://api.nextembed.ws/", playback.Headers?["Referer"]);
 }
 
@@ -1161,10 +1189,26 @@ static async Task VeoVeoIdentifierContract()
     Equal("imdb=tt0816692", call!.Query.TrimStart('?'));
 }
 
+static async Task CollapsTitleSearch()
+{
+    using var http = FakeHttp.Create(request =>
+    {
+        Equal("api.bhcesh.me", request.RequestUri!.Host);
+        Equal(true, Regex.IsMatch(request.RequestUri.Query, @"\btoken=[^&]+"));
+        Contains("name=Moon", request.RequestUri.Query);
+        return """{"results":[{"id":123,"name":"Moon","year":2009}]}""";
+    });
+    var source = Single(await new CollapsProvider(http).SearchAsync(
+        new MediaQuery("movie", "Moon", null, null, 2009, null, null), default));
+    Equal("movie:123", source.SourceId);
+    Equal("", source.Quality);
+}
+
 static async Task CollapsContract()
 {
     var http = FakeHttp.Create(request => request.RequestUri!.AbsolutePath switch
     {
+        "/s1e1.m3u8" or "/movie.m3u8" => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n720.m3u8",
         "/embed/imdb/tt0944947" => """
             <script>
             makePlayer({
@@ -1198,7 +1242,8 @@ static async Task CollapsContract()
 
     var playback = await provider.ResolveAsync(new PlaybackSelection(tvSource.SourceId, tvQuery, 1, 1, null, ep.Locator), default);
     Equal("https://cdn.test/s1e1.m3u8?a=1&b=2", playback.Url);
-    Equal("https://kinokrad.my", playback.Headers!["Origin"]);
+    Equal(true, playback.Headers is null || !playback.Headers.ContainsKey("Origin"));
+    Equal("720p", playback.Quality);
 
     var movieQuery = new MediaQuery("movie", "Интерстеллар", "Interstellar", null, 2014, null, 258687);
     var movieSource = Single(await provider.SearchAsync(movieQuery, default));
@@ -1228,6 +1273,14 @@ static async Task HdvbContract()
                 """;
         if (uri.Host == "vid11.cdn.test" && uri.AbsolutePath == "/playlist/ep1.txt")
             return "https://stream.cdn.test/s1e1/index.m3u8";
+        if (uri.Host == "stream.cdn.test")
+            return """
+                #EXTM3U
+                #EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x358
+                low.m3u8
+                #EXT-X-STREAM-INF:RESOLUTION=1280x720,BANDWIDTH=2000000
+                /video/high.m3u8?t=1
+                """;
         throw new InvalidOperationException(uri.ToString());
     });
     using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -1246,6 +1299,10 @@ static async Task HdvbContract()
 
     var playback = await provider.ResolveAsync(new PlaybackSelection("464963", query, 1, 1, "LostFilm", ep.Locator), default);
     Equal("https://stream.cdn.test/s1e1/index.m3u8", playback.Url);
+    Equal("720p", playback.Quality);
+    Equal("720p,358p", string.Join(',', playback.Variants!.Select(v => v.Quality)));
+    Equal("https://stream.cdn.test/video/high.m3u8?t=1", playback.Variants![0].Url);
+    Equal("https://stream.cdn.test/s1e1/low.m3u8", playback.Variants[1].Url);
 }
 
 static async Task VkMovieContract()
@@ -1392,6 +1449,8 @@ static async Task LiftContract()
 {
     var http = FakeHttp.Create(request =>
     {
+        if (request.RequestUri!.Host == "cdn.lift.test")
+            return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360\n360.m3u8";
         Equal("api.zenithjs.ws", request.RequestUri!.Host);
         return """
             <script>
@@ -1414,6 +1473,7 @@ static async Task LiftContract()
 
     var playback = await provider.ResolveAsync(new PlaybackSelection(source.SourceId, query, 1, 1, null, ep.Locator), default);
     Equal("https://cdn.lift.test/s1e1.m3u8", playback.Url);
+    Equal("360p", playback.Quality);
 }
 
 static async Task AniMediaContract()
@@ -1877,6 +1937,25 @@ static async Task LoggingCancellation()
     Equal(true, body.Disposed);
 }
 
+static async Task FanCdnRedirect()
+{
+    var services = new ServiceCollection();
+    services.AddOnlineBalancers();
+    using var root = services.BuildServiceProvider();
+    using var client = root.GetRequiredService<IHttpClientFactory>().CreateClient("fancdn");
+    using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+    var pending = client.GetAsync($"http://{listener.LocalEndpoint}/", timeout.Token);
+    using var server = await listener.AcceptTcpClientAsync(timeout.Token);
+    var stream = server.GetStream();
+    using var reader = new StreamReader(stream);
+    while (await reader.ReadLineAsync(timeout.Token) is { Length: > 0 }) { }
+    await stream.WriteAsync("HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), timeout.Token);
+    using var response = await pending;
+    Equal(HttpStatusCode.Found, response.StatusCode);
+}
+
 static async Task RoutingCancellation()
 {
     using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
@@ -1961,9 +2040,10 @@ static async Task PlaybackBatchCacheContract()
     using var services = CacheServices();
     using var streamCache = new MemoryCache(new MemoryCacheOptions());
     var good = new BatchPlaybackProvider("good");
+    var shortLived = new BatchPlaybackProvider("ailiberty");
     var broken = new BatchPlaybackProvider("broken", shouldFail: true);
     var service = new PlaybackService(
-        new ProviderRegistry([good, broken]),
+        new ProviderRegistry([good, broken, shortLived]),
         new StreamTicketService(streamCache),
         services.GetRequiredService<HybridCache>());
     var query = new MediaQuery("tv", "Anime", null, null, 2024, 42, null);
@@ -1997,6 +2077,10 @@ static async Task PlaybackBatchCacheContract()
     Equal(1, good.ResolveCalls);
     Equal(true, Single(second.Items).Playback!.StreamUrl.StartsWith("https://plugin.test/stream/", StringComparison.Ordinal));
     Equal(TimeSpan.FromMinutes(30), PlaybackService.CacheLifetime);
+    var request = new PlaybackBatchRequest([sameSelection with { Provider = shortLived.Id }]);
+    await service.ResolveBatchAsync(request, "https://plugin.test", default);
+    await service.ResolveBatchAsync(request, "https://plugin.test", default);
+    Equal(2, shortLived.ResolveCalls);
 }
 
 static async Task PlaybackAccountCacheIsolationContract()
@@ -2135,7 +2219,8 @@ static async Task PlaybackDeliveryContract()
         .RelayAsync(new Uri(master.StreamUrl).Segments[^1], context.Request, context.Response, default);
     context.Response.Body.Position = 0;
     var playlist = await new StreamReader(context.Response.Body).ReadToEndAsync();
-    Equal(true, playlist.Contains("https://river.rtbcdn.ru/video.m3u8?sig=a%2Bb"));
+    Equal(false, playlist.Contains("river.rtbcdn.ru"));
+    Equal(2, playlist.Split(origin + "/stream/").Length - 1);
     Equal(false, playlist.Contains("other.test"));
 }
 
@@ -2183,6 +2268,20 @@ static async Task StreamRelayContract()
         .ToArray();
     Equal(2, nestedTokens.Length);
     Equal(true, nestedTokens.All(nested => tickets.TryGet(nested, out var ticket) && ticket?.Proxy?.Key == proxy.Key));
+
+    // Some CDNs serve the init fragment and media bytes under a playlist-looking URL.
+    byte[] fragment = [0, 0, 0, 24, 102, 116, 121, 112, 255, 10, 0, 128];
+    using var mediaHttp = FakeHttp.CreateResponse(_ => new HttpResponseMessage(HttpStatusCode.PartialContent)
+    {
+        Content = new ByteArrayContent(fragment) { Headers = { ContentType = new("application/vnd.apple.mpegurl") } },
+    });
+    var segment = new DefaultHttpContext();
+    using var bytes = new MemoryStream();
+    segment.Response.Body = bytes;
+    await new StreamRelayService(new StubHttpClientFactory(mediaHttp), tickets)
+        .RelayAsync(token, segment.Request, segment.Response, default);
+    Equal(206, segment.Response.StatusCode);
+    Equal(true, fragment.SequenceEqual(bytes.ToArray()));
 
     // Upstream error responses on .m3u8 URLs must never be rewritten as HLS manifests.
     var forbiddenHttp = FakeHttp.CreateResponse(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
@@ -2386,7 +2485,16 @@ static Task ProviderDiscoveryContract()
         .OrderBy(id => id, StringComparer.Ordinal)
         .ToArray();
 
-    Equal("aladin,anidub,aniliberty,animedia,animego,animelib,animeon,animevost,collaps,eneyida,filmix,gencit,hdvb,kinopub,kodik,lift,lordfilm,ninepeso,redheadsound,rezka,rudub,rutubemovie,veoveo,videohub,vkmovie", string.Join(',', ids));
+    string[] expected = [
+        "aladin", "anidub", "aniliberty", "animedia", "animego", "animelib", "animeon", "animevost",
+        "collaps", "eneyida", "filmix", "gencit", "hdvb", "kinopub", "kodik", "lift", "lordfilm",
+        "ninepeso", "redheadsound", "rezka", "rudub", "rutubemovie", "veoveo", "videohub", "vkmovie",
+        "ailiberty", "animebesst", "dreamerscast", "mikai", "rgshows",
+        "asiage", "geosaitebi", "kinoflix",
+        "bamboo", "kinoukr", "uafilm", "uakino", "leproduction", "kinoteatrkg", "kinotochka", "fancdn",
+        "kinogo", "zetflix",
+    ];
+    Equal(string.Join(',', expected.Order(StringComparer.Ordinal)), string.Join(',', ids));
     return Task.CompletedTask;
 }
 

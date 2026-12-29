@@ -31,15 +31,27 @@ test('source registry exposes each backend source as an independent descriptor',
     'filmix',
     'kinopub',
     'rezka',
+    'animebesst',
+    'dreamerscast',
+    'mikai',
+    'ailiberty',
+    'rgshows',
+    'asiage',
+    'geosaitebi',
+    'kinoflix',
+    'bamboo', 'kinoukr', 'uafilm', 'uakino', 'leproduction', 'kinoteatrkg', 'kinotochka', 'fancdn',
+    'kinogo', 'zetflix',
   ]);
   assert.equal(sourceRegistry.get('kodik').name, 'Kodik');
-  assert.deepEqual(sourceRegistry.accounts.map(source => source.id), ['filmix', 'kinopub', 'rezka']);
+  assert.deepEqual(sourceRegistry.accounts.map(source => source.id), ['filmix', 'kinopub', 'rezka', 'fancdn']);
   assert.equal(sourceRegistry.get('animelib').adult, true);
   assert.equal(sourceRegistry.get('animeon').adult, false);
   // HTML scrapers ride the slow batch; API-backed sources are fast.
   assert.deepEqual(
     sourceRegistry.ids.filter(id => sourceRegistry.get(id).slow),
-    ['anidub', 'animevost', 'lordfilm', 'animego', 'redheadsound', 'eneyida', 'animedia', 'rudub'],
+    ['anidub', 'animevost', 'lordfilm', 'animego', 'redheadsound', 'eneyida', 'animedia', 'rudub',
+      'animebesst', 'dreamerscast', 'ailiberty', 'asiage', 'geosaitebi', 'kinoflix',
+      'bamboo', 'kinoukr', 'uafilm', 'uakino', 'leproduction', 'kinoteatrkg', 'kinotochka', 'kinogo', 'zetflix'],
   );
   assert.equal(sourceRegistry.get('kodik').slow, false);
   assert.equal(sourceRegistry.get('aniliberty').slow, false);

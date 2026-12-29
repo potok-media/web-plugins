@@ -23,6 +23,7 @@ import { aladin } from './aladin.js';
 import { filmix } from './filmix.js';
 import { kinopub } from './kinopub.js';
 import { rezka } from './rezka.js';
+import { defineSource } from './defineSource.js';
 
 export function createSourceRegistry(sources) {
   const ordered = [...sources];
@@ -67,4 +68,22 @@ export const sourceRegistry = createSourceRegistry([
   filmix,
   kinopub,
   rezka,
+  defineSource({ id: 'animebesst', name: 'Animebesst', category: 'anime', slow: true }),
+  defineSource({ id: 'dreamerscast', name: 'Dreamerscast', category: 'anime', slow: true }),
+  defineSource({ id: 'mikai', name: 'Mikai', category: 'anime' }),
+  defineSource({ id: 'ailiberty', name: 'AiLiberty', category: 'anime', slow: true }),
+  defineSource({ id: 'rgshows', name: 'RgShows' }),
+  defineSource({ id: 'asiage', name: 'AsiaGe', slow: true, capabilities: { movies: false } }),
+  defineSource({ id: 'geosaitebi', name: 'Geosaitebi', category: 'movies', slow: true, capabilities: { series: false } }),
+  defineSource({ id: 'kinoflix', name: 'Kinoflix', slow: true }),
+  defineSource({ id: 'bamboo', name: 'BamBoo (UA)', slow: true }),
+  defineSource({ id: 'kinoukr', name: 'KinoUkr (UA)', slow: true }),
+  defineSource({ id: 'uafilm', name: 'UAFilm (UA)', slow: true }),
+  defineSource({ id: 'uakino', name: 'UaKino (UA)', slow: true }),
+  defineSource({ id: 'leproduction', name: 'LeProduction', slow: true }),
+  defineSource({ id: 'kinoteatrkg', name: 'Kinoteatr.kg', slow: true, capabilities: { series: false } }),
+  defineSource({ id: 'kinotochka', name: 'Kinotochka', slow: true }),
+  defineSource({ id: 'fancdn', name: 'FanCDN', access: 'account', authMode: 'session', capabilities: { series: false } }),
+  defineSource({ id: 'kinogo', name: 'Kinogo', slow: true }),
+  defineSource({ id: 'zetflix', name: 'Zetflix', slow: true }),
 ]);

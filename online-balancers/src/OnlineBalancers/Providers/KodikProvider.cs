@@ -1,13 +1,12 @@
 using Microsoft.Extensions.Caching.Memory;
+using System.Text.Json;
 
 namespace OnlineBalancers.Providers;
 
 public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) : ProviderBase(http, cache), IOnlineProvider
 {
     private const string ApiHost = "https://kodik-api.com";
-    private const string PlayerHost = "https://kodikplayer.com";
     private const string ApiToken = "41dd95f84c21719b09d6c71182237a25";
-    private const string Referer = "https://anilib.me/";
     private readonly KodikPlayerResolver _playerResolver = new(http);
 
     public string Id => "kodik";
@@ -24,9 +23,10 @@ public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) :
             result.TitleOrig,
             result.Year,
             result.MaterialData?.AnimePosterUrl ?? result.MaterialData?.DramaPosterUrl ?? result.MaterialData?.PosterUrl,
-            "720p",
+            result.Quality?.Trim() ?? "",
             result.Translation?.Title ?? "Оригинал",
-            IsMovie(result.Type) ? "movie" : "tv")).ToArray();
+            IsMovie(result.Type) ? "movie" : "tv",
+            result.Shikimori_Id is { Length: > 0 } id && id == query.GetIdentifier("mal") ? $"mal:{id}" : null)).ToArray();
     }
 
     public async Task<EpisodesResult> GetEpisodesAsync(SourceSelection selection, CancellationToken cancellationToken)
@@ -86,48 +86,77 @@ public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) :
         if (string.IsNullOrWhiteSpace(playerLink))
             throw new ProviderException("Kodik did not return a player link.");
 
-        var streams = await _playerResolver.ResolveAsync(playerLink, Referer, cancellationToken);
-        var best = streams.OrderByDescending(item => item.Height).FirstOrDefault()
+        var links = await _playerResolver.ResolveAsync(playerLink, ApiHost, cancellationToken);
+        // A missing rendition can point at the same lower-resolution file as the next entry.
+        var streams = links.OrderBy(item => item.Height).DistinctBy(item => item.Url)
+            .OrderByDescending(item => item.Height).ToArray();
+        var best = streams.FirstOrDefault()
             ?? throw new ProviderException("Kodik did not return a playable stream.");
         return new ResolvedPlayback(
             best.Url,
             $"{best.Height}p",
             selected.Translation?.Title ?? selection.Voice,
-            new Dictionary<string, string> { ["Referer"] = Referer },
+            new Dictionary<string, string> { ["Referer"] = ProviderParsing.AbsoluteHttps(playerLink) },
             streams
-                .OrderByDescending(item => item.Height)
                 .Select(item => new PlaybackVariant(item.Url, $"{item.Height}p"))
                 .ToArray());
     }
 
-    private Task<IReadOnlyList<KodikResult>> GetResultsAsync(MediaQuery query, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<KodikResult>> GetResultsAsync(MediaQuery query, CancellationToken cancellationToken)
     {
-        var kinopoiskId = query.GetIdentifier(MediaIdentifierTypes.Kinopoisk);
-        var title = !string.IsNullOrWhiteSpace(query.OriginalTitle)
-            ? query.OriginalTitle
-            : query.Title;
-        var cacheKey = $"kodik:search:kp:{kinopoiskId}:title:{title}";
-        return CachedAsync<IReadOnlyList<KodikResult>>(cacheKey, TimeSpan.FromMinutes(40), async () =>
-        {
-            var results = new List<KodikResult>();
-            if (!string.IsNullOrWhiteSpace(kinopoiskId))
-                await AddResultsAsync(results, "kinopoisk_id", kinopoiskId, cancellationToken);
-            if (results.Count == 0 && !string.IsNullOrWhiteSpace(title))
-                await AddResultsAsync(results, "title", title, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var filters = new List<(string Key, string Value)>();
+        if (query.GetIdentifier(MediaIdentifierTypes.Imdb) is { } imdb)
+            filters.Add(("imdb_id", imdb));
+        if (query.GetIdentifier(MediaIdentifierTypes.Kinopoisk) is { } kp)
+            filters.Add(("kinopoisk_id", kp));
+        var titles = new[] { query.OriginalTitle, query.Title, query.GetIdentifier("romaji") };
+        foreach (var title in titles.Where(t => !string.IsNullOrWhiteSpace(t))
+                     .Select(t => t!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
+            filters.Add(("title", title));
+        var releaseId = query.GetNumericIdentifier("shikimori_id") ?? query.GetNumericIdentifier("shikimori")
+            ?? query.GetNumericIdentifier("mal");
+        if (filters.Count == 0 && releaseId is null)
+            return [];
 
-            return results;
-        });
-    }
-
-    private async Task AddResultsAsync(List<KodikResult> results, string key, string value, CancellationToken cancellationToken)
-    {
-        var url = $"{ApiHost}/search?token={ApiToken}&limit=100&with_episodes=true&with_material_data=true&{key}={Uri.EscapeDataString(value)}";
-        var root = await GetJsonAsync<KodikRoot>(Get(url, Referer), cancellationToken);
-        foreach (var result in root.Results ?? [])
+        async Task<List<KodikResult>?> Search((string Key, string Value) filter)
         {
-            if (!string.IsNullOrWhiteSpace(result.Id) && results.All(existing => existing.Id != result.Id))
-                results.Add(result);
+            var parameter = $"{filter.Key}={Uri.EscapeDataString(filter.Value)}";
+            try
+            {
+                return await CachedAsync($"kodik:search:{parameter}", TimeSpan.FromMinutes(40), async () =>
+                {
+                    var url = $"{ApiHost}/search?token={ApiToken}&limit=100&with_episodes=true&with_material_data=true&{parameter}";
+                    var root = await GetJsonAsync<KodikRoot>(Get(url), cancellationToken);
+                    return root.Results ?? throw new ProviderException("Kodik returned no results field.");
+                });
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or ProviderException
+                                       or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                // Keep successful searches; a failed filter must remain retryable.
+                return null;
+            }
         }
+
+        if (releaseId.HasValue)
+        {
+            var id = releaseId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var release = await Search(("shikimori_id", id));
+            var exact = release?.Where(item => item.Shikimori_Id == id && !string.IsNullOrWhiteSpace(item.Id))
+                .DistinctBy(item => item.Id).ToArray();
+            if (exact is { Length: > 0 }) return exact;
+            if (filters.Count == 0 && release is not null) return [];
+        }
+        var batches = await Task.WhenAll(filters.Select(Search));
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (batches.All(batch => batch is null))
+            throw new ProviderException("Kodik search failed.");
+        return batches.SelectMany(batch => batch ?? [])
+            .Where(item => !string.IsNullOrWhiteSpace(item.Id))
+            .DistinctBy(item => item.Id)
+            .ToArray();
     }
 
     private async Task<KodikResult> GetSelectedAsync(string sourceId, MediaQuery query, CancellationToken cancellationToken)
@@ -154,10 +183,12 @@ public sealed class KodikProvider(HttpClient http, IMemoryCache? cache = null) :
         public string? Id { get; init; }
         public string? Title { get; init; }
         public string? Title_Orig { get; init; }
+        public string? Shikimori_Id { get; init; }
         public string? TitleOrig => Title_Orig;
         public string? Type { get; init; }
         public int? Year { get; init; }
         public string? Link { get; init; }
+        public string? Quality { get; init; }
         public TranslationModel? Translation { get; init; }
         public int Last_Season { get; init; }
         public int LastSeason => Last_Season;

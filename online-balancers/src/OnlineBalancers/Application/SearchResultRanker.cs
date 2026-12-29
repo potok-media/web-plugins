@@ -46,6 +46,10 @@ internal static class SearchResultRanker
         if (!CompatibleMediaType(query.Type, item.MediaType) || !CompatibleYear(query, item))
             return 0;
 
+        // A release can be listed under a completely different localized title.
+        if (item.MediaId is not null && query.GetNumericIdentifier("mal") is long mal)
+            return item.MediaId == $"mal:{mal}" ? 125 : 0;
+
         var itemAliases = Aliases(item.Title, item.OriginalTitle, DisplayTitleBonus);
         var best = 0;
         foreach (var queryAlias in queryAliases)

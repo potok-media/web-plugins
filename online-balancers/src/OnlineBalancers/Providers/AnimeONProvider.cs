@@ -1,14 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace OnlineBalancers.Providers;
 
 /// <summary>
 /// AnimeON (animeon.club) — Ukrainian anime service, ported from the lampac AnimeON module
-/// (web access). Free: search by title, per-translation Ashdi player episodes carrying a
-/// direct file URL; playback resolves the stored file URL. Geo-hides RU/BY — failures land
-/// in the LoggingOnlineProvider diagnostics.
+/// (web access). Resolve Ashdi embeds on demand; older episodes carry a direct file URL.
 /// </summary>
 public sealed class AnimeONProvider(HttpClient http, IMemoryCache? cache = null)
     : ProviderBase(http, cache), IOnlineProvider
@@ -74,10 +73,8 @@ public sealed class AnimeONProvider(HttpClient http, IMemoryCache? cache = null)
         foreach (var translation in translations)
         {
             var items = await LoadEpisodesAsync(animeId, translation, cancellationToken);
-            foreach (var (number, title, fileUrl) in items)
+            foreach (var (number, locator) in items)
             {
-                if (string.IsNullOrWhiteSpace(fileUrl))
-                    continue;
                 if (!episodes.TryGetValue(number, out var entry))
                 {
                     entry = ($"{Id}:{selection.SourceId}:{number:g}", []);
@@ -86,7 +83,7 @@ public sealed class AnimeONProvider(HttpClient http, IMemoryCache? cache = null)
                 entry.Audios.Add(new AudioItem(
                     $"{entry.Id}:{entry.Audios.Count}",
                     translation.Title,
-                    LocatorCodec.Encode(new AnimeONLocator(fileUrl))));
+                    LocatorCodec.Encode(locator)));
             }
         }
 
@@ -105,15 +102,28 @@ public sealed class AnimeONProvider(HttpClient http, IMemoryCache? cache = null)
         return new EpisodesResult(result, 1);
     }
 
-    public Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
+    public async Task<ResolvedPlayback> ResolveAsync(PlaybackSelection selection, CancellationToken cancellationToken)
     {
         var locator = LocatorCodec.Decode<AnimeONLocator>(
             string.IsNullOrWhiteSpace(selection.Locator)
                 ? throw new ProviderException("AnimeON playback locator is missing.")
                 : selection.Locator);
-        if (string.IsNullOrWhiteSpace(locator.FileUrl))
+        var file = locator.FileUrl;
+        if (locator.EpisodeId > 0)
+        {
+            using var episode = await GetJsonAsync<JsonDocument>(
+                Get($"{Host}/api/player/{locator.EpisodeId}/episode"), cancellationToken);
+            if (!Uri.TryCreate(String(episode.RootElement, "videoUrl"), UriKind.Absolute, out var embed)
+                || embed.Scheme != "https" || embed.Host != "ashdi.vip" || !embed.IsDefaultPort
+                || embed.UserInfo.Length != 0 || !embed.AbsolutePath.StartsWith("/vod/", StringComparison.Ordinal))
+                throw new ProviderException("AnimeON did not return an Ashdi embed.");
+            var html = await GetStringAsync(Get(embed.AbsoluteUri), cancellationToken);
+            file = Regex.Match(html, """\bfile["']?\s*:\s*["'](https?://[^"'\s]+\.m3u8(?:\?[^"'\s]*)?)["']""",
+                RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)).Groups[1].Value;
+        }
+        if (string.IsNullOrWhiteSpace(file))
             throw new ProviderException("AnimeON did not return a playable stream.");
-        return Task.FromResult(new ResolvedPlayback(locator.FileUrl, "auto", selection.Voice));
+        return new ResolvedPlayback(file, "auto", selection.Voice);
     }
 
     private Task<IReadOnlyList<AnimeONTranslation>> LoadTranslationsAsync(int animeId, CancellationToken cancellationToken) =>
@@ -148,31 +158,42 @@ public sealed class AnimeONProvider(HttpClient http, IMemoryCache? cache = null)
                     .ToArray();
             });
 
-    private Task<IReadOnlyList<(double Number, string Title, string? FileUrl)>> LoadEpisodesAsync(
+    private Task<IReadOnlyList<(int Number, AnimeONLocator Locator)>> LoadEpisodesAsync(
         int animeId, AnimeONTranslation translation, CancellationToken cancellationToken) =>
-        CachedAsync<IReadOnlyList<(double Number, string Title, string? FileUrl)>>(
+        CachedAsync<IReadOnlyList<(int Number, AnimeONLocator Locator)>>(
             $"animeon:episodes:{animeId}:{translation.PlayerId}:{translation.TranslationId}",
             TimeSpan.FromMinutes(40),
             async () =>
             {
-                var url = $"{Host}/api/player/{animeId}/episodes?take=100&skip=-1" +
-                    $"&playerId={translation.PlayerId}&translationId={translation.TranslationId}";
-                using var root = await GetJsonAsync<JsonDocument>(Get(url), cancellationToken);
-                if (!root.RootElement.TryGetProperty("episodes", out var episodes) ||
-                    episodes.ValueKind != JsonValueKind.Array)
-                    return [];
+                var result = new List<(int, AnimeONLocator)>();
+                var seen = new HashSet<int>();
+                var offset = 0;
+                while (offset < 10000)
+                {
+                    var url = $"{Host}/api/player/{animeId}/episodes?take=100&skip={(offset == 0 ? -1 : offset)}" +
+                        $"&playerId={translation.PlayerId}&translationId={translation.TranslationId}";
+                    using var root = await GetJsonAsync<JsonDocument>(Get(url), cancellationToken);
+                    if (!root.RootElement.TryGetProperty("episodes", out var episodes) ||
+                        episodes.ValueKind != JsonValueKind.Array)
+                        break;
 
-                return episodes.EnumerateArray()
-                    .Select(item =>
+                    var previousCount = result.Count;
+                    foreach (var item in episodes.EnumerateArray())
                     {
                         var number = Int(item, "episode");
-                        return (
-                            Number: number > 0 ? (double)number : 0,
-                            Title: String(item, "title") ?? "Серия",
-                            FileUrl: String(item, "fileUrl"));
-                    })
-                    .Where(item => item.Number > 0)
-                    .ToArray();
+                        var file = String(item, "fileUrl");
+                        var id = string.IsNullOrWhiteSpace(file) ? Int(item, "id") : 0;
+                        if (number > 0 && (id > 0 || !string.IsNullOrWhiteSpace(file)) && seen.Add(number))
+                            result.Add((number, new AnimeONLocator(file, id)));
+                    }
+                    if (result.Count == previousCount ||
+                        !root.RootElement.TryGetProperty("pagination", out var pagination) ||
+                        pagination.ValueKind != JsonValueKind.Object ||
+                        !pagination.TryGetProperty("hasMore", out var more) || more.ValueKind != JsonValueKind.True)
+                        break;
+                    offset += episodes.GetArrayLength();
+                }
+                return result;
             });
 
     private static (int AnimeId, int Season) SplitSource(string sourceId)
@@ -207,5 +228,5 @@ public sealed class AnimeONProvider(HttpClient http, IMemoryCache? cache = null)
 
     private sealed record AnimeONTranslation(int TranslationId, int PlayerId, string Title);
 
-    private sealed record AnimeONLocator(string FileUrl);
+    private sealed record AnimeONLocator(string? FileUrl, int EpisodeId = 0);
 }

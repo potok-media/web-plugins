@@ -29,23 +29,9 @@ public sealed partial class AniLibertyProvider(HttpClient http, IMemoryCache? ca
                 var normalized = ProviderParsing.NormalizeTitle(title);
                 var matches = items
                     .Where(item => Matches(item.Name?.Main, item.Name?.English, normalized))
-                    .Select(item => new SourceItem(
-                        Id,
-                        Name,
-                        item.Id.ToString(),
-                        JoinTitles(item.Name?.Main, item.Name?.English),
-                        item.Name?.English,
-                        item.Year,
-                        string.IsNullOrWhiteSpace(item.Poster?.Src) ? null : new Uri(new Uri(Host), item.Poster.Src).ToString(),
-                        "1080p",
-                        null,
-                        "tv"))
-                    .ToArray();
+                    .ToList();
 
-                if (matches.Length > 0)
-                    return matches;
-
-                return items.Select(item => new SourceItem(
+                return (matches.Count > 0 ? matches : items).Select(item => new SourceItem(
                     Id,
                     Name,
                     item.Id.ToString(),
@@ -53,9 +39,9 @@ public sealed partial class AniLibertyProvider(HttpClient http, IMemoryCache? ca
                     item.Name?.English,
                     item.Year,
                     string.IsNullOrWhiteSpace(item.Poster?.Src) ? null : new Uri(new Uri(Host), item.Poster.Src).ToString(),
-                    "1080p",
+                    "",
                     null,
-                    "tv")).ToArray();
+                    item.Type?.Value == "MOVIE" ? "movie" : "tv")).ToArray();
             });
     }
 
@@ -90,6 +76,8 @@ public sealed partial class AniLibertyProvider(HttpClient http, IMemoryCache? ca
         var episode = release.Episodes?.FirstOrDefault(item => requested is not null && item.Ordinal == requested)
             ?? release.Episodes?.FirstOrDefault(item =>
                 Math.Abs(ProviderParsing.EpisodeNumber(item.Ordinal, -1) - (selection.Episode ?? -2)) < 0.0001)
+            ?? (locator is null && selection.Episode is null &&
+                release is { Type.Value: "MOVIE", Episodes: [var movie] } ? movie : null)
             ?? throw new ProviderException("AniLiberty episode was not found.");
 
         var streams = new[]
@@ -187,9 +175,12 @@ public sealed partial class AniLibertyProvider(HttpClient http, IMemoryCache? ca
         public string? Src { get; init; }
     }
 
+    private sealed record ReleaseType(string Value);
+
     private sealed class SearchModel
     {
         public int Id { get; init; }
+        public ReleaseType? Type { get; init; }
         public int Year { get; init; }
         public NameModel? Name { get; init; }
         public PosterModel? Poster { get; init; }
@@ -217,6 +208,7 @@ public sealed partial class AniLibertyProvider(HttpClient http, IMemoryCache? ca
 
     private sealed class ReleaseModel
     {
+        public ReleaseType? Type { get; init; }
         public string? Alias { get; init; }
         public NameModel? Name { get; init; }
         public EpisodeModel[]? Episodes { get; init; }

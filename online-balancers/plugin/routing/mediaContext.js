@@ -30,6 +30,7 @@ function mediaIdentifiers(value) {
     identifiers.push({ type: normalizedType, value: normalizedValue });
   };
 
+  add('mal', /^mal:(\d+)$/.exec(value.mediaId)?.[1]);
   for (const identifier of Array.isArray(value.identifiers) ? value.identifiers : []) {
     add(identifier?.type, identifier?.value);
   }
@@ -39,16 +40,19 @@ function mediaIdentifiers(value) {
   return identifiers;
 }
 
-export function mediaQuery(value = {}) {
+export function mediaQuery(value = {}, { includeRomaji = false } = {}) {
   const media = sdkMedia(value);
   const part = partById(media, media?.mediaId);
   if (part) {
     const ids = part.externalIds ?? {};
     value = {
-      type: part.mediaType, title: part.title, year: part.year,
+      mediaId: part.id, type: part.mediaType, title: part.title, year: part.year,
       originalTitle: part.info?.originalTitle || part.info?.anime?.romaji || part.info?.anime?.english,
       tmdbId: ids.tmdb, imdbId: ids.imdb, kinopoiskId: ids.kinopoisk ?? ids.kp,
-      identifiers: Object.entries(ids).map(([type, value]) => ({ type, value })),
+      identifiers: [
+        { type: 'romaji', value: includeRomaji ? part.info?.anime?.romaji : null },
+        ...Object.entries(ids).map(([type, value]) => ({ type, value })),
+      ],
     };
   }
   return {
@@ -65,6 +69,7 @@ export function mediaQuery(value = {}) {
 
 export function pageContextFromRoute(query = {}) {
   return mediaQuery({
+    mediaId: query.mediaId,
     type: query.type || null,
     title: sanitizeTitle(query.q),
     originalTitle: sanitizeTitle(query.originalTitle),

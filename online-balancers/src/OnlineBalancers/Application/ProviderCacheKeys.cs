@@ -37,7 +37,8 @@ internal static class ProviderCacheKeys
         query.ImdbId,
         query.Year?.ToString(CultureInfo.InvariantCulture),
         query.TmdbId?.ToString(CultureInfo.InvariantCulture),
-        query.KinopoiskId?.ToString(CultureInfo.InvariantCulture));
+        query.KinopoiskId?.ToString(CultureInfo.InvariantCulture),
+        System.Text.Json.JsonSerializer.Serialize(query.Identifiers ?? []));
 
     private static string? Account(ProviderAccount? account)
     {

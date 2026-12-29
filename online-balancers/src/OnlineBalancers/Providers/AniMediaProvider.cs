@@ -141,6 +141,10 @@ public sealed partial class AniMediaProvider(HttpClient http, IMemoryCache? cach
             async () =>
             {
                 var embed = await GetStringAsync(Get(locator.VodUrl, Host + "/"), cancellationToken);
+                // Aser passes its original HLS URL through vodSource before creating Playerjs.
+                var source = VodSourceRegex().Match(embed);
+                if (source.Success)
+                    return source.Groups[1].Value.Replace(@"\/", "/");
                 var match = FileRegex().Match(embed);
                 return match.Success ? match.Groups[1].Value.Trim() : null;
             });
@@ -165,6 +169,9 @@ public sealed partial class AniMediaProvider(HttpClient http, IMemoryCache? cach
 
     [GeneratedRegex(@"file:[\t ]*""([^""]+)""", RegexOptions.Compiled)]
     private static partial Regex FileRegex();
+
+    [GeneratedRegex("""\bvar\s+vodSource\s*=\s*\(function\b.*?\}\)\("(https:(?:\\?/){2}[^"]+\.m3u8(?:\?[^"]*)?)"\)""", RegexOptions.Singleline)]
+    private static partial Regex VodSourceRegex();
 
     private sealed record AniMediaLocator(string VodUrl);
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCoreHttp } from './helpers/coreHttp.mjs';
+import { sourceRegistry } from '../plugin/sources/registry.js';
 
 test('plugin registers the online-balancers source and delegates the complete flow to its API', async () => {
   const registrations = [];
@@ -269,7 +270,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   ]);
   assert.equal(playback.providerId, 'potok-online-balancers');
   // Streaming search: ONE request carrying every free provider.
-  assert.equal(calls[0].body.providers.length, 22);
+  assert.deepEqual(calls[0].body.providers, sourceRegistry.free.map(source => source.id));
   assert.equal(calls[2].body.season, 1);
   assert.equal(calls[2].body.episode, 1);
 
@@ -340,6 +341,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
     'Filmix · Подключить аккаунт',
     'KinoWatch (KinoPub) · Подключить аккаунт',
     'Rezka · Подключить аккаунт',
+    'FanCDN · Подключить аккаунт',
   ]);
   assert.deepEqual(tabs.childrenList.map(item => item.text), ['Все', '1080p', '720p']);
   assert.deepEqual(selects[1].optionsValue.map(item => item.label), ['Все', 'AniDUB', 'SHIZA']);
@@ -351,7 +353,7 @@ test('plugin registers the online-balancers source and delegates the complete fl
   assert.equal(accountModal.type, 'Modal');
   assert.equal(accountModal.openValue, true);
   assert.equal(accountModal.titleValue, 'Аккаунты источников');
-  assert.equal(accountModal.childrenList[0].childrenList.length, 3);
+  assert.equal(accountModal.childrenList[0].childrenList.length, sourceRegistry.accounts.length);
   accountModal.close();
   assert.equal(rendered.at(-1).layout.type, 'Page');
   selects[0].change('rezka');

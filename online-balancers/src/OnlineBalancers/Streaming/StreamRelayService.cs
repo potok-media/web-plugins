@@ -84,14 +84,28 @@ public sealed partial class StreamRelayService(
                     return;
                 }
 
-                var manifest = await response.Content.ReadAsStringAsync(cancellationToken);
+                // Aladin also serves binary fMP4 fragments under playlist-looking URLs.
+                // Only rewrite a real HLS document; never decode media bytes as text.
+                await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+                var prefix = new byte[7];
+                var count = await body.ReadAtLeastAsync(prefix, prefix.Length, false, cancellationToken);
+                if (!prefix.AsSpan(0, count).SequenceEqual("#EXTM3U"u8))
+                {
+                    outgoing.ContentType = "application/octet-stream";
+                    outgoing.ContentLength = response.Content.Headers.ContentLength;
+                    await outgoing.Body.WriteAsync(prefix.AsMemory(0, count), cancellationToken);
+                    await body.CopyToAsync(outgoing.Body, cancellationToken);
+                    return;
+                }
+
+                using var reader = new StreamReader(body, Encoding.UTF8);
+                var manifest = "#EXTM3U" + await reader.ReadToEndAsync(cancellationToken);
                 var rewritten = RewriteManifest(
                     manifest,
                     response.RequestMessage?.RequestUri ?? ticket.Target,
                     ticket.Headers,
                     PublicUrl.Origin(incoming),
                     ticket.Proxy,
-                    ticket.DirectRutubeVariants,
                     cancellationToken);
                 outgoing.ContentType = "application/vnd.apple.mpegurl";
                 var bytes = Encoding.UTF8.GetBytes(rewritten);
@@ -116,7 +130,6 @@ public sealed partial class StreamRelayService(
         IReadOnlyDictionary<string, string> headers,
         string publicOrigin,
         ProxyEndpoint? proxy = null,
-        bool directRutubeVariants = false,
         CancellationToken cancellationToken = default)
     {
         var lines = manifest.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
@@ -129,18 +142,6 @@ public sealed partial class StreamRelayService(
 
             if (!line.StartsWith('#'))
             {
-                // Only variant playlists following EXT-X-STREAM-INF are public.
-                // Keys, URI attributes and unknown hosts keep their relay tickets.
-                if (directRutubeVariants && index > 0 &&
-                    lines[index - 1].StartsWith("#EXT-X-STREAM-INF:", StringComparison.Ordinal) &&
-                    Uri.TryCreate(manifestUrl, line.Trim(), out var variant) &&
-                    variant.Scheme == "https" && variant.UserInfo.Length == 0 &&
-                    (variant.Host.EndsWith(".rtbcdn.ru", StringComparison.OrdinalIgnoreCase) ||
-                     variant.Host.EndsWith(".rutube.ru", StringComparison.OrdinalIgnoreCase)))
-                {
-                    lines[index] = variant.AbsoluteUri;
-                    continue;
-                }
                 lines[index] = RelayUrl(line.Trim(), manifestUrl, headers, publicOrigin, proxy);
                 continue;
             }

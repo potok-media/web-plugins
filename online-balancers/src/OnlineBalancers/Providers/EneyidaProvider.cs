@@ -33,7 +33,7 @@ public sealed partial class EneyidaProvider(HttpClient http, IMemoryCache? cache
             return Task.FromResult<IReadOnlyList<SourceItem>>([]);
 
         return CachedAsync<IReadOnlyList<SourceItem>>(
-            $"eneyida:search:{story}:{query.Year}",
+            $"eneyida:search:{query.Type}:{story}:{query.Year}",
             TimeSpan.FromHours(4),
             async () =>
             {
@@ -160,19 +160,14 @@ public sealed partial class EneyidaProvider(HttpClient http, IMemoryCache? cache
         }
         else
         {
-            var embed = await LoadEmbedAsync(selection.SourceId, cancellationToken)
-                ?? throw new ProviderException("Eneyida did not return player data.");
-            if (!string.IsNullOrWhiteSpace(embed.MovieHls))
-            {
-                locator = new EneyidaLocator(embed.MovieHls, "UA");
-            }
-            else
-            {
-                var first = embed.Voices?.SelectMany(v => v.Folder ?? []).SelectMany(s => s.Folder ?? [])
-                    .FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.File))
-                    ?? throw new ProviderException("Eneyida did not return a playable stream.");
-                locator = new EneyidaLocator(first.File!, "UA");
-            }
+            var episodes = await GetEpisodesAsync(new(selection.SourceId, selection.Query), cancellationToken);
+            var audio = episodes.Episodes
+                .Where(e => (selection.Season == null || selection.Season == e.Season) &&
+                            (selection.Episode == null || selection.Episode == e.Number))
+                .SelectMany(e => e.Audios)
+                .FirstOrDefault(a => string.IsNullOrWhiteSpace(selection.Voice) || a.Name == selection.Voice)
+                ?? throw new ProviderException("Eneyida did not return the requested episode or voice.");
+            locator = LocatorCodec.Decode<EneyidaLocator>(audio.Locator);
         }
 
         if (string.IsNullOrWhiteSpace(locator.Url))
@@ -247,7 +242,7 @@ public sealed partial class EneyidaProvider(HttpClient http, IMemoryCache? cache
     [GeneratedRegex(@"class=""short_subtitle"">(<a [^>]+>([0-9]{4})</a>)?([^<]+)</div>", RegexOptions.Compiled)]
     private static partial Regex SubtitleRegex();
 
-    [GeneratedRegex(@"id=""short_title""[^>]+>([^<]+)<", RegexOptions.Compiled)]
+    [GeneratedRegex(@"id=""short_title""[^>]*>([^<]+)<", RegexOptions.Compiled)]
     private static partial Regex TitleRegex();
 
     [GeneratedRegex(@"data-src=""/([^""]+)""", RegexOptions.Compiled)]

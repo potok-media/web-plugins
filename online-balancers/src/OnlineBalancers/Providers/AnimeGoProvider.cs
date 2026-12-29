@@ -91,14 +91,17 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
         CancellationToken cancellationToken)
     {
         var episode = playlist.Episodes.FirstOrDefault(item =>
-            item.InternalId == locator?.EpisodeId || Math.Abs(item.Number - selection.Episode!.Value) < 0.0001)
+            (item.InternalId is not null && item.InternalId == locator?.EpisodeId) ||
+            Math.Abs(item.Number - selection.Episode!.Value) < 0.0001)
             ?? throw new ProviderException("AnimeGo episode was not found.");
-        if (string.IsNullOrWhiteSpace(episode.InternalId))
-            throw new ProviderException("AnimeGo episode id is missing.");
-
-        var json = await GetCurrentJsonAsync($"{Host}/player/videos/{episode.InternalId}", cancellationToken);
-        var content = ExtractContent(json);
-        var players = ParseCurrentPlayers(content);
+        var players = playlist.InlinePlayers;
+        if (players is null)
+        {
+            if (string.IsNullOrWhiteSpace(episode.InternalId))
+                throw new ProviderException("AnimeGo episode id is missing.");
+            var json = await GetCurrentJsonAsync($"{Host}/player/videos/{episode.InternalId}", cancellationToken);
+            players = ParseCurrentPlayers(ExtractContent(json));
+        }
         if (players.Count == 0)
             throw new ProviderException("AnimeGo did not return a supported player.");
         // Different AniBoom translations can intentionally share the same display title. Their upstream
@@ -331,9 +334,13 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
     private async Task<Playlist> GetCurrentPlaylistAsync(string sourceId, CancellationToken cancellationToken)
     {
         var json = await GetCurrentJsonAsync($"{Host}/player/{sourceId}", cancellationToken);
-        var content = WebUtility.HtmlDecode(ExtractContent(json));
+        var rawContent = ExtractContent(json);
+        var content = WebUtility.HtmlDecode(rawContent);
         var episodes = ParseCurrentEpisodes(content).ToList();
         var total = ParseInt(TotalEpisodesRegex().Match(content).Groups[1].Value, episodes.Count);
+        // Standalone films expose their player buttons directly, without episode IDs.
+        if (total == 1 && episodes.Count == 0 && ParseCurrentPlayers(rawContent) is { Count: > 0 } players)
+            return new Playlist(PlaylistMode.Current, null, null, null, [new AnimeGoEpisode(1, null)], [], players);
         var pageSize = Math.Max(1, ParseInt(PageSizeRegex().Match(content).Groups[1].Value, 100));
         var pageCount = (int)Math.Ceiling(total / (double)pageSize);
         if (pageCount > 100)
@@ -612,5 +619,6 @@ public sealed partial class AnimeGoProvider(HttpClient http, IMemoryCache? cache
         string? Token,
         string? DefaultTranslation,
         IReadOnlyList<AnimeGoEpisode> Episodes,
-        IReadOnlyList<Translation> Translations);
+        IReadOnlyList<Translation> Translations,
+        IReadOnlyList<CurrentPlayer>? InlinePlayers = null);
 }

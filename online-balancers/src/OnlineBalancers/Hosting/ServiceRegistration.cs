@@ -33,6 +33,10 @@ public static class ServiceRegistration
             .AddHttpMessageHandler<ProviderHttpLoggingHandler>()
             .ConfigurePrimaryHttpMessageHandler(serviceProvider => new SessionRoutingHandler(
                 serviceProvider.GetRequiredService<BalancerProxyCatalog>().AllEndpoints));
+        // A manually supplied Cookie header would follow automatic redirects.
+        services.AddHttpClient("fancdn", client => client.Timeout = TimeSpan.FromSeconds(20))
+            .ConfigurePrimaryHttpMessageHandler(sp => new SessionRoutingHandler(
+                sp.GetRequiredService<BalancerProxyCatalog>().AllEndpoints, allowRedirects: false));
         services.AddHttpClient("stream", client =>
         {
             client.Timeout = Timeout.InfiniteTimeSpan;
@@ -57,7 +61,7 @@ public static class ServiceRegistration
             {
                 var http = serviceProvider
                     .GetRequiredService<IHttpClientFactory>()
-                    .CreateClient("upstream");
+                    .CreateClient(implementationType == typeof(FanCdnProvider) ? "fancdn" : "upstream");
                 var inner = (IOnlineProvider)ActivatorUtilities.CreateInstance(
                     serviceProvider,
                     implementationType,

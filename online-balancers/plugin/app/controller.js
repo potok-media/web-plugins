@@ -69,6 +69,7 @@ export function createAppController({
       host: 'https://rezka.ag',
       login: '',
       password: '',
+      cookie: '',
     };
   }
 
@@ -176,6 +177,7 @@ export function createAppController({
       if (revision !== searchRevision) return;
       state.items = [...result.items, ...(result.unresolvedItems || [])];
       state.errors = result.errors;
+      applyProgress({ items: state.items, errors: result.errors || {} });
       finalizeProviderStatus();
       state.status = 'ready';
     } catch (error) {
@@ -411,8 +413,9 @@ export function createAppController({
         state.providerStatus[providerId] = { status: 'locked' };
       } else if (result.error) {
         state.providerStatus[providerId] = { status: 'error', error: result.error };
-        delete state.errors[providerId];
+        state.errors[providerId] = result.error;
       } else {
+        delete state.errors[providerId];
         state.items = [
           ...state.items.filter(item => item.providerId !== providerId),
           ...result.items,
@@ -527,6 +530,16 @@ export function createAppController({
         if (result.account) {
           await finishAccountChange('filmix', result.account.values);
         }
+      });
+    },
+    connectFanCdn() {
+      if (state.accountProvider !== 'fancdn') return;
+      const cookie = state.accountDraft.cookie.trim();
+      state.accountDraft.cookie = '';
+      return runAccountAction(async () => {
+        if (!/^[^\s=;]+=.+$/.test(cookie) || /[\x00-\x1f\x7f]/.test(cookie))
+          throw new Error(translate('accounts.invalidSession'));
+        await finishAccountChange('fancdn', { cookie });
       });
     },
     loginRezka() {

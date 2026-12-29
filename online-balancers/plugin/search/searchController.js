@@ -20,7 +20,7 @@ export function providerId(stream) {
 }
 
 export function sourceQuery(stream, context) {
-  return mediaQuery({ ...(stream?.query || {}), ...(context || {}) });
+  return mediaQuery({ ...(stream?.query || {}), ...(context || {}) }, { includeRomaji: true });
 }
 
 /**
@@ -37,6 +37,7 @@ export function mapSource(item, query) {
   const isRutubeMovie = item.provider === 'rutubemovie';
   return {
     id: `${item.provider}:${item.sourceId}`,
+    ...(item.mediaId ? { mediaId: item.mediaId } : {}),
     title: isRutubeMovie ? query.title || item.title : item.title,
     sourceTitle: item.title,
     originalTitle: item.originalTitle,
@@ -58,7 +59,7 @@ export function mapSource(item, query) {
 export function createSearchService({ client, registry, accountVault = null }) {
   return Object.freeze({
     async search(query, onProgress = null) {
-      const normalizedQuery = mediaQuery(query);
+      const normalizedQuery = sourceQuery(null, query);
       const media = sdkMedia(query);
       const map = item => identifySource(mapSource(item, normalizedQuery), media);
       const providerIds = registry.free.map(source => source.id);
@@ -110,7 +111,7 @@ export function createSearchService({ client, registry, accountVault = null }) {
     // One-provider refresh (soft-error retry). Reuses the same client path with a
     // single-element provider set; account providers need their stored account.
     async searchProvider(query, providerId) {
-      const normalizedQuery = mediaQuery(query);
+      const normalizedQuery = sourceQuery(null, query);
       const source = [...registry.free, ...registry.accounts]
         .find(candidate => candidate.id === providerId);
       if (!source) throw new Error(`Unknown online source '${providerId}'`);
@@ -131,7 +132,7 @@ export function createSearchService({ client, registry, accountVault = null }) {
         );
         return {
           items: (value.items || []).map(item => identifySource(mapSource(item, normalizedQuery), sdkMedia(query))),
-          error: null,
+          error: value.errors?.[providerId] || null,
           errors: value.errors || {},
         };
       } catch (reason) {

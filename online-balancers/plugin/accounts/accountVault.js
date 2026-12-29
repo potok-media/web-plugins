@@ -49,6 +49,7 @@ export function createAccountVault(storage, {
     throw new Error('Persistent plugin storage is unavailable');
   }
   const pendingRefreshes = new Map();
+  let fanSession = null;
   const refreshBlockedUntil = new Map();
 
   async function readDocument() {
@@ -104,9 +105,12 @@ export function createAccountVault(storage, {
 
   return Object.freeze({
     async loadAccounts() {
-      return clone((await readDocument()).accounts);
+      const accounts = (await readDocument()).accounts;
+      if (fanSession) accounts.fancdn = fanSession;
+      return clone(accounts);
     },
     async getAccount(providerId) {
+      if (providerId === 'fancdn') return clone(fanSession);
       const id = String(providerId || '');
       const account = await readAccount(id);
       if (!shouldRefresh(id, account)) return account;
@@ -123,12 +127,20 @@ export function createAccountVault(storage, {
     async saveAccount(providerId, account) {
       const id = String(providerId || '').trim();
       if (!id) throw new Error('Provider id is required');
+      if (id === 'fancdn') {
+        fanSession = normalizeAccount(account);
+        return clone(fanSession);
+      }
       const document = await readDocument();
       document.accounts[id] = normalizeAccount(account);
       await writeDocument(document);
       return clone(document.accounts[id]);
     },
     async removeAccount(providerId) {
+      if (providerId === 'fancdn') {
+        fanSession = null;
+        return;
+      }
       const document = await readDocument();
       delete document.accounts[String(providerId || '')];
       await writeDocument(document);

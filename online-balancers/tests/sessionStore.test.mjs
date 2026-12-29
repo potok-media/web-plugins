@@ -18,6 +18,12 @@ test('resolution cache returns a stored entry and returns a defensive copy', () 
   assert.equal(store.getResolution('kodik', 'serial-4898', 1, 2).streamUrl, 'https://cdn.test/ep.m3u8');
 });
 
+test('short-lived AiLiberty links are resolved again', () => {
+  const store = createSessionStore();
+  store.setResolution('ailiberty', '42', 1, 1, { streamUrl: 'https://cdn.test/video.m3u8' });
+  assert.equal(store.getResolution('ailiberty', '42', 1, 1), null);
+});
+
 test('resolution cache keys by provider, source, season and episode, not a UI selection', () => {
   const store = createSessionStore();
   const tree = {

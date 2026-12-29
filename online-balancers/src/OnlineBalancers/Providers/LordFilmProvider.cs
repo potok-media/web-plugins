@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -6,20 +7,17 @@ using Microsoft.Extensions.Caching.Memory;
 namespace OnlineBalancers.Providers;
 
 /// <summary>
-/// LordFilm (gv.lordfilm5.pro) — RU movies/series via the nextembed.ws player, ported from
+/// LordFilm (gv.lordfilm5.pro) — RU movies/series via the Datavex or Nextembed player, ported from
 /// the lampac LordFilm module. DLE search on /search-result/, the embed id from the title
-/// page, and the player's JS config: <c>source:</c> for movies (hls ~530p / dash up to
-/// 1080p) or <c>playlist:</c> with a seasons JSON for series. Streams are served from the
-/// interkh CDN with the nextembed Referer. Not reproduced from lampac: the master-manifest
-/// rewriting that renames technical track ids (rus0 → voice names) and the DASH segment
-/// proxy — voice naming stays technical and segments load directly from the CDN.
+/// page, and the player's JS config: <c>source:</c> for movies or <c>playlist:</c>
+/// for series. Keep the HLS master intact for adaptive video and separate audio.
 /// </summary>
-public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null)
+public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null, BalancerProxyCatalog? routes = null)
     : ProviderBase(http, cache), IOnlineProvider
 {
     private const string Host = "https://gv.lordfilm5.pro";
-    private const string PlayerHost = "https://api.nextembed.ws";
-    private const string Referer = "https://api.nextembed.ws/";
+    private const string LegacyReferer = "https://api.nextembed.ws/";
+    private const string DatavexReferer = "https://api.datavex.ws/";
 
     public string Id => "lordfilm";
     public string Name => "LordFilm";
@@ -32,13 +30,11 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
             return Task.FromResult<IReadOnlyList<SourceItem>>([]);
 
         return CachedAsync<IReadOnlyList<SourceItem>>(
-            $"lordfilm:search:{title}",
+            $"lordfilm:search:{query.Type}:{title}",
             TimeSpan.FromHours(4),
             async () =>
             {
-                var html = await PostSearchAsync(title, cancellationToken);
-                if (string.IsNullOrEmpty(html))
-                    html = await PostSearchAsync(title, cancellationToken);
+                var html = await SiteAsync($"{Host}/search-result/", title, cancellationToken);
                 if (string.IsNullOrEmpty(html))
                     return [];
 
@@ -75,7 +71,7 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
 
         if (embed.Movie is not null)
         {
-            var locator = LocatorCodec.Encode(new LordFilmLocator(embed.Movie.Hls, embed.Movie.Dash));
+            var locator = LocatorCodec.Encode(new LordFilmLocator(embed.Movie.Hls, embed.Movie.Dash, embed.Datavex));
             return new EpisodesResult(
                 [new EpisodeItem(
                     $"{Id}:{selection.SourceId}:movie",
@@ -99,7 +95,7 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
                 var number = double.TryParse(episode.Episode, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
                     ? parsed
                     : episodes.Count + 1;
-                var locator = LocatorCodec.Encode(new LordFilmLocator(episode.Hls, episode.Dasha ?? episode.Dash));
+                var locator = LocatorCodec.Encode(new LordFilmLocator(episode.Hls, episode.Dasha ?? episode.Dash, embed.Datavex));
                 episodes.Add(new EpisodeItem(
                     $"{Id}:{selection.SourceId}:{season.Season}:{number:g}",
                     season.Season,
@@ -129,40 +125,55 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
                 ?? throw new ProviderException("LordFilm did not return the title's embed data.");
             var movie = embed.Movie
                 ?? throw new ProviderException("LordFilm playback locator is missing for a series.");
-            locator = new LordFilmLocator(movie.Hls, movie.Dash);
+            locator = new LordFilmLocator(movie.Hls, movie.Dash, embed.Datavex);
         }
-        // DASH carries up to 1080p; HLS of this player tops out around 530p.
-        if (!string.IsNullOrWhiteSpace(locator.Dash))
-            return new ResolvedPlayback(locator.Dash, "1080p", selection.Voice,
-                new Dictionary<string, string> { ["Referer"] = Referer },
-                [
-                    new PlaybackVariant(locator.Dash, "1080p"),
-                    ..(!string.IsNullOrWhiteSpace(locator.Hls)
-                        ? new[] { new PlaybackVariant(locator.Hls, "720p") }
-                        : []),
-                ]);
+        var referer = locator.Datavex ? DatavexReferer : LegacyReferer;
+        // The relay cannot forward the embed Referer to DASH segment templates.
         if (!string.IsNullOrWhiteSpace(locator.Hls))
-            return new ResolvedPlayback(locator.Hls, "720p", selection.Voice,
-                new Dictionary<string, string> { ["Referer"] = Referer },
-                [new PlaybackVariant(locator.Hls, "720p")]);
+            return new ResolvedPlayback(locator.Hls, "HLS", selection.Voice,
+                new Dictionary<string, string> { ["Referer"] = referer },
+                [new PlaybackVariant(locator.Hls, "HLS")]);
+        if (!string.IsNullOrWhiteSpace(locator.Dash))
+            throw new ProviderException("LordFilm returned only DASH requiring an embed Referer.");
         throw new ProviderException("LordFilm did not return a playable stream.");
     }
 
-    private async Task<string?> PostSearchAsync(string title, CancellationToken cancellationToken)
+    private async Task<string> SiteAsync(string url, string? title, CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Host}/search-result/")
+        // The site moves search to another subdomain with a 302 (losing POST),
+        // and redirects a card to itself once to establish a cookie.
+        using var routed = routes is null ? null : new HttpClient(new SessionRoutingHandler(
+            routes.AllEndpoints, allowRedirects: false)) { Timeout = Http.Timeout };
+        var cookies = new CookieContainer();
+        var uri = new Uri(url);
+        for (var hop = 0; hop < 4; hop++)
         {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            if (uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
+                !uri.Host.EndsWith(".lordfilm5.pro", StringComparison.Ordinal))
+                throw new ProviderException("Unexpected LordFilm site.");
+            using var request = new HttpRequestMessage(title is null ? HttpMethod.Get : HttpMethod.Post, uri);
+            if (routed != null)
+                foreach (var product in Http.DefaultRequestHeaders.UserAgent) request.Headers.UserAgent.Add(product);
+            if (title != null)
+                request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["do"] = "search", ["subaction"] = "search", ["story"] = title,
+                });
+            if (cookies.GetCookieHeader(uri) is { Length: > 0 } cookie)
+                request.Headers.Add("Cookie", cookie);
+            using var response = await (routed ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.StatusCode is HttpStatusCode.Found or HttpStatusCode.MovedPermanently &&
+                response.Headers.Location is { } location)
             {
-                ["do"] = "search",
-                ["subaction"] = "search",
-                ["story"] = title,
-            }),
-        };
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            return null;
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+                if (response.Headers.TryGetValues("Set-Cookie", out var values))
+                    foreach (var value in values) cookies.SetCookies(uri, value);
+                uri = new Uri(uri, location);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsStringAsync(token);
+        }
+        throw new ProviderException("Too many LordFilm redirects.");
     }
 
     private Task<LordFilmEmbed?> LoadEmbedAsync(string pageUri, CancellationToken cancellationToken) =>
@@ -171,25 +182,27 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
             TimeSpan.FromMinutes(20),
             async () =>
             {
-                var page = await GetStringAsync(Get(pageUri), cancellationToken);
-                var id = Regex.Match(page, "//api\\.nextembed\\.ws/embed/(?:movie|serial|embed)/([0-9]+)", RegexOptions.IgnoreCase);
+                var page = await SiteAsync(pageUri, null, cancellationToken);
+                var id = Regex.Match(page, @"//api\.(nextembed|datavex)\.ws/embed/(?:movie|serial|embed)/([0-9]+)", RegexOptions.IgnoreCase);
                 if (!id.Success)
                     return null;
-                var embed = await GetStringAsync(Get($"{PlayerHost}/embed/movie/{id.Groups[1].Value}"), cancellationToken);
-                return ParseEmbed(embed);
+                var datavex = id.Groups[1].Value.Equals("datavex", StringComparison.OrdinalIgnoreCase);
+                var origin = datavex ? DatavexReferer : LegacyReferer;
+                var embed = await GetStringAsync(Get($"{origin}embed/movie/{id.Groups[2].Value}", pageUri), cancellationToken);
+                return ParseEmbed(embed, datavex);
             });
 
-    private static LordFilmEmbed? ParseEmbed(string html)
+    private static LordFilmEmbed? ParseEmbed(string html, bool datavex)
     {
         if (html.Contains("playlist:", StringComparison.Ordinal))
         {
             var seasons = ParseSeasons(html);
-            return seasons is { Count: > 0 } ? new LordFilmEmbed(null, seasons) : null;
+            return seasons is { Count: > 0 } ? new LordFilmEmbed(null, seasons, datavex) : null;
         }
         if (html.Contains("source:", StringComparison.Ordinal))
         {
             var movie = ParseMovieSource(html);
-            return movie is null ? null : new LordFilmEmbed(movie, []);
+            return movie is null ? null : new LordFilmEmbed(movie, [], datavex);
         }
         return null;
     }
@@ -201,6 +214,7 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
             return null;
         var open = html.IndexOf('{', start);
         var block = open < 0 ? html[start..] : Balanced(html, open, '{', '}');
+        if (block is null) return null;
         return new LordFilmMovie(Url(block, "hls"), Url(block, "dasha") ?? Url(block, "dash"));
     }
 
@@ -233,7 +247,7 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
         {
             if (text[i] == open) depth++;
             else if (text[i] == close && --depth == 0)
-                return text.Substring(openIndex + 1, i - openIndex - 1);
+                return text.Substring(openIndex, i - openIndex + 1);
         }
         return null;
     }
@@ -249,9 +263,9 @@ public sealed class LordFilmProvider(HttpClient http, IMemoryCache? cache = null
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
-    private sealed record LordFilmLocator(string? Hls, string? Dash);
+    private sealed record LordFilmLocator(string? Hls, string? Dash, bool Datavex = false);
 
-    private sealed record LordFilmEmbed(LordFilmMovie? Movie, IReadOnlyList<LordFilmSeason> Seasons);
+    private sealed record LordFilmEmbed(LordFilmMovie? Movie, IReadOnlyList<LordFilmSeason> Seasons, bool Datavex);
 
     private sealed record LordFilmMovie([property: JsonPropertyName("hls")] string? Hls, [property: JsonPropertyName("dash")] string? Dash);
 

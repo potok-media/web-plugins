@@ -24,7 +24,8 @@ public sealed record SourceItem(
     string? Poster,
     string Quality,
     string? Voice,
-    string MediaType);
+    string MediaType,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MediaId = null);
 
 public sealed record AudioItem(string Id, string Name, string Locator, string? Url = null);
 

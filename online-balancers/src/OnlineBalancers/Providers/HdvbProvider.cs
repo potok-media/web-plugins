@@ -52,7 +52,7 @@ public sealed partial class HdvbProvider(HttpClient http, IMemoryCache? cache = 
                         first.TitleEn ?? query.OriginalTitle,
                         first.Year is > 0 ? first.Year : query.Year,
                         first.Poster,
-                        "1080p",
+                        "",
                         first.Translator,
                         string.Equals(first.Type, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv"),
                 ];
@@ -84,7 +84,7 @@ public sealed partial class HdvbProvider(HttpClient http, IMemoryCache? cache = 
                         video.TitleEn,
                         video.Year is > 0 ? video.Year : null,
                         video.Poster,
-                        "1080p",
+                        "",
                         video.Translator,
                         string.Equals(video.Type, "movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tv"));
                 }
@@ -205,12 +205,39 @@ public sealed partial class HdvbProvider(HttpClient http, IMemoryCache? cache = 
             ? await ResolveMovieAsync(locator.IframeUrl, cancellationToken)
             : await ResolveEpisodeAsync(locator, cancellationToken);
 
-        return new ResolvedPlayback(
-            m3u8,
-            "1080p",
-            locator.Translator,
-            Headers: StreamHeaders);
+        var variants = await ReadVariantsAsync(m3u8, cancellationToken);
+        return new ResolvedPlayback(m3u8, variants.FirstOrDefault()?.Quality ?? "HLS",
+            locator.Translator, Headers: StreamHeaders, Variants: variants);
     }
+
+    private async Task<PlaybackVariant[]> ReadVariantsAsync(string url, CancellationToken token)
+    {
+        var master = StreamTicketService.ValidateTarget(url);
+        using var request = Get(url);
+        foreach (var header in StreamHeaders)
+            request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(1024 * 1024, token);
+        var text = await response.Content.ReadAsStringAsync(token);
+        if (!text.TrimStart().StartsWith("#EXTM3U", StringComparison.Ordinal))
+            throw new ProviderException("HDVB returned an invalid HLS playlist.");
+        // A standalone video rendition loses audio when the master declares a separate group.
+        if (text.Contains("AUDIO=", StringComparison.Ordinal)) return [];
+        var origin = response.RequestMessage?.RequestUri ?? master;
+        var variants = new Dictionary<int, PlaybackVariant>();
+        foreach (Match match in RenditionRegex().Matches(text))
+        {
+            if (int.TryParse(match.Groups[1].Value, out var height) && height > 0 &&
+                Uri.TryCreate(origin, match.Groups[2].Value, out var uri) &&
+                uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 && !uri.IsLoopback)
+                variants.TryAdd(height, new PlaybackVariant(uri.AbsoluteUri, $"{height}p"));
+        }
+        return variants.OrderByDescending(x => x.Key).Select(x => x.Value).ToArray();
+    }
+
+    [GeneratedRegex(@"(?m)^#EXT-X-STREAM-INF:[^\r\n]*\bRESOLUTION=\d+x(\d+)\b[^\r\n]*\r?\n[ \t]*([^#\s]\S*)")]
+    private static partial Regex RenditionRegex();
 
     private async Task<string> ResolveMovieAsync(string iframeUrl, CancellationToken cancellationToken)
     {

@@ -142,7 +142,8 @@ public sealed class PlaybackService
         var context = ProviderRequestContext.For(provider, account);
         var proxy = _proxyRouter.Select(providerId, proxySessionId ?? string.Empty);
         using var route = ProxyRouteScope.Pin(proxy);
-        var playback = _cache is null
+        // AiLiberty signs short-lived links on each playback request.
+        var playback = _cache is null || provider.Id == "ailiberty"
             ? await provider.ResolveAsync(selection, context, cancellationToken)
             : await _cache.GetOrCreateAsync(
                 ProviderCacheKeys.Playback(providerId, selection, account, proxy?.Key),
@@ -167,12 +168,36 @@ public sealed class PlaybackService
         ProxyEndpoint? proxy)
     {
         var provider = providerId.ToLowerInvariant();
+        Uri? DashManifest(string url)
+        {
+            if (provider is not ("lift" or "collaps"))
+                return null;
+            var target = StreamTicketService.ValidateTarget(url);
+            return target.AbsolutePath.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase) ? target : null;
+        }
+
+        string StreamType(string url) =>
+            DashManifest(url) is not null ? "dash" :
+            url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "m3u8" : "mp4";
+
         var routedUrls = new Dictionary<(string Url, string? Player, IReadOnlyDictionary<string, string>? Headers), string>();
         string Route(string url, string? player, IReadOnlyDictionary<string, string>? headers)
         {
             var routeKey = (url, player, headers);
             if (routedUrls.TryGetValue(routeKey, out var existing))
                 return existing;
+
+            // The HLS relay cannot preserve relative DASH segment templates under /stream/{token}.
+            if (DashManifest(url) is { } manifest)
+            {
+                // DASH requires a CDN reachable by the player.
+                if (manifest.Scheme != "https" || manifest.HostNameType != UriHostNameType.Dns ||
+                    manifest.IsLoopback || !manifest.Host.Contains('.') ||
+                    manifest.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+                    proxy is not null || headers is { Count: > 0 })
+                    throw new ProviderException("DASH requires a public HTTPS manifest without headers or proxy.");
+                return url;
+            }
 
             string routed;
             // Only streams verified in a browser can leave the pinned server route.
@@ -185,12 +210,6 @@ public sealed class PlaybackService
                     if (provider is "aniliberty" or "kodik" || (provider == "animego" && player == "kodik"))
                     {
                         routed = url;
-                        routedUrls[routeKey] = routed;
-                        return routed;
-                    }
-                    if (provider == "rutubemovie")
-                    {
-                        routed = _streamTickets.Issue(publicOrigin, url, headers, directRutubeVariants: true);
                         routedUrls[routeKey] = routed;
                         return routed;
                     }
@@ -259,9 +278,6 @@ public sealed class PlaybackService
                 ]),
         ];
     }
-
-    private static string StreamType(string url) =>
-        url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "m3u8" : "mp4";
 
     private static PlaybackSelection Selection(PlaybackRequest request) => new(
         request.SourceId,

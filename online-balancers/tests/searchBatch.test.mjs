@@ -88,6 +88,16 @@ test('mapSource preserves a RUTUBE upload title without inventing a quality', as
   assert.equal(stream.quality, '');
 });
 
+test('retry preserves a Kodik error from the final search response', async () => {
+  const { createSearchService } = await import('../plugin/search/searchController.js');
+  const error = 'Kodik search failed.';
+  const service = createSearchService({
+    registry: { free: [{ id: 'kodik' }], accounts: [] },
+    client: { async search() { return { items: [], errors: { kodik: error } }; } },
+  });
+  assert.equal((await service.searchProvider({ title: 'A' }, 'kodik')).error, error);
+});
+
 test('searchProvider retries a single provider through the account vault', async () => {
   const { createSearchService } = await import('../plugin/search/searchController.js');
 

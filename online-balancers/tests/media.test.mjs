@@ -22,6 +22,15 @@ const media = { titleId: 'mal:269', mediaId: part.id, videoId: 'opaque:one', typ
   parts: [{ id: 'mal:269', title: 'Bleach', mediaType: 'series', videos: [] }, part] };
 const stream = { id: 'p:7', providerId: 'p', sourceId: '7', title: 'Final Arc', mediaType: 'tv' };
 const registry = { free: [{ id: 'p' }], accounts: [] };
+test('Kodik matches a selected MAL release even if the dub uses a different title', async () => {
+  const search = createSearchService({ registry, client: { async search() {
+    return { items: [{ provider: 'kodik', sourceId: 'serial-7', mediaType: 'tv', mediaId: part.id,
+      title: 'Альтернативное название [ТВ-3]' }] };
+  } } });
+  const result = await search.search({ media });
+  assert.equal(result.items[0]?.mediaId, part.id);
+  assert.equal(result.items[0]?.sourceTitle, 'Альтернативное название [ТВ-3]');
+});
 const service = (rows) => createEpisodeService({
   client: { async getEpisodes() { return { episodes: rows }; } }, translate: key => key,
 });

@@ -48,6 +48,7 @@ test('plugin page URL and route parser keep media identity fields', () => {
     tmdbId: 10,
     kinopoiskId: 20,
     identifiers: [
+      { type: 'mal', value: '20' },
       { type: 'tmdb', value: '10' },
       { type: 'imdb', value: 'tt42' },
       { type: 'kinopoisk', value: '20' },

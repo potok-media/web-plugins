@@ -25,6 +25,7 @@ function fixture(client = {}) {
         { id: 'filmix' },
         { id: 'kinopub' },
         { id: 'rezka' },
+        { id: 'fancdn' },
       ],
     },
     searchService: { async search() { return { items: [], errors: {} }; } },
@@ -34,8 +35,21 @@ function fixture(client = {}) {
     translate(key) { return key; },
   });
   controller.setRenderer(() => {});
-  return { state, controller, vault };
+  return { state, controller, vault, values };
 }
+
+test('FanCDN session is temporary and cleared from the account form', async () => {
+  const { controller: { actions }, state, vault, values } = fixture();
+  actions.openAccountProvider('fancdn');
+  actions.setAccountField('cookie', 'session=test');
+  await actions.connectFanCdn();
+  assert.deepEqual(await vault.getAccount('fancdn'), { cookie: 'session=test' });
+  assert.equal(state.accounts.fancdn.connected, true);
+  assert.equal(JSON.stringify(state).includes('session=test'), false);
+  assert.equal(values.size, 0);
+  await vault.removeAccount('fancdn');
+  assert.equal(await vault.getAccount('fancdn'), null);
+});
 
 test('Rezka password is request-local and only the returned session persists', async () => {
   const requests = [];

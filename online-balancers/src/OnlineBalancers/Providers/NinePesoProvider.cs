@@ -133,13 +133,14 @@ public sealed partial class NinePesoProvider(HttpClient http, IMemoryCache? cach
         }
         else
         {
-            var (isSerial, contentId) = ParseSourceId(selection.SourceId);
-            using var data = await LoadMetadataAsync(isSerial, contentId, ApiHost + "/", cancellationToken)
-                ?? throw new ProviderException("NinePeso did not return catalog metadata.");
-            var audios = ReadMediaAudios(data.RootElement, $"{Id}:{contentId}:movie");
-            if (audios.Count == 0)
-                throw new ProviderException("NinePeso did not return a playable stream.");
-            locator = LocatorCodec.Decode<NinePesoLocator>(audios[0].Locator);
+            var catalog = await GetEpisodesAsync(new(selection.SourceId, selection.Query), cancellationToken);
+            var episode = catalog.Episodes.FirstOrDefault(item =>
+                (selection.Season is null || item.Season == selection.Season) &&
+                (selection.Episode is null || item.Number == selection.Episode));
+            var audio = episode?.Audios.FirstOrDefault(item => string.IsNullOrWhiteSpace(selection.Voice) ||
+                string.Equals(item.Name, selection.Voice, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ProviderException("NinePeso did not return a playable stream.");
+            locator = LocatorCodec.Decode<NinePesoLocator>(audio.Locator);
         }
 
         var url = !string.IsNullOrWhiteSpace(locator.StreamUrl)

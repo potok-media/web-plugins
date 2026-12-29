@@ -7,14 +7,14 @@ internal sealed class SessionRoutingHandler : HttpMessageHandler
     private readonly HttpMessageInvoker _direct;
     private readonly IReadOnlyDictionary<string, HttpMessageInvoker> _proxied;
 
-    public SessionRoutingHandler(IEnumerable<ProxyEndpoint> endpoints)
+    public SessionRoutingHandler(IEnumerable<ProxyEndpoint> endpoints, bool allowRedirects = true)
     {
-        _direct = new HttpMessageInvoker(CreateSocketsHandler(null), disposeHandler: true);
+        _direct = new HttpMessageInvoker(CreateSocketsHandler(null, allowRedirects), disposeHandler: true);
         _proxied = endpoints
             .DistinctBy(endpoint => endpoint.Key)
             .ToDictionary(
                 endpoint => endpoint.Key,
-                endpoint => new HttpMessageInvoker(CreateSocketsHandler(endpoint), disposeHandler: true),
+                endpoint => new HttpMessageInvoker(CreateSocketsHandler(endpoint, allowRedirects), disposeHandler: true),
                 StringComparer.Ordinal);
     }
 
@@ -41,12 +41,12 @@ internal sealed class SessionRoutingHandler : HttpMessageHandler
         base.Dispose(disposing);
     }
 
-    private static SocketsHttpHandler CreateSocketsHandler(ProxyEndpoint? endpoint)
+    private static SocketsHttpHandler CreateSocketsHandler(ProxyEndpoint? endpoint, bool allowRedirects)
     {
         var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
-            AllowAutoRedirect = true,
+            AllowAutoRedirect = allowRedirects,
             UseCookies = false,
             // A discarded segment must not keep downloading for HTTP/1.1 connection reuse.
             MaxResponseDrainSize = 0,

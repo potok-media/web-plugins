@@ -111,7 +111,7 @@ try {
     const path=new URL(route.request().url()).pathname;
     if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html>'});
     if(/^\/assets\/icons\/[\w-]+\.svg$/.test(path))return route.fulfill({path:`${web}/public${path}`});
-    if(path==='/art.webp')return route.fulfill({path:'prototypes/frieren.webp'});
+    if(path==='/art.webp')return route.fulfill({path:'plugin/logos/kodik.png',contentType:'image/png'});
     if(/^\/plugin\/logos\/[a-z]+\.png$/.test(path))return route.fulfill({path:`.${path}`});
     return route.abort();
   });

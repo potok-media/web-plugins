@@ -20,6 +20,7 @@ public sealed partial class RutubeMovieProvider(HttpClient http, IMemoryCache? c
         "разбор",
         "реакция",
         "reaction",
+        "playthrough",
         "сезон",
         "сериал",
         "серия",
