@@ -448,9 +448,7 @@ export function createPlaybackService({
       });
     }
 
-    // Resolve ONLY the selected candidate on demand (1 request instead of a batch across all
-    // voices and neighboring episodes). Other episodes in the playlist keep their
-    // `online-balancers://` handle and resolve on demand when the user navigates to them.
+    // Resolve the current episode now; neighboring episodes use HTTP tickets below.
     const allPlaylistEpisodes = episodes || [];
     const selectedSeason = selected?.season ?? context?.season ?? null;
     const selectedEpisode = selected?.episode ?? context?.episode ?? null;
@@ -604,6 +602,7 @@ export function createPlaybackService({
     if (anchorEpisodeId != null) {
       resolvedUrlMap.set(anchorEpisodeId, {
         streamUrl: primaryResponse.streamUrl,
+        streamType: primaryResponse.streamType,
         headers: primaryResponse.headers,
         audios: candidates.map((candidate, index) => candidateUrls.get(index) ?? null),
         playbacks: activeProviderResponses,
@@ -612,13 +611,11 @@ export function createPlaybackService({
 
     const resolvedActiveId = activeEpisodeId ?? anchorEpisodeId ?? selected?.id ?? null;
 
-    // Mint lazy /stream/lazy/{token} URLs (zero upstream balancer calls) so external players
-    // (Just+ Player, DDD Video Player) receive the full episode playlist and every balancer/voice
-    // on demand without touching the built-in player's audios or streamUrl semantics.
+    // Both inline and external players need HTTP URLs before advancing the playlist.
     const externalStreamMap = new Map();
     if (typeof client.createLazyStreams === 'function') {
       try {
-        const MAX_LAZY_ITEMS = 600;
+        const batchSize = 600;
         const lazyRequests = [];
         const lazyMeta = [];
         const usedProviders = new Set();
@@ -637,10 +634,9 @@ export function createPlaybackService({
           (sum, ep) => sum + (Array.isArray(ep?.audios) && ep.audios.length > 0 ? ep.audios.length : 1),
           0,
         );
-        const includeAllVoicesPerEpisode = totalVoiceCount <= MAX_LAZY_ITEMS;
+        const includeAllVoicesPerEpisode = totalVoiceCount <= batchSize;
 
-        const queueLazy = (epKey, candidate, baseEp, label, isSelected, isPrimaryChoice) => {
-          if (lazyRequests.length >= MAX_LAZY_ITEMS) return;
+        const queueLazy = (epKey, candidate, baseEp, label, isSelected, isPrimaryChoice, audioIndex) => {
           if (isLocatorMissing(candidate)) return;
           const target = { ...baseEp, ...candidate };
           const provider = (typeof target?.providerId === 'string' && target.providerId ? target.providerId : null)
@@ -660,7 +656,7 @@ export function createPlaybackService({
             voice: target?.voice || null,
             locator: target?.locator || null,
           });
-          lazyMeta.push({ reqId, epKey, label, isSelected, isPrimaryChoice });
+          lazyMeta.push({ reqId, epKey, label, isSelected, isPrimaryChoice, audioIndex });
         };
 
         const ensureEntry = (epKey) => {
@@ -702,24 +698,25 @@ export function createPlaybackService({
               }
             });
           } else {
-            const preferred = findRememberedCandidate(ep) || epCandidates[0];
-            if (includeAllVoicesPerEpisode) {
-              for (const candidate of epCandidates) {
-                const label = makeVoiceLabel(candidate, multiProvider);
-                const isPreferred = candidate === preferred;
-                if (isPlayableUrl(candidate?.url)) {
-                  if (isPreferred && !entry.streamUrl) entry.streamUrl = candidate.url;
-                  entry.voices.push({ label, url: candidate.url, selected: isPreferred });
-                } else {
-                  queueLazy(epKey, candidate, ep, label, isPreferred, isPreferred);
-                }
-              }
-            } else if (preferred) {
-              const label = makeVoiceLabel(preferred, multiProvider);
-              if (isPlayableUrl(preferred?.url)) {
-                entry.streamUrl = preferred.url;
+            const available = epCandidates.filter(c => isPlayableUrl(c.url) || !isLocatorMissing(c));
+            const sameProvider = available.filter(c => (c.providerId || primaryProvider) === primaryProvider);
+            const preferred = (primaryVoice && sameProvider.find(c =>
+              normalizeVoiceKey(c.voice) === normalizeVoiceKey(primaryVoice)))
+              || sameProvider.find(c => c.sourceId === primarySource)
+              || sameProvider[0] || available[0];
+            if (!preferred) continue;
+            entry.preferredIndex = epCandidates.indexOf(preferred);
+            entry.audioUrls = [];
+            for (const [index, candidate] of epCandidates.entries()) {
+              const isPreferred = candidate === preferred;
+              if (!includeAllVoicesPerEpisode && !isPreferred) continue;
+              const label = makeVoiceLabel(candidate, multiProvider);
+              const direct = isPlayableUrl(candidate.streamUrl) ? candidate.streamUrl : candidate.url;
+              if (isPlayableUrl(direct)) {
+                if (isPreferred) entry.streamUrl = direct;
+                entry.voices.push({ label, url: direct, selected: isPreferred });
               } else {
-                queueLazy(epKey, preferred, ep, label, true, true);
+                queueLazy(epKey, candidate, ep, label, isPreferred, isPreferred, index);
               }
             }
           }
@@ -736,25 +733,24 @@ export function createPlaybackService({
             if (validAccounts.length > 0) lazyAccounts = Object.fromEntries(validAccounts);
           }
           checkCurrent(token);
-          const lazyResponse = await client.createLazyStreams(lazyRequests, lazyAccounts);
-          const urlById = new Map((lazyResponse?.items || []).map(item => [item.id, item.streamUrl]));
-          for (const meta of lazyMeta) {
-            const url = urlById.get(meta.reqId);
-            if (!url) continue;
-            const entry = ensureEntry(meta.epKey);
-            if (meta.isPrimaryChoice && !entry.streamUrl) {
-              entry.streamUrl = url;
+          for (let offset = 0; offset < lazyRequests.length; offset += batchSize) {
+            const batch = lazyRequests.slice(offset, offset + batchSize);
+            const lazyResponse = await client.createLazyStreams(batch, lazyAccounts);
+            checkCurrent(token);
+            const urlById = new Map((lazyResponse?.items || []).map(item => [item.id, item.streamUrl]));
+            for (const meta of lazyMeta.slice(offset, offset + batchSize)) {
+              const url = urlById.get(meta.reqId);
+              if (!isPlayableUrl(url)) continue;
+              const entry = ensureEntry(meta.epKey);
+              if (meta.isPrimaryChoice) entry.streamUrl = url;
+              if (meta.audioIndex != null) entry.audioUrls[meta.audioIndex] = url;
+              entry.voices.push({ label: meta.label, url, selected: meta.isSelected });
             }
-            entry.voices.push({
-              label: meta.label,
-              url,
-              selected: meta.isSelected,
-            });
           }
         }
       } catch (error) {
         checkCurrent(token, error);
-        // Lazy URL minting is best-effort for external players; never block playback.
+        // A ticket service outage must not prevent starting the resolved episode.
       }
     }
 

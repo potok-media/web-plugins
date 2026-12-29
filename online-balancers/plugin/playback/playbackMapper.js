@@ -155,6 +155,10 @@ export function createPlaybackPayload({
     const epAudios = ep?.audios || [];
     const resolvedAudios = resolved?.audios ?? null;
     const isActive = String(ep.id) === String(activeEpisodeId);
+    const external = externalStreamMap?.get(String(ep.id ?? ''));
+    const preferredIndex = external?.preferredIndex;
+    const preferred = epAudios[preferredIndex];
+    const ticket = !isActive && external?.audioUrls?.[preferredIndex];
     const item = {
       id: ep.id,
       season: ep.season,
@@ -166,8 +170,8 @@ export function createPlaybackPayload({
       // carries its own native `audio` param). Appending the plugin's `?audio=N` convention here
       // used to create a duplicate/conflicting param — CDNs ignore it anyway (proven: segments
       // keep `-a1` names).
-      streamUrl: resolved?.streamUrl ?? ep?.streamUrl ?? ep?.url,
-      streamType: resolved?.streamType ?? ep?.streamType ?? 'm3u8',
+      streamUrl: resolved?.streamUrl ?? external?.streamUrl ?? ep?.streamUrl ?? ep?.url,
+      streamType: resolved?.streamType ?? ep?.streamType ?? (ticket ? primary.response.streamType : null) ?? 'm3u8',
       headers: resolved?.headers ?? ep?.headers,
       quality: isActive ? primary.response.quality : (resolved?.quality ?? ep?.quality),
       variants: isActive ? primary.response.variants : (resolved?.variants ?? ep?.variants),
@@ -183,14 +187,17 @@ export function createPlaybackPayload({
             providerId: audio?.providerId || null,
             sourceId: audio?.sourceId || null,
             query: audio?.query || null,
-            url: isPlayableUrl(audio?.url) ? audio.url : resolvedAudios?.[audioIndex]?.url ?? '',
+            url: isPlayableUrl(audio?.url) ? audio.url : resolvedAudios?.[audioIndex]?.url ?? external?.audioUrls?.[audioIndex] ?? '',
           })),
       voice: (isActive ? primary.target.voice || primary.response.voice : resolved?.voice)
-        || ep.voice || epAudios[0]?.voice || epAudios[0]?.name || undefined,
+        || preferred?.voice || preferred?.name || ep.voice || epAudios[0]?.voice || epAudios[0]?.name || undefined,
     };
+    // The host falls back to the first ready audio when it has no saved voice.
+    if (!isActive && preferredIndex > 0 && item.audios[preferredIndex]?.url) {
+      item.audios.unshift(...item.audios.splice(preferredIndex, 1));
+    }
     const playbackResponses = resolved?.playbacks
       || (isActive ? [...(candidatePlaybacks?.values() || [])] : []);
-    const external = externalStreamMap?.get(String(ep.id ?? ''));
     const built = withPlaybackOptions(item, playbackResponses);
     const withExternal = external
       ? {

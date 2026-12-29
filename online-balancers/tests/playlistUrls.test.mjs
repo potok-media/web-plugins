@@ -776,6 +776,72 @@ test('a cross-provider merged episode preserves per-candidate identity and re-re
 });
 
 
+test('inline auto-advance gets an HTTP URL for S1E3 with the selected dub and its own locator', async () => {
+  const resolved = [];
+  const tickets = [];
+  const service = createPlaybackService({
+    client: {
+      async resolvePlayback(selection) {
+        resolved.push(selection.episode);
+        return { streamUrl: 'https://cdn.test/2.mp4', streamType: 'mp4' };
+      },
+      async createLazyStreams(items) {
+        tickets.push(...items);
+        return { items: items.map(item => ({
+          id: item.id, streamUrl: `https://api.test/stream/lazy/${item.locator}`,
+        })) };
+      },
+    },
+    sessionStore: createSessionStore(), pluginId: 'online-balancers', translate: key => key,
+  });
+  const episodes = [1, 2, 3].map(episode => ({
+    id: `1:${episode}`, season: 1, episode, url: pseudoUrl,
+    audios: ['A', 'B'].map(voice => ({
+      id: `${episode}-${voice}`, providerId: 'kodik', sourceId: `serial-${voice}`,
+      voice, locator: `${episode}-${voice}`, query: kodikStream.query,
+    })),
+  }));
+  const payload = await service.resolvePlayback(kodikStream,
+    { ...episodes[1], selectedAudioId: '2-B', voice: 'B' }, {}, episodes, '1:2');
+  assert.equal(payload.playlistIndex, 1);
+  assert.equal(currentItem(payload).streamUrl, 'https://cdn.test/2.mp4');
+  for (const index of [0, 2]) {
+    const item = payload.playlist[index];
+    assert.equal(item.streamUrl, `https://api.test/stream/lazy/${index + 1}-B`);
+    assert.equal(item.externalStreamUrl, item.streamUrl);
+    assert.equal(item.streamType, 'mp4');
+    assert.equal(item.voice, 'B');
+    assert.equal(item.audios.find(audio => audio.url)?.url, item.streamUrl);
+  }
+  assert.equal(tickets.find(item => item.locator === '3-B').episode, 3);
+  assert.deepEqual(resolved, [2, 2], 'only the two voices of the active episode resolve upstream');
+});
+
+test('lazy playlist tickets cover long seasons and preserve direct links', async () => {
+  const batches = [];
+  const service = createPlaybackService({
+    client: {
+      async resolvePlayback() { return { streamUrl: 'https://cdn.test/1.m3u8' }; },
+      async createLazyStreams(items) {
+        batches.push(items.length);
+        return { items: items.map(item => ({
+          id: item.id, streamUrl: `https://api.test/stream/lazy/${item.episode}`,
+        })) };
+      },
+    },
+    sessionStore: createSessionStore(), pluginId: 'online-balancers', translate: key => key,
+  });
+  const episodes = Array.from({length: 603}, (_, index) => ({
+    id: `1:${index + 1}`, season: 1, episode: index + 1, providerId: 'kodik',
+    sourceId: kodikStream.sourceId, query: kodikStream.query, url: pseudoUrl,
+  }));
+  episodes[1].streamUrl = 'https://cdn.test/direct.m3u8';
+  const {playlist} = await service.resolvePlayback(kodikStream, episodes[0], {}, episodes, '1:1');
+  assert.deepEqual(batches, [600, 1]);
+  assert.equal(playlist[1].streamUrl, episodes[1].streamUrl);
+  assert.equal(playlist[602].streamUrl, 'https://api.test/stream/lazy/603');
+});
+
 test('playlist resolution resolves only the selected episode on demand without pre-resolving neighbors', async () => {
   const calls = [];
   const client = {
