@@ -1,4 +1,15 @@
 import { PotokSDK } from 'potok-sdk';
+import { t } from './labels.js';
+
+export function titleSearch(s,a) {
+  if (s.access.loadingMediaDetails || s.access.sourcesEmpty || s.setup) return null;
+  return node('HStack','source-search',{spacing:8,align:'center'},
+    node('SearchBar','source-query',{
+      id:'search-title',weight:1,placeholder:t('customTitle'),value:s.titleDraft || '',
+      onChange:a.editTitle,onClear:()=>a.submitTitle(''),onSubmit:a.submitTitle,
+    }),
+    button('search-submit','filter-btn-trigger',t('find'),()=>a.submitTitle(),'search'));
+}
 
 export function node(type, className, props, ...children) {
   return PotokSDK.ui.node(type, {className, ...props}, children.flat().filter(Boolean));

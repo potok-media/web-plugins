@@ -181,7 +181,8 @@ function createPage(provider, pageId, context, access, skipSearch) {
       if (!s.files.length) emit();
     };
     try {
-      const items = await provider.search(context,batch,warn);
+      const query = s.manualTitle ? {...context,manualTitle:s.manualTitle} : context;
+      const items = await provider.search(query,batch,warn);
       if (id !== searchId || disposed) return;
       batch(items);
     } catch (error) {
@@ -384,6 +385,12 @@ function createPage(provider, pageId, context, access, skipSearch) {
   }
 
   const a = {
+    editTitle:value => { s.titleDraft = value; },
+    submitTitle:(value = s.titleDraft || '') => {
+      if (disposed || s.busy || s.files.length) return;
+      s.manualTitle = s.titleDraft = value.trim();
+      return search();
+    },
     search:() => {
       if (disposed) return;
       if (s.access.loadingMediaDetails) return a.back();

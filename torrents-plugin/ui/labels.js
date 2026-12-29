@@ -7,6 +7,7 @@ const labels = {
   lighter:['Полегче','Smaller file'],ultra:['В 4K','In 4K'],lastUsed:['Последний выбор','Last selected'],
   back:['Назад','Back'], close:['Закрыть','Close'], cancel:['Отмена','Cancel'],
   watch:['Смотреть','Watch'], search:['Поиск по раздачам','Search releases'],
+  customTitle:['Другое название для поиска','Search by another title'],find:['Найти','Search'],
   found:['Найдено','Found'], retry:['Повторить','Retry'], refresh:['Обновить','Refresh'],
   filters:['Фильтры','Filters'], quality:['Качество','Quality'], tracker:['Провайдер','Provider'],
   allQuality:['Все качества','All qualities'],allSeasons:['Все сезоны','All seasons'],allTrackers:['Все источники','All sources'],

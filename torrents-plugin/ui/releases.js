@@ -1,4 +1,4 @@
-import { button, col, heading, iconButton, image, node, row, text } from './nodes.js';
+import { button, col, heading, iconButton, image, node, row, text, titleSearch } from './nodes.js';
 import { t } from './labels.js';
 import { defaults, formatPublishDate, isSameStream, quickChoices, releaseInfo, results, seeds, size, sorters, tracker } from '../data/page.js';
 
@@ -124,7 +124,7 @@ export function browser(s,a) {
   const info=s.streams.map(releaseInfo);
   const list=results(s,info);
   const pinned=s.streams.findIndex(item=>isSameStream(item,s.last));
-  const showLast=s.last && (list.some(e=>e.index===pinned)||Object.keys(defaults).every(k=>s[k]===defaults[k]));
+  const showLast=s.last && (list.some(e=>e.index===pinned)||(!s.manualTitle && Object.keys(defaults).every(k=>s[k]===defaults[k])));
   const choices=s.searching?[]:quickChoices(list,info,m);
   const visible=list.filter(entry=>entry.index!==pinned).slice(0,s.limit);
   const empty=(label,action,fn)=>col('stream-empty-state',
@@ -141,6 +141,7 @@ export function browser(s,a) {
       m.kpRating && text('kp-rating-badge',`КП ${Number(m.kpRating).toFixed(1)}`),m.ageRating && text('',m.ageRating)));
   return col('streams-page-layout streams-page-layout--browser',hero,
     col('streams-results-track',
+      titleSearch(s,a),
       !s.setup && toolbar(s,a,list.length,info),
       s.warnings?.map(text=>node('Alert','',{variant:'warning',text})),
       s.setup?empty(s.error,'setup',a.setup):

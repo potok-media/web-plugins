@@ -13,6 +13,7 @@ export function mediaContext(props) {
     workId:media?.titleId ?? context.workId, entryId:media?.mediaId ?? context.entryId,
     episodeId:media?.videoId ?? context.episodeId,
     title:part?.title || context.title || '', originalTitle:part?.info?.originalTitle || context.originalTitle,
+    englishTitle:context.englishTitle, romajiTitle:context.romajiTitle,
     year:part?.year ?? context.year, imdbId:part?.externalIds?.imdb ?? context.imdbId,
     searchAliases:context.searchAliases, season:context.season, episode:context.episode,
     overview:part?.overview ?? context.overview, posterSrc:part?.posterSrc ?? context.posterSrc,

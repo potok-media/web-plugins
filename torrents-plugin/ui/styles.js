@@ -73,6 +73,8 @@ export const torrentPageCss = `
   gap: .25rem !important;
   font-variant-numeric: tabular-nums;
 }
+.potok-torrent-page .source-search { align-items: center; max-width: 42rem; width: 100%; }
+.potok-torrent-page .source-query { flex: 1; min-width: 0; margin: 0; }
 .potok-torrent-page .streams-results-header,
 .potok-torrent-page .streams-header-actions,
 .potok-torrent-page .quality-tabs,

@@ -15,6 +15,7 @@ export function mediaSearch(query) {
   return { ...query, title: part.title || query.title,
     originalTitle: part.info?.originalTitle || query.originalTitle,
     englishTitle: part.info?.anime?.english || query.englishTitle,
+    romajiTitle: part.info?.anime?.romaji || query.romajiTitle,
     searchAliases: [...new Set([query.title, ...(query.searchAliases || []), ...names].filter(Boolean))] };
 }
 

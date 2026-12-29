@@ -69,6 +69,22 @@ async function setup(overrides = {}, initialProps = {}) {
 }
 
 const modern = {...props.streamPage,features:{reorder:1}};
+for(const isTV of [false,true]) test(`manual search, refresh and clear (TV=${isTV})`,async t=>{
+  const previous=sdk.platform;
+  sdk.platform={isTV};
+  t.after(()=>{sdk.platform=previous;});
+  const calls=[];
+  const p=await setup({search:async q=>{calls.push([q.title,q.manualTitle]);return [];}});
+  await tick();
+  p.control('search-title').onChange('  Shinigami  ');
+  assert.equal(calls.length,1);
+  await p.click('search-submit');
+  if(!isTV) await p.click('refresh');
+  await p.control('search-title').onClear();
+  assert.deepEqual(calls.map(c=>c[1]),isTV?[undefined,'Shinigami',undefined]:
+    [undefined,'Shinigami','Shinigami',undefined]);
+  assert.ok(calls.every(c=>c[0]==='Bleach'));
+});
 test('setup error opens settings and hides previous releases',async()=>{
   const p=await setup({search:async()=>{throw Object.assign(Error('private'),{
     reason:'setup',missingSearch:true,missingPlayer:true,
@@ -573,7 +589,7 @@ test('partial batches keep four skeletons; cancellation ignores late results', a
   await tick();
   assert.equal(p.byClass('stream-skeleton-row').length,4);
   assert.equal(p.byClass('stream-row').length,1);
-  assert.match(p.byClass('filter-btn-trigger')[0].props.text,/1:26/);
+  assert.match(p.control('refresh').text,/1:26/);
   await p.click('refresh');
   finish(streams);
   await tick();

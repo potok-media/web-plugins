@@ -1,6 +1,7 @@
 import { PotokSDK } from 'potok-sdk';
 import { buildStreamList, size } from '../data/page.js';
 import { t } from './labels.js';
+import { titleSearch } from './nodes.js';
 
 const ui = PotokSDK.ui;
 
@@ -124,7 +125,7 @@ export function tvTree(s, a) {
     sortOption: s.sort,
     term: s.term,
     locale: PotokSDK.i18n.language,
-    lastSelected: s.setup ? null : s.last,
+    lastSelected: s.setup || s.manualTitle ? null : s.last,
     activeStream: s.stream,
     busyStream: s.busy ? s.stream : null,
     isSearching: s.searching,
@@ -174,6 +175,7 @@ export function tvTree(s, a) {
         onClick: filesMode ? a.close : a.back,
       }),
     ]),
+    !filesMode && titleSearch(s,a),
     filesMode && s.stream?.title && tvNode('Text', {
       text: s.stream.title,
       variant: 'secondary',

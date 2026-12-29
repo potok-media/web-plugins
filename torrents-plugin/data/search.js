@@ -49,17 +49,41 @@ export async function searchSetup() {
   return {source,name};
 }
 
+function searchTitles(query) {
+  const manual = query.manualTitle?.trim();
+  if (manual) return [manual];
+  const {title,englishTitle,romajiTitle,originalTitle} = mediaSearch(query);
+  // searchAliases also contains other parts of the series.
+  const titles = new Map();
+  for (const value of [title,englishTitle,romajiTitle,originalTitle]) {
+    if (typeof value !== 'string') continue;
+    const name = value.trim().replace(/\s+/g,' ');
+    const key = name.toLowerCase();
+    if (name && !titles.has(key)) titles.set(key,name);
+    if (titles.size === 3) break;
+  }
+  return [...titles.values()];
+}
+
 export async function search(query,onProgress,onWarning) {
   const {source,name} = await searchSetup();
-  const batch = await request(source,mediaSearch(query));
-  const rows = [], seen = new Set();
-  for (const item of batch) {
-    const key = item.hash || item.magnet || item.url;
-    if (key && seen.has(key)) continue;
-    if (key) seen.add(key);
-    rows.push({...item,backend:name});
-  }
-  if (rows.length && typeof onProgress === 'function') onProgress(rows.slice());
+  const titles = searchTitles(query);
+  const rows = [], seen = new Set(), errors = [];
+  await Promise.all(titles.map(async title => {
+    let batch;
+    try { batch = await request(source,{title}); }
+    catch (error) { errors.push(error); return; }
+    const before = rows.length;
+    for (const item of batch) {
+      const key = item.hash || item.magnet || item.url;
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      rows.push({...item,backend:name});
+    }
+    if (rows.length > before && typeof onProgress === 'function') onProgress(rows.slice());
+  }));
+  if (errors.length && errors.length === titles.length) throw errors[0];
+  if (errors.length && typeof onWarning === 'function') onWarning(errors[0]);
   if (!rows.length || !['torbox','realdebrid'].includes(name)) return rows;
   const labeled = await cacheLabels(name,rows,onWarning);
   if (typeof onProgress === 'function') onProgress(labeled);

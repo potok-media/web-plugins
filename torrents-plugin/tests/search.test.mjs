@@ -18,6 +18,40 @@ test.beforeEach(() => {
   };
 });
 
+const anime = {title:'Ассасин',media:{mediaId:'1',parts:[
+  {id:'1',title:'Ассасин',info:{originalTitle:'暗殺者',anime:{english:'The Assassin',romaji:'Ansatsusha'}}},
+  {id:'2',title:'Другой сезон'},
+]}};
+
+test('search combines selected titles, keeps unique releases and reports partial failure',async()=>{
+  sdk.runtime.context.config={torrentBackend:'torrentgo',torrentGoURL:'https://player.test'};
+  await config.saveSource(source('indexer'));
+  const calls=[], warnings=[];
+  sdk.http.request=async({url})=>{
+    const title=new URL(url).searchParams.get('search');
+    calls.push(title);
+    if(title==='Ansatsusha') return {status:503};
+    return {status:200,data:title==='The Assassin'?[row,{title:'English only'}]:[row]};
+  };
+  const results=await search(anime,null,e=>warnings.push(e.status));
+  assert.deepEqual(calls,['Ассасин','The Assassin','Ansatsusha']);
+  assert.deepEqual(results.map(r=>r.title),['Example','English only']);
+  assert.deepEqual(warnings,[503]);
+});
+
+test('manual search bypasses media titles and automatic search skips duplicate names',async()=>{
+  sdk.runtime.context.config={torrentBackend:'torrentgo',torrentGoURL:'https://player.test'};
+  await config.saveSource(source('indexer'));
+  const calls=[];
+  sdk.http.request=async({url})=>{
+    calls.push(new URL(url).searchParams.get('search'));
+    return {status:200,data:[]};
+  };
+  await search({...anime,manualTitle:'  A & B  '});
+  await search({title:'Example',englishTitle:' example ',originalTitle:'Пример'});
+  assert.deepEqual(calls,['A & B','Example','Пример']);
+});
+
 test('unconfigured search names both missing settings without HTTP', async () => {
   let requests=0;
   sdk.http.request=async () => {requests++;return {status:200,data:[]};};
