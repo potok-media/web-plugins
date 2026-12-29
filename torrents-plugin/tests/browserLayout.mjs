@@ -60,7 +60,7 @@ try {
     if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html>'});
     if(path==='/playback-queue.css')return route.fulfill({contentType:'text/css',body:read('styles/playback-queue.css')});
     if(/^\/assets\/icons\/[\w-]+\.svg$/.test(path))return route.fulfill({path:`${web}/public${path}`});
-    if(path==='/art.webp')return route.fulfill({path:'prototype/hogwarts.webp'});
+    if(path==='/art.webp')return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"/>'});
     return route.abort();
   });
   await page.goto('https://test.invalid/');
@@ -90,16 +90,24 @@ try {
   await draw();
   await page.waitForSelector('.stream-row');
   for(const [width,height,theme,wall] of [[1440,900,'nordicFrost',''],[1024,768,'graphite',''],
-    [768,1024,'system','ink'],[390,844,'sageMuted','forest'],[320,640,'amberGold','sunset'],[844,390,'cosmos','']]){
+    [768,1024,'system','ink'],[412,915,'graphite',''],[390,844,'sageMuted','forest'],[320,640,'amberGold','sunset'],[844,390,'cosmos','']]){
     await page.setViewportSize({width,height});
     await page.evaluate(([theme,wall])=>{
       document.documentElement.dataset.theme=theme;
       document.querySelector('.wallpaper').className=`wallpaper wallpaper--${wall}`;
     },[theme,wall]);
-    const failures=await page.evaluate(()=>[...document.querySelectorAll('.streams-page-layout,.stream-row,.quick-choice,.streams-header-actions,.source-hero')]
+    const failures=await page.evaluate(()=>[...document.querySelectorAll('.streams-page-layout,.stream-row,.quick-choice,.streams-header-actions,.source-hero,.source-search,.source-search button,.source-query')]
       .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>[el.className,el.scrollWidth,el.clientWidth]));
     if(process.env.PREVIEW_DIR)await page.screenshot({path:`${process.env.PREVIEW_DIR}/plugin-${width}.jpg`});
     assert.deepEqual(failures,[],`${width}: ${JSON.stringify(failures)}`);
+    const search=await page.locator('.source-search').evaluate(row=>{
+      const button=row.querySelector('.filter-btn-trigger');
+      const field=row.querySelector('input').getBoundingClientRect();
+      const label=document.createRange();
+      label.selectNodeContents(document.createTreeWalker(button,NodeFilter.SHOW_TEXT).nextNode());
+      return {lines:label.getClientRects().length,button:button.offsetWidth,field:field.width};
+    });
+    assert.ok(search.lines===1 && search.button>=44 && search.field>60,`${width}: ${JSON.stringify(search)}`);
     const root=page.locator('.streams-page-layout--browser');
     assert.equal(await root.evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
     const first=page.locator('.stream-row').first();
