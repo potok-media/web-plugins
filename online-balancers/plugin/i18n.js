@@ -6,7 +6,7 @@ PotokSDK.i18n.registerTranslations({
     [I18N_NAMESPACE]: {
       manifest: { name: 'Online', sourceName: 'Online sources' },
       browse: {
-        card:'Back to title', switch:'Change source', last:'Last selected', sources:'Sources',
+        card:'Back to title', last:'Last selected', sources:'Sources',
         related:'Other results', unknown:'Not listed', all:'All sources', clear:'Clear filters',
         variants:'Options: {{count}}', option:'Option {{number}}', seasons:'Seasons and related titles',
       },
@@ -130,7 +130,7 @@ PotokSDK.i18n.registerTranslations({
     [I18N_NAMESPACE]: {
       manifest: { name: 'Онлайн', sourceName: 'Онлайн-источники' },
       browse: {
-        card:'К карточке', switch:'Сменить источник', last:'Последний выбор', sources:'Источники',
+        card:'К карточке', last:'Последний выбор', sources:'Источники',
         related:'Другие результаты', unknown:'Не указана', all:'Все источники', clear:'Сбросить фильтры',
         variants:'Вариантов: {{count}}', option:'Вариант {{number}}', seasons:'Сезоны и другие результаты',
       },

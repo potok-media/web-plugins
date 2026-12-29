@@ -209,15 +209,7 @@ export function buildPage({ state, actions, registry }) {
     // While the episode resolves upstream (playVideo not dispatched yet) the host shows a
     // centered loading state in the stage instead of a black screen.
     stage.loading(state.playbackPending === true);
-    if (PotokSDK.platform?.isTV) return stage;
-    return VStack().spacing(0).style('online-player-page').children([
-      HStack().spacing(8).style('online-player-nav').children([
-        cardButton(state,actions),
-        Button(t('browse.switch')).variant('glass').icon('arrow-left-right')
-          .style('online-switch').onClick(actions.closeEpisodeSelector),
-      ].filter(Boolean)),
-      stage,
-    ]);
+    return stage;
   }
   const props = { state, actions, registry, groups: groupSources(state.items, state.context?.media) };
   const content = PotokSDK.platform?.select({

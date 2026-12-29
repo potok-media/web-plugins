@@ -369,8 +369,8 @@ test('plugin registers the online-balancers source and delegates the complete fl
   const hit=find(resultsList,'online-all');
   await hit.click();
   const stage=()=>find(rendered.at(-1).layout,'online-playback-workspace');
-  assert.ok(find(rendered.at(-1).layout,'online-switch'));
   const selectorWorkspace = stage();
+  assert.equal(rendered.at(-1).layout, selectorWorkspace, 'Only the inline player is rendered');
   assert.equal(selectorWorkspace.type, 'InlinePlayer');
   assert.equal(selectorWorkspace.childrenList.length, 0);
   assert.equal(presented.length, 1);
@@ -391,12 +391,14 @@ test('plugin registers the online-balancers source and delegates the complete fl
   // Picking a specific audio resolves ONLY that candidate and starts inline playback.
   const ep1 = presented[1].episodes[1];
   presented[1].onPlay(ep1, ep1.audios[0].id);
+  assert.equal(rendered.at(-1).layout, stage());
   assert.equal(stage().type, 'InlinePlayer');
   assert.equal(stage().loadingValue, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(played.length, 1);
   // Once the host owns the real player, the plugin must publish loading=false.
   assert.equal(stage().loadingValue, false);
+  assert.equal(rendered.at(-1).layout, stage());
   assert.equal(played[0].mount, 'inline');
   assert.equal(played[0].voice, 'AniLiberty');
   assert.equal(played[0].playlist[played[0].playlistIndex].streamType, 'm3u8');

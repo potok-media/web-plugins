@@ -150,7 +150,7 @@ try {
     assert.ok(box.width===box.height && art.width>=24 && art.width<=box.width);
     assert.ok(Math.abs(art.x+art.width/2-box.x-box.width/2)<1 && Math.abs(art.y+art.height/2-box.y-box.height/2)<1);
     if(process.env.PREVIEW_DIR)await page.screenshot({path:`${process.env.PREVIEW_DIR}/balancers-${width}.jpg`});
-    const overflow=await page.evaluate(()=>[...document.querySelectorAll('.online-page,.online-hero,.online-workspace,.online-source-row,.online-filters-row,.online-player-nav')]
+    const overflow=await page.evaluate(()=>[...document.querySelectorAll('.online-page,.online-hero,.online-workspace,.online-source-row,.online-filters-row')]
       .filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
     assert.deepEqual(overflow,[],`${width}: ${overflow}`);
     console.log(width,theme,'OK');
@@ -167,20 +167,21 @@ try {
   await page.waitForSelector('.online-subrow');
   assert.equal(await page.locator('.online-subrow').count(),4);
   await tap('.online-subrow .online-source-hit');
-  await page.waitForSelector('.online-switch');
-  await tap('.online-switch');
+  const closePlayer=async()=>{
+    const stage=projectReactRenderSnapshot(session);
+    assert.equal(stage.type,'InlinePlayer');
+    await page.evaluate(id=>window.dispatchPlugin(id),stage.events.onClose);
+  };
+  await page.waitForSelector('.online-playback-workspace',{state:'attached'});
+  await closePlayer();
   await page.waitForSelector('.online-pinned');
   await tap('.online-pinned .online-source-hit');
-  await page.waitForSelector('.online-player-nav .online-back');
+  await page.waitForSelector('.online-playback-workspace',{state:'attached'});
   for(const width of [1440,844,320,390]){
     await page.setViewportSize({width,height:width===844?390:844});
-    for(const selector of ['.online-back','.online-switch']){
-      await page.locator(selector).tap({trial:true});
-      const box=await page.locator(selector).boundingBox();
-      assert.ok(box.x>=0 && box.x+box.width<=width,`${selector} at ${width}`);
-    }
+    assert.equal(await page.locator('.online-player-nav,.online-back,.online-switch').count(),0);
   }
-  await backToCard();
+  await closePlayer();
   await page.waitForSelector('.online-pinned');
   await tap('.online-related-hit');
   await page.waitForFunction(()=>document.querySelector('.online-title')?.textContent.endsWith(' 2'));

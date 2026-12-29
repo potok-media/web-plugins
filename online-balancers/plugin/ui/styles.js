@@ -333,8 +333,7 @@ export function installStyles() {
     .online-page .online-source-heading { align-items:center !important; flex-wrap:wrap; min-height:44px; }
     .online-page .online-section-name { font-size:1.5rem; letter-spacing:-.025em; font-weight:700; }
     .online-page .online-all { margin-inline-start:auto; }
-    .online-page :is(.online-all,.online-clear,.online-tab,.online-filter-control .ui-btn,.online-back,.online-accounts-button),
-    .online-player-nav .ui-btn { min-height:44px; }
+    .online-page :is(.online-all,.online-clear,.online-tab,.online-filter-control .ui-btn,.online-back,.online-accounts-button) { min-height:44px; }
     .online-page .online-tabs { flex-wrap:wrap; align-items:center; }
     .online-page .online-tab.ui-btn {
       border:0; border-radius:0; background:transparent; min-width:44px; padding:0 .5rem;
@@ -403,30 +402,6 @@ export function installStyles() {
     @media (hover:hover) {
       .online-page :is(.online-source-row,.online-related-item):hover { background:var(--online-wash); }
     }
-    .online-player-page {
-      min-width:0;
-      --online-nav-height:calc(56px + env(safe-area-inset-top,0px));
-    }
-    .online-player-page:has(.streams-page-layout--mobile-fullscreen) .online-player-nav {
-      position:fixed;
-      inset:0 0 auto;
-      height:var(--online-nav-height);
-      padding:env(safe-area-inset-top,0px) .5rem 0;
-      background:var(--bg-window);
-      justify-content:space-between;
-      flex-wrap:nowrap;
-    }
-    .online-player-page .online-playback-workspace.streams-page-layout--mobile-fullscreen {
-      top:var(--online-nav-height) !important;
-      height:calc(100dvh - var(--online-nav-height)) !important;
-      min-height:0 !important;
-    }
-    .online-player-nav {
-      align-items:center !important;
-      flex-wrap:wrap;
-      margin-bottom:calc(var(--space-xl) + .75rem);
-    }
-    .online-player-nav .online-switch { margin-inline-start:auto; }
     @media (max-width: 68rem) {
       .online-page .online-comparison { flex-direction:column; align-items:stretch !important; gap:1rem !important; }
       .online-page .online-related { flex:auto; }
@@ -459,8 +434,7 @@ export function installStyles() {
       .online-page .online-resolution { grid-area:quality; max-width:22vw; font-size:.875rem; }
       .online-page .online-audio { grid-area:audio; color:var(--online-muted); font-size:.8125rem; }
       .online-page .online-next { grid-area:next; }
-      .online-player-nav .ui-btn,.online-page .online-header .ui-btn { font-size:.8125rem; padding-inline:.5rem; }
-      .online-player-nav { margin-bottom:calc(var(--space-m) + .75rem); }
+      .online-page .online-header .ui-btn { font-size:.8125rem; padding-inline:.5rem; }
     }
 
       /* Badges: small uppercase text labels next to the title — no boxes. */
